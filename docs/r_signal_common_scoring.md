@@ -84,4 +84,10 @@ TMPDIR=$PWD/.tmp_tests PYTHONPATH=src:tests/harness python -m unittest \
 > **Stage E/1 update.** `implementation_r_evidence` now carries LOCAL
 > technical cases selected by the shared embedding retrieval (cap 10) plus the
 > separate `global_event_base_rates` / `global_prediction_performance` blocks.
-> The per-solver-interface condition groups remain in the audit summary only.
+> The per-interface/structure condition groups remain in the audit summary.
+
+`technical_r.solver_interface_base_rates` 在同一次聚合中复用完整、当前有效的已关闭校准窗口事实，按现有 solver interface 身份统计 `implementation_failure`。观测单位是去重后的已实施选择窗口（task、episode、selection action），包含随后修复的实质缺陷和没有正式 execution receipt 的有效实现窗口，不依赖检索池、展示后的 paired feedback 或历史预测值。仅采用当前 R 观测版本；接口不明时不生成接口记录。发生率为 occurred / (occurred + not_occurred)，unknown 不进分母；全为 unknown 时发生率为 null。支持度按有已知标签的独立 (task, episode) 去重，达到现有 `min_samples` 才标为 `measured`，同一 episode 的多个窗口不增加独立支持数。
+
+既有校准发布 → global history → candidate evidence 路径将当前候选对应的一条记录送入 `implementation_r_evidence.solver_interface_base_rate`，不向模型展示整个接口表。预算裁剪和极端摘要保留这条紧凑统计，以及统一命名的 `global_event_base_rates` / `global_prediction_performance`；总请求预算、60k 共享预算及局部案例上限不变。LLM 在支持充分时以接口发生率为经验起点，再结合接口/API 操作、技术障碍、局部缺陷与成功案例和可复用验证脚本推导最终概率。历史任务构成和策略选择也影响该比率，不能把它等同于候选条件概率或接口本身难度。样本少时仅作有限事实参考，并结合全局基率与具体证据；旧校准缺少该字段或接口未知时，沿用全局基率与局部案例路径，框架不回填、不强制修正概率。
+
+冻结测试期间，记忆库保持原有冻结方式；新关闭任务可以通过既有世界模型校准发布机制更新未来请求的接口统计。已经冻结的预测上下文按值保留当时的材料，不因后续发布而改变。不新增数据库扫描、模型调用或 embedding 调用，timeout、environment_failure、R 聚合和 U 均沿用原有逻辑。

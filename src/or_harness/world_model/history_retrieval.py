@@ -1044,7 +1044,7 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 
 def global_r_statistics(strategy_calibration: Optional[Dict[str, Any]]
                         ) -> Dict[str, Any]:
-    """Event base rates and R prediction performance over the closed window.
+    """Event/interface rates and R prediction performance over the closed window.
 
     Reuses the published ``technical_r`` statistics: no bank rescan, no new
     label rule. Each event is its own random variable; unknown labels are
@@ -1077,7 +1077,7 @@ def global_r_statistics(strategy_calibration: Optional[Dict[str, Any]]
     n_attempts = int((base.get("n_attempts")
                       or (technical.get("coverage") or {}).get(
                           "n_actual_attempts") or 0))
-    return _compact_global({
+    result = _compact_global({
         "version": "wm-r-global/1",
         "observation_rule_version": base.get("observation_rule_version"),
         "scope": base.get("scope") or (
@@ -1094,6 +1094,17 @@ def global_r_statistics(strategy_calibration: Optional[Dict[str, Any]]
                  "and never replaces the candidate-specific technical "
                  "evidence. No observed failure is not zero risk."),
     })
+    # Preserve explicit null rates for unknown-only interfaces. This is a
+    # projection of published counts, never a request-time bank scan.
+    result["solver_interface_base_rates"] = {
+        interface: copy.deepcopy(entry)
+        for interface, entry in (technical.get("solver_interface_base_rates") or {}).items()
+        if isinstance(entry, dict)
+        and entry.get("solver_interface") == interface
+        and entry.get("event") == "implementation_failure"
+        and entry.get("observation_rule_version") == R_OBSERVATION_VERSION
+    }
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -2146,7 +2157,7 @@ def select_r_history_evidence(
         history: Optional[Dict[str, Any]], *,
         context: Any, candidate: Any,
         limit: Optional[int] = None) -> Dict[str, Any]:
-    """R local cases: technical similarity + global event rates.
+    """R local cases plus matching interface and global event rates.
 
     The three R events keep their existing definitions/contract. A local
     case carries the observed label from the SAME bound attempt when a
@@ -2224,6 +2235,8 @@ def select_r_history_evidence(
         },
         "cases": cases,
         "global_event_base_rates": global_rates.get("events") or {},
+        "solver_interface_base_rate": copy.deepcopy(
+            (global_rates.get("solver_interface_base_rates") or {}).get(interface)),
         "global_prediction_performance": {
             name: {key: entry.get(key) for key in (
                 "n_reported_probabilities", "n_scorable",
@@ -2233,7 +2246,10 @@ def select_r_history_evidence(
         "global_rate_basis": global_rates.get("rate_basis"),
         "missing": [] if interface else ["solver interface unknown"],
         "degraded": copy.deepcopy(history.get("degraded") or []),
-        "note": ("prefer a local technical case for THIS candidate; the "
+        "note": ("a supported solver_interface_base_rate is the empirical "
+                 "implementation_failure reference for this interface; adjust "
+                 "with local technical cases and candidate requirements. It "
+                 "reflects observed task/strategy choices, not intrinsic interface difficulty. The "
                  "separate global_event_base_rates block is broad background, "
                  "never the candidate's conditional probability. Unknown is "
                  "not 'did not happen'; the maximum event probability is NOT "

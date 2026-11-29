@@ -567,7 +567,11 @@ def _formal_technical_r_statistics(facts_by_episode, samples, *, min_samples=5):
 
 
 def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=None):
-    """Current window labels and historical formal diagnostics never pool."""
+    """Current window labels and historical formal diagnostics never pool.
+
+    Interface rates reuse the deduplicated selected-window facts below;
+    support counts labelled episodes, never structure-group totals.
+    """
     current, legacy = [], []
     for evaluation, prediction in samples:
         convention = (prediction.trace.model_info or {}).get("risk_convention") or {}
@@ -600,12 +604,18 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                     coverage_gaps.append({"prediction_id": prediction.prediction_id,
                         "selection_action_id": choice.action_id, "label": fact["label"],
                         "reason": "selected implementation has no formal execution; facts retained, no formal Evaluation fabricated"})
+                # A local implementation may have no formal receipt. Its
+                # selected candidate still declares the existing interface
+                # identity; never infer one from a solver family or name alias.
+                fact = {**fact, "solver_interface": (
+                    fact.get("solver_interface") or prediction.candidate.solver)}
                 facts[(str(task_id), str(episode_id or ""), choice.action_id)] = fact
     for evaluation, prediction in current:
         fact = (evaluation.risk or {}).get("implementation_observation") or {}
         key = (str(evaluation.task_id), str(evaluation.episode_id or ""), fact.get("selection_action_id"))
         if key not in facts and fact.get("selection_action_id"):
-            facts[key] = fact
+            facts[key] = {**fact, "solver_interface": (
+                fact.get("solver_interface") or prediction.candidate.solver)}
     scores = {name: [] for name in R_EVENTS}
     asked = {name: 0 for name in R_EVENTS}
     reported = {name: 0 for name in R_EVENTS}
@@ -639,11 +649,34 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
             **_event_performance(name, rows, facts)}
         coverage[name] = {"n_asked": asked[name], "n_actual_attempts": n_formal, "n_reported_probabilities": reported[name],
                           "n_scorable": len(rows), "n_known_labels": counts[name]["n_known_labels"]}
-    groups = {}
+    groups, interfaces = {}, {}
     for identity, fact in facts.items():
         conditions = {k: fact.get(k) for k in ("solver_interface", "structure")}
         key = json.dumps(conditions, sort_keys=True)
         groups.setdefault(key, {"conditions": conditions, "identities": []})["identities"].append(identity)
+        interface = fact.get("solver_interface")
+        if (isinstance(interface, str) and interface.strip()
+                and fact.get("observation_rule_version") == R_OBSERVATION_VERSION
+                and fact.get("implemented") is not False):
+            interfaces.setdefault(interface, []).append(identity)
+    interface_rates = {}
+    for interface, identities in interfaces.items():
+        occurred = sum(facts[i]["label"] == 1 for i in identities)
+        not_occurred = sum(facts[i]["label"] == 0 for i in identities)
+        known = occurred + not_occurred
+        labelled_episodes = {i[:2] for i in identities
+                             if facts[i]["label"] in (0, 1)}
+        interface_rates[interface] = {
+            "solver_interface": interface, "event": "implementation_failure",
+            "observation_rule_version": R_OBSERVATION_VERSION,
+            "occurred": occurred, "not_occurred": not_occurred,
+            "unknown": sum(facts[i]["label"] is None for i in identities),
+            "n_known_labels": known,
+            "n_labelled_distinct_episodes": len(labelled_episodes),
+            "occurrence_rate": occurred / known if known else None,
+            "support": ("measured" if len(labelled_episodes) >= min_samples
+                        else "insufficient_evidence"),
+        }
     group_rows = []
     for group in groups.values():
         identities = set(group.pop("identities"))
@@ -657,6 +690,7 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
             "mean_brier": sum(s["brier"] for s in rows) / len(rows) if rows else None})
     return {"observation_rule_version": R_OBSERVATION_VERSION,
         "scoring_rule_version": R_SCORING_VERSION, "events": events, "groups": group_rows,
+        "solver_interface_base_rates": interface_rates,
         "coverage": {"n_selected_windows": len(facts), "n_actual_attempts": n_formal,
                      "n_known_labels": counts["implementation_failure"]["n_known_labels"],
                      "n_reported_probabilities": reported["implementation_failure"],

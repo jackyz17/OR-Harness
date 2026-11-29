@@ -384,8 +384,8 @@ def trim_evidence_block(block: Dict[str, Any], max_chars: int, *,
             node.pop("event_definitions", None)
             removed.append({"field": "event_definitions",
                             "ref": "request.risk_convention.event_definitions"})
-        # The GLOBAL base rates are scalar counts: they are background the
-        # model must keep even when local case bodies are reduced.
+        # Global and candidate-interface rates are compact scalar counts;
+        # keep both even when local case bodies are reduced.
         for entry in (block.get("cases") or []):
             if isinstance(entry, dict):
                 for key in ("source_refs",):
@@ -636,7 +636,10 @@ def _minimal_global_r(block: Dict[str, Any]) -> Dict[str, Any]:
         performance[name] = {key: entry.get(key) for key in (
             "n_scorable", "mean_brier", "brier_support")
             if entry.get(key) is not None}
-    return {"events": events, "prediction_performance": performance}
+    return {"global_event_base_rates": events,
+            "global_prediction_performance": performance,
+            "solver_interface_base_rate": copy.deepcopy(
+                block.get("solver_interface_base_rate"))}
 
 
 def _gcr_evidence_summary(key, block):
@@ -684,7 +687,7 @@ def _gcr_evidence_summary(key, block):
             "omitted_for_size": True,
             "detail_ref": detail_ref,
             "note": ("local technical cases were omitted to keep the full "
-                     "request within its bound; the global event rates and "
+                     "request within its bound; the interface and global event rates and "
                      "prediction performance remain, and the per-case facts "
                      "remain in the stored context"),
         }

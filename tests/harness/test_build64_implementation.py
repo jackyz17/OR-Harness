@@ -385,6 +385,9 @@ class TestBuild64Implementation(GCase):
         request = json.dumps(self.provider.requests[-1])
         self.assertIn('artifact:repair.diff', request)
         self.assertIn('host_report', request)
+        rate = self.provider.requests[-1]['prediction_context']['implementation_r_evidence']['solver_interface_base_rate']
+        # A repaired pre-execute defect survives a successful formal receipt.
+        self.assertEqual((rate['solver_interface'], rate['occurred'], rate['not_occurred']), ('highs', 1, 0))
 
     def test_j_zero_gate_keeps_facts_without_induction(self):
         p, c = self.predict()
