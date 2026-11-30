@@ -89,12 +89,60 @@ def freeze_signal(harness, prediction, context, request):
     signal.setdefault("family", (context.joint.profile or {}).get("family"))
     profile=context.joint.profile or {}
     signal.setdefault("structure", {k:copy.deepcopy(profile[k]) for k in ('problem_class','coupling') if k in profile})
-    signal.setdefault("input_ref", put_value(harness.store.conn, harness.store, "hplus_input",
-        request.get("prediction_context") or {}))
-    signal.setdefault('source_snapshot_ref',put_value(harness.store.conn,harness.store,'hplus_snapshot',context.snapshot))
     signal.setdefault("mode", mode(harness))
+    # A baseline is needed for a prospective positive review and for control
+    # branches that can review an explicit zero. Never retain the whole WM input.
+    branch = signal['mode']
+    needs_baseline = (branch in ('nohplus', 'random')
+                      or branch in ('auto', 'hplus') and signal['decision'] == 1)
+    if needs_baseline and not signal.get('source_snapshot_ref'):
+        baseline = {"version": "hplus-baseline/1", "prediction_id": prediction.prediction_id,
+            "context_id": context.context_id, "snapshot_id": context.snapshot_id,
+            "task_id": prediction.candidate.task_id, "episode_id": prediction.candidate.episode_id,
+            "family": signal.get('family'), "structure": copy.deepcopy(signal.get('structure') or {}),
+            "created_at": signal['frozen_at'], "request_digest": digest(request),
+            "hypothesis": (prediction.capability_gain.to_dict() if prediction.capability_gain else
+                           {k: copy.deepcopy(signal[k]) for k in ('decision', 'claim', 'basis', 'verification_conditions')}),
+            "coverage": {"knowledge_layers": copy.deepcopy(
+                (context.snapshot.get('coverage') or {}).get('knowledge_layers') or {})}}
+        signal['source_snapshot_ref'] = put_value(harness.store.conn, harness.store,
+                                                  'hplus_baseline', baseline)
+    if signal.get('source_snapshot_ref'):
+        signal.setdefault('input_ref', signal['source_snapshot_ref'])
     if mode(harness) != "manual":
         meta_write(harness.store, "hplus_enabled", True)
+
+
+def _release_unused_input(harness, prediction, job=None):
+    """Release only new, unused baselines; legacy full inputs are not migrated."""
+    signal = prediction.trace.model_info.get('hplus') or {}
+    ref = signal.get('source_snapshot_ref')
+    if not isinstance(ref, str) or not ref.startswith('hplus_baseline:'):
+        return
+    if job and job['state'] != 'skipped':
+        return  # pending reviews and completed learning receipts retain their dependencies
+    with harness.store.transaction() as conn:
+        signal['released_input_digest'] = ref.split(':', 1)[1]
+        signal['input_state'] = 'released_unused'
+        signal.pop('input_ref', None)
+        signal.pop('source_snapshot_ref', None)
+        harness.strategy_predictions._save(prediction)
+        if job:
+            job['signal'] = copy.deepcopy(signal)
+            job['control_snapshot_ref'] = None
+            _save_job(harness, job)
+        # These are actual recorded consumers, not potential future audit reads.
+        # Do not scan old full feedback/input objects or reclaim legacy values.
+        referenced = any(conn.execute(sql, args).fetchone() for sql, args in (
+            ("SELECT 1 FROM contract_predictions WHERE instr(payload,?)>0 LIMIT 1", (ref,)),
+            ("SELECT 1 FROM runtime_inputs WHERE instr(payload,?)>0 LIMIT 1", (ref,)),
+            ("SELECT 1 FROM meta WHERE key LIKE 'hplus_job:%' AND instr(value,?)>0 LIMIT 1", (ref,)),
+            ("SELECT 1 FROM condition_values WHERE kind IN "
+             "('hplus_receipt','hplus_comparison','hplus_submission','hplus_result',"
+             "'induction_material','rule_metadata','rule_fact','hplus_baseline') "
+             "AND value_id<>? AND instr(payload,?)>0 LIMIT 1", (ref, ref))))
+        if not referenced:
+            conn.execute("DELETE FROM condition_values WHERE value_id=? AND kind='hplus_baseline'", (ref,))
 
 
 def jobs(harness, *, task_id=None, episode_id=None):
@@ -190,20 +238,25 @@ def schedule_episode(harness, task_id, episode_id):
                 ((action.params or {}).get('prediction_id')!=prediction.prediction_id or
                  not (action.params or {}).get('scored_adoption'))):
             unobserved.append(prediction.prediction_id)
+            _release_unused_input(harness, prediction)
             continue
         if not action or not action.linked_execution_id:
             unobserved.append(prediction.prediction_id)
+            _release_unused_input(harness, prediction)
             continue
         execution_id = str(action.linked_execution_id)
         actual_episode=action.episode_id
         identity = "ij_" + digest([str(task_id), actual_episode, prediction.prediction_id])[:24]
         existing = get_job(harness, identity)
         if existing:
+            if existing['state'] == 'skipped':
+                _release_unused_input(harness, prediction, existing)
             scheduled.append(existing)
             continue
         record = harness.bank.get(execution_id) or harness.bank.get_pending(execution_id)
         if record is None or record.source != "executed":
             unobserved.append(prediction.prediction_id)
+            _release_unused_input(harness, prediction)
             continue
         from or_harness.strategy.rule_versions import _facts_ref
         selected = signal["decision"] == 1
@@ -234,6 +287,8 @@ def schedule_episode(harness, task_id, episode_id):
                     from or_harness.strategy.evidence_access import hold_execution
                     hold_execution(harness,identity,execution_id,record=record)
                 _save_job(harness,job)
+            if job['state'] == 'skipped':
+                _release_unused_input(harness, prediction, job)
         scheduled.append(job)
     return schedule_view(scheduled, unobserved)
 
@@ -354,7 +409,7 @@ def material_for_job(harness,job,builder,**kwargs):
         'hypothesis':atomic(job['signal'].get('claim'),job['signal'].get('input_ref'),450),
         'verification':atomic(job['signal'].get('verification_conditions'),job['signal'].get('input_ref'),450),
         'source_fact_ref':job['source_fact_ref'],'baseline_snapshot_ref':job['signal'].get('source_snapshot_ref')}
-    if job.get('control_snapshot_ref'):
+    if job.get('control_snapshot_ref') or (job['mode'] == 'nohplus' and job['signal']['decision'] == 0):
         kwargs['frozen_knowledge']=frozen_rules(harness,job)
         gate['knowledge_basis']='prediction-time snapshot'
     from or_harness.strategy.evidence_access import held_records
@@ -528,7 +583,10 @@ def receipt_observation(harness, job, *, as_of=None):
 def frozen_rules(harness, job):
     """Control reviewers see the library at prediction, not later additions."""
     from or_harness.core.schema import StrategicEntry
-    snapshot=get_value(harness.store,job['signal']['source_snapshot_ref'])
+    reference = job['signal'].get('source_snapshot_ref')
+    if not reference:
+        raise ValueError('prediction-time knowledge baseline was released or not saved; current knowledge cannot replace it')
+    snapshot=get_value(harness.store, reference)
     layers=(snapshot.get('coverage') or {}).get('knowledge_layers') or {}
     out=[]
     for layer in ('verified','legacy_unknown','unverified'):

@@ -37,11 +37,6 @@ def share_values(store, value):
             out[k]={'$shared':put_value(store.conn,store,'task_check_rule',body),
                     'fingerprint':v.get('fingerprint')}
             continue
-        if k=='pairs' and isinstance(v,list):
-            out[k]=[{'$shared':put_value(store.conn,store,'feedback_pair',row)}
-                    if isinstance(row,dict) and row.get('evaluation_id') and row.get('prediction_id')
-                    else share_values(store,row) for row in v]
-            continue
         if k=='body' and value.get('body_ref') and isinstance(v,dict):
             from or_harness.world_model.conditions import get_value
             original=get_value(store,value['body_ref'])

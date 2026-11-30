@@ -469,15 +469,51 @@ def trim_evidence_block(block: Dict[str, Any], max_chars: int, *,
 
 
 def _fit_blocks(view: Dict[str, Any], keys: Tuple[str, ...], budget: int,
-                *, kind_for) -> Dict[str, Any]:
-    """Keep a set of blocks within one shared ceiling by shrinking the biggest."""
+                *, kind_for, whole_cases: bool = False) -> Dict[str, Any]:
+    """Fit a shared ceiling; GCR removes one whole tail case per round."""
     report: Dict[str, Any] = {"budget_chars": budget, "blocks": {}}
     sizes = {key: _size(view[key]) for key in keys if key in view}
     report["blocks"] = dict(sizes)
     total = sum(sizes.values())
     report["before_chars"] = total
     rounds = 0
-    while total > budget and sizes and rounds < 24:
+    changed = set()
+    while total > budget and sizes and (whole_cases or rounds < 24):
+        if whole_cases:
+            eligible = [key for key in sizes
+                        if isinstance(view[key], dict)
+                        and isinstance(view[key].get("cases"), list)
+                        and view[key]["cases"]]
+            if not eligible:
+                break  # protected summaries are irreducible; never spin or erase them
+            key = max(eligible, key=lambda item: sizes[item])
+            # Copy once, only after the ceiling is exceeded. Retained case
+            # bodies and ordering are unchanged; no per-field prose trimming.
+            if key not in changed:
+                view[key] = copy.deepcopy(view[key])
+                changed.add(key)
+            block = view[key]
+            block["cases"].pop()
+            from or_harness.world_model.history_retrieval import (
+                refresh_c_history_coverage, refresh_g_history_coverage,
+                refresh_r_history_coverage,
+            )
+            {"cost_evidence": refresh_c_history_coverage,
+             "g_candidate_evidence": refresh_g_history_coverage,
+             "implementation_r_evidence": refresh_r_history_coverage}[kind_for(key)](block)
+            trim = block.setdefault("budget_trim", {
+                "removed": [], "detail_ref": "the stored prediction context",
+                "note": "whole tail cases removed to fit the shared GCR character budget"})
+            removed = next((r for r in trim["removed"] if r.get("field") == "cases"), None)
+            if removed is None:
+                removed = {"field": "cases", "n_removed": 0}
+                trim["removed"].append(removed)
+            removed["n_removed"] += 1
+            sizes[key] = _size(block)
+            total = sum(sizes.values())
+            report["blocks"][key] = sizes[key]
+            rounds += 1
+            continue
         rounds += 1
         key = max(sizes, key=lambda item: sizes[item])
         block = view[key]
@@ -499,6 +535,11 @@ def _fit_blocks(view: Dict[str, Any], keys: Tuple[str, ...], budget: int,
     report["trimmed"] = total != report["before_chars"]
     report["rounds"] = rounds
     report["detail_ref"] = "the stored prediction context"
+    if whole_cases and total > budget:
+        report["over_budget"] = True
+        report["note"] = ("no removable history cases remain; protected statistics "
+                          "exceed this shared ceiling. The existing whole-request "
+                          "budget still determines whether the request can be sent")
     return report
 
 
@@ -546,7 +587,7 @@ def apply_provider_block_budgets(view: Dict[str, Any]) -> Dict[str, Any]:
     if evidence_keys:
         limits["gcr_evidence"] = _fit_blocks(
             view, evidence_keys, gcr_evidence_budget_chars(),
-            kind_for=lambda key: key)
+            kind_for=lambda key: key, whole_cases=True)
     # Retrieval evidence is EVIDENCE, not "other non-core material": it is
     # governed by the whole-request budget, never squeezed by the non-core
     # ceiling (which could otherwise empty the very rule body the agent must

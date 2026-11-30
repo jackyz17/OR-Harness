@@ -97,8 +97,9 @@ class TestGDecoupling(GCase):
         first=self.check_g(r)
         closed=self.close_g()
         following=self.predict_g(episode='next')
-        input_ref=following.trace.model_info['hplus']['input_ref']
-        frozen=copy.deepcopy(get_value(self.h.store,input_ref))
+        frozen=copy.deepcopy(self.provider.requests[-1]['prediction_context'])
+        self.assertNotIn('input_ref', following.trace.model_info['hplus'])
+        manifest=self.h.store.get_prediction_context(following.trace.model_info['prediction_context_id'])
         ordinary=self.check_g(r,evidence=False)
         from or_harness.world_model.episode_closeout import build_paired_feedback
         def current_pair():
@@ -107,7 +108,8 @@ class TestGDecoupling(GCase):
         self.assertEqual(ordinary['state'],'passed')
         self.assertEqual(current['benefit']['label_eligibility'],'unknown')
         self.assertNotIn('observed',current['benefit'])
-        self.assertEqual(get_value(self.h.store,input_ref),frozen)
+        self.assertEqual(self.h.store.get_prediction_context(following.trace.model_info['prediction_context_id']),manifest)
+        self.assertEqual(self.provider.requests[-1]['prediction_context'],frozen)
         second=self.check_g(r)
         self.assertNotEqual(second['g_assessment_ref'],first['g_assessment_ref'])
         current=current_pair()

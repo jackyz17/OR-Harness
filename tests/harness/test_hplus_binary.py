@@ -371,12 +371,14 @@ class TestBinaryHplus(BinaryCase):
         self.assertEqual(self.h.sbank.get(entry_id).rule['active_version'],1)
         # Freeze a prediction before the later independent checks exist.
         frozen,_=self.predict('before-validation',0)
-        input_ref=frozen.trace.model_info['hplus']['input_ref']
-        frozen_input=copy.deepcopy(get_value(self.h.store,input_ref))
+        frozen_signal=copy.deepcopy(frozen.trace.model_info['hplus'])
+        self.assertNotIn('input_ref', frozen_signal)
+        frozen_input=copy.deepcopy(self.provider.requests[-1]['prediction_context'])
+        frozen_audit=self.h.store.get_prediction_context(frozen.trace.model_info['prediction_context_id'])
         old_feedback=copy.deepcopy(frozen_input['hplus_feedback'])
         self.assertEqual(old_feedback,self.provider.requests[-1]['prediction_context']['hplus_feedback'])
-        # Planning releases the runtime context; H+ keeps the actual input
-        # as immutable evidence for review and historical feedback.
+        # Planning releases the full runtime input. A zero keeps its frozen
+        # signal/audit, without retaining all historical feedback for replay.
         with self.assertRaises(ContextExpired):
             self.h.get_prediction_context(frozen.trace.model_info['prediction_context_id'])
         p,_=self.predict('independent',0)
@@ -393,8 +395,9 @@ class TestBinaryHplus(BinaryCase):
         _,wrong=self.solve('independent-upper',lower=False,performed_method=upper_method)
         self.assertEqual(wrong.quality['objective'],92)
         self.assertEqual(wrong.execution_features['task_check']['state'],'failed')
-        self.assertEqual(get_value(self.h.store,input_ref),frozen_input)
-        self.assertEqual(get_value(self.h.store,input_ref)['hplus_feedback'],old_feedback)
+        self.assertEqual(self.h.strategy_predictions.get(frozen.prediction_id).trace.model_info['hplus'], frozen_signal)
+        self.assertEqual(self.h.store.get_prediction_context(frozen.trace.model_info['prediction_context_id']), frozen_audit)
+        self.assertEqual(frozen_input['hplus_feedback'],old_feedback)
         self.predict('covered-next',0)
         feedback=self.provider.requests[-1]['prediction_context']['hplus_feedback']
         row=next(e for e in feedback['settled_examples'] if e['prediction_id']==result['induction_receipt']['prediction_id'])

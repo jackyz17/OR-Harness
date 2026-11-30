@@ -174,13 +174,6 @@ def diagnose_provider_failure(
 #: Which request key selects the new protocol on the provider call.
 PROTOCOL_REQUEST_KEY = "prediction_protocol"
 
-#: The three R events, rendered from the ONE shared definition table so the
-#: prompt the model reads and the label the framework records cannot drift.
-_R_EVENT_PROMPT_BULLETS = "".join(
-    "    * " + _name + " — " + R_EVENT_DEFINITIONS[_name] + ";\n"
-    for _name in ("timeout", "environment_failure",
-                  "implementation_failure"))
-
 #: The system prompt for the strategy-outcome protocol. The model fills a
 #: FIXED schema: the framework supplies the candidate and the input identity,
 #: the model may only fill the prediction content fields.
@@ -349,7 +342,8 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "  OBSERVABLE EVENT NAMES (use EXACTLY one of these when it applies — "
     "the framework has a channel that can confirm or refute it, and an "
     "event outside this list can never be scored):\n"
-    + _R_EVENT_PROMPT_BULLETS +
+    "    * implementation_failure, timeout, environment_failure — use the "
+    "authoritative definitions in request.risk_convention.event_definitions;\n"
     "    * solver_reported_infeasible — the solver would report the model "
     "infeasible (a VERDICT about the model as given, not by itself a "
     "strategy failure);\n"
@@ -588,7 +582,8 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "`structural` and `semantic` lists are INDEXES: they keep their own "
     "signal (applicability for structural, `similarity` for semantic) and "
     "point at the content (`knowledge_ref` / `claim_ref` / `full_text_ref`) "
-    "rather than repeating it. A similarity is a DISCOVERY signal only, "
+    "rather than repeating it. Within a hit, body_content_ref and when_ref "
+    "point to its readable content.rule_body. A similarity is a DISCOVERY signal only, "
     "never a quality or risk estimate.\n"
     "PREDICTION REMINDERS: C/R reminders retain their own applicability. "
     "They do not supply a G correction. Conditional G statistics report "

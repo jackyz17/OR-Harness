@@ -334,21 +334,45 @@ def calibration_projection(summary):
     return out
 
 
+def _feedback_audit(value):
+    """Identity/counts of a runtime value, never its window or case bodies."""
+    out = {"digest": digest(value), "storage": "runtime_only"}
+    if not isinstance(value, dict):
+        return out
+    out.update({k: copy.deepcopy(v) for k, v in value.items()
+                if (k.endswith("_version") or k.startswith("n_") or k in
+                    ("published_at", "as_of", "model_identity"))
+                and not isinstance(v, (dict, list))})
+    if isinstance(value.get("window"), dict):
+        out["window"] = {k: v for k, v in value["window"].items()
+                         if not isinstance(v, (dict, list))}
+    out["selected_pair_ids"] = [r["evaluation_id"] for r in value.get("pairs") or []
+                                 if isinstance(r, dict) and r.get("evaluation_id")]
+    return out
+
+
 def release_context(store, context_id, *, reason="consumed"):
     with store.transaction() as conn:
         leased = conn.execute("SELECT in_use,lease_until FROM runtime_inputs WHERE context_id=?", (context_id,)).fetchone()
-        if leased and leased["in_use"] and leased["lease_until"] > time.time():
-            return False
         row = conn.execute("SELECT payload FROM prediction_contexts WHERE context_id=?",
                            (context_id,)).fetchone()
         if row:
             header = store.loads(row["payload"])
             if header.get("context_version") != "wm-context/4":
                 return  # historical artifacts are never automatically rewritten
+            if leased and leased["in_use"] and leased["lease_until"] > time.time():
+                header["release_requested"] = reason
+                conn.execute("UPDATE prediction_contexts SET payload=? WHERE context_id=?",
+                             (store.dumps(header), context_id))
+                return False
             header["lifecycle"] = reason
+            header.pop("release_requested", None)
+            header["runtime_body"] = {"state": "released", "reason": reason,
+                                      "released_at": time.time()}
             conn.execute("UPDATE prediction_contexts SET payload=? WHERE context_id=?",
                          (store.dumps(header), context_id))
         conn.execute("DELETE FROM runtime_inputs WHERE context_id=?", (context_id,))
+        return True
 
 
 def expire_contexts(store):
@@ -377,29 +401,25 @@ def persist_context(store, context):
     header["input_digest"] = digest(raw)
     header["conditions"] = {k: copy.deepcopy(v) for k, v in context.snapshot.items()
                             if k not in ("coverage", "harness_state")}
-    # Only actually selected evidence gets an immutable historical value.
+    # Runtime projections are not historical facts. Keep only their identities
+    # in the manifest; the exact frozen values live in the consumable row.
     with store.transaction() as conn:
         header["evidence_versions"] = [
-            {"identity": hit.get("identity"), "value_ref": put_value(
-                conn, store, "evidence", hit)} for hit in context.retrieval.hits]
+            {"identity": hit.get("identity"), "version": hit.get("version"),
+             "digest": digest(hit)} for hit in context.retrieval.hits]
         header["problem_ref"] = put_value(conn, store, "problem_input",
                                           context.joint.to_dict())
         # The large problem is stored once per actual version even while
         # multiple decisions are active. Runtime input is never a full bank.
         raw["joint"] = {"value_ref": header["problem_ref"]}
         header["feedback_versions"] = {
-            name: put_value(conn, store, "feedback", value)
+            name: _feedback_audit(value)
             for name, value in (("calibration", context.strategy_calibration),
                                 ("paired", context.paired_feedback),
                                 ("hplus", context.hplus_feedback)) if value}
-        # These exact values already have immutable references in the audit
-        # manifest. The live input resolves them instead of persisting them
-        # again; release/expiry semantics still use the same runtime row.
+        header["runtime_storage"] = "inline-history/1"
+        header["runtime_body"] = {"state": "active", "source": "runtime_inputs"}
         from or_harness.core.evidence_encoding import share_values
-        for field,name in (('strategy_calibration','calibration'),('paired_feedback','paired'),('hplus_feedback','hplus')):
-            if name in header['feedback_versions']:
-                raw[field]={'$shared':header['feedback_versions'][name]}
-        raw['retrieval']['hits']=[{'$shared':row['value_ref']} for row in header['evidence_versions']]
         raw=share_values(store,raw)
         conn.execute("INSERT OR IGNORE INTO prediction_contexts VALUES (?,?,?,?,?)",
                      (context.context_id, context.task_id, context.episode_id,
@@ -441,9 +461,10 @@ def read_context(store, context_id):
         raise ContextExpired(f"context {context_id!r} expired or consumed; create a new decision")
     if data.get("context_version") == "wm-context/4":
         row = store.conn.execute(
-            "SELECT payload,expires_at FROM runtime_inputs WHERE context_id=?",
+            "SELECT payload,expires_at,in_use,lease_until FROM runtime_inputs WHERE context_id=?",
             (context_id,)).fetchone()
-        if row is None or row["expires_at"] <= time.time():
+        if row is None or (row["expires_at"] <= time.time()
+                           and not (row["in_use"] and row["lease_until"] > time.time())):
             raise ContextExpired(f"context {context_id!r} expired or consumed; "
                                  "create a new decision (audit manifest remains readable)")
         from or_harness.core.evidence_encoding import resolve_values
@@ -490,3 +511,9 @@ def lease_context(store, context):
         with store.transaction() as conn:
             conn.execute("UPDATE runtime_inputs SET in_use=MAX(0,in_use-1) WHERE context_id=?",
                          (context.context_id,))
+            row = conn.execute("SELECT in_use,expires_at FROM runtime_inputs WHERE context_id=?",
+                               (context.context_id,)).fetchone()
+            manifest = store.get_prediction_context(context.context_id)
+            reason = (store.loads(manifest).get("release_requested") if manifest else None)
+            if row and not row["in_use"] and (reason or row["expires_at"] <= time.time()):
+                release_context(store, context.context_id, reason=reason or "expired")

@@ -49,6 +49,14 @@ this representation to avoid repeated compaction loss. Original predictions,
 evaluations and the independent `observation_facts` source remain unchanged;
 this step makes no semantic or learning judgement and calls no model.
 
+In each strategic-knowledge hit, `rule_body` is the readable when/do/expect
+carrier. Equal paragraphs in `knowledge.rule.body` use `body_content_ref`, and
+an equal `semantic_applicability.when` uses `when_ref`, both pointing inside the
+same hit's `content.rule_body`. Equality uses the existing paragraph whitespace
+normalisation, without semantic matching. Different content, original `body_ref`,
+predicates, verification, evidence and applicability remain. Whole-hit trimming
+keeps these local references and their targets together; stored rules are unchanged.
+
 | Request block | What the model can use |
 |---|---|
 | `strategy_outcome_calibration.conditional_g` | Attributable passes, failures and unknowns on comparable tasks. Match the observation rule, metric, scope and known structure and execution settings |
@@ -84,7 +92,12 @@ are duplicated in the configuration audit, and request budgets are unchanged.
 
 The history block (`prediction_execution_pairs`) is delivered through a provider-only compact view derived on every read; the stored block and calibration database are unchanged. Each pair keeps its task conditions, the recorded plan/actual method difference, the original prediction, the real observation, the error, the recorded attribution, the G/C/R metric and observation-rule versions, eligibility/unknown/comparability facts, and a `detail_ref` that restores every reduced field. A crash keeps no observed G (never zero) and an unknown risk label stays unknown. Free-text and audit scaffolding are replaced by references before any case is dropped; cases are dropped only from the tail of the relevance order, and every dropped case is reported with its inspect reference.
 
-Three independent provider-only character ceilings apply: history feedback (`OR_HARNESS_HISTORY_FEEDBACK_CHARS`, default 30000), shared G/C/R evidence (`OR_HARNESS_GCR_EVIDENCE_CHARS`, default 60000) and other non-core material (`OR_HARNESS_NONCORE_CHARS`, default 20000). Each G/C/R selector still returns at most 10 local cases. Entering the trimmer adds no fixed case cap: fitting cases stay, and actual overflow removes tails in the existing relevance order, with coverage and global statistics preserved. The largest block is reduced first under the existing shared-budget mechanism.
+Three independent provider-only character ceilings apply: history feedback (`OR_HARNESS_HISTORY_FEEDBACK_CHARS`, default 30000), shared G/C/R evidence (`OR_HARNESS_GCR_EVIDENCE_CHARS`, default 60000) and other non-core material (`OR_HARNESS_NONCORE_CHARS`, default 20000). Each G/C/R selector still returns at most 10 local cases. A fitting shared GCR pool stays unchanged. On overflow, remove one whole tail case from the largest block that still has cases, refresh coverage and remeasure before another removal. Retained records and protected global/interface statistics stay intact. Other pools retain their existing trimming. If protected summaries alone exceed the shared ceiling, report `over_budget` and retain them; the existing whole-request check determines sendability.
+
+The complete authoritative R event definitions travel in the protected
+`risk_convention.event_definitions` request field. The system prompt references
+that field instead of repeating the definitions. Event meanings, labels and
+probability/scoring contracts are unchanged.
 
 The WHOLE request (system prompt + JSON body) is then measured against `OR_HARNESS_INPUT_BUDGET_TOKENS`; the provider's own `count_tokens` is used when exposed, otherwise a labelled conservative estimate counts CJK/JSON-dense text more heavily than `chars/4`. On overflow the history feedback is reduced first, then other non-core blocks, then G/C/R evidence; the current task, candidate, execution constraints and prediction contract are never truncated. If that protected core alone exceeds the bound the request is NOT sent: the prediction is recorded as invalid with `failure.kind=request_over_budget` and its size diagnostics. Inspect `request_size` (`tokens`, `token_basis`, `trimming`, `sendable`, `over_budget`) and `request_omissions` on the saved prediction. See [published feedback and calibration](episode_closeout.md#published-feedback) and [H+ learning labels](induction.md#read-publication-completion-and-learning-separately) for the observation rules.
 

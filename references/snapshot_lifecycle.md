@@ -7,9 +7,9 @@ Use this page to recover a saved input, run fixed-memory tests or maintain old s
 | Record | What is stored and for how long |
 |---|---|
 | Current `BeliefSnapshot` | In-memory view of the task, progress, capability evidence and budget. `snapshot` persists a compact condition receipt |
-| `runtime_inputs` | Working input shared by a decision's candidates. Released on successful close-out or expired by reuse limits |
-| `prediction_contexts` | Saved input manifest, selected versions and digest for audit. Available after working-input release, subject to calibration archival |
-| `frozen_conditions` and `condition_values` | Shared, immutable problem, progress and referenced evidence values. Action and prediction links resolve these facts |
+| `runtime_inputs` | Exact frozen working input, including calibration windows, selected pair projections and retrieval material. Shared by a decision's candidates, then released on consumption/close-out or expiry |
+| `prediction_contexts` | Small audit manifest: identities, input/history digests, versions, counts and selected pair IDs. `runtime_body.state=released` explicitly marks unavailable historical text |
+| `frozen_conditions` and `condition_values` | Functional problem/progress facts, rule versions and necessary learning evidence. New contexts do not permanently intern full feedback windows or pair projections |
 
 A close-out with unfinished actions keeps its working input. A completed close-out releases it. For a released or expired context, read `orx context --context-id CTX --audit` or start a new decision. Ordinary reuse requires an active input and reports `ContextExpired` (CLI exit 2) otherwise. See [input identity and audit](world_model_contract.md#4-inspect-a-prediction-and-its-input).
 
@@ -21,6 +21,19 @@ A close-out with unfinished actions keeps its working input. A completed close-o
 | `OR_HARNESS_CONTEXT_CALL_LEASE_S` | 3,600 seconds of protection for an in-progress provider call |
 
 Context writes and consumption apply the limits. Capacity pressure expires older unleased inputs first. A new input is refused if it still exceeds capacity after eligible inputs expire.
+
+An in-flight lease protects its exact input even after the ordinary reuse TTL.
+A release requested during a call is deferred until its last lease ends. Active
+payload limits measure the runtime bodies themselves, including historical
+material, rather than small pointers to permanently retained windows.
+
+New `feedback_versions` entries are audit summaries with `storage=runtime_only`,
+not immutable-value references. Read active bodies through the context API;
+after release use the manifest, without filling gaps from today's publication.
+Legacy manifests, shared feedback/pair objects and old full H+ inputs remain
+readable as saved. This change does not migrate or reclaim those old objects;
+old-bank reclamation needs a separate dependency review and backup. Latest
+published calibration and original evaluations remain complete and independent.
 
 ## Read historical records
 

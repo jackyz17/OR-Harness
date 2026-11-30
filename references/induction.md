@@ -625,6 +625,18 @@ A `wm-hplus-review/2` receipt supports label 1 for an actual new version with a 
 
 Read material for J before submitting. If `index_sync.state` is `deferred`, retry the identical submission to resume indexing with the saved receipt. A completed J accepts only the same submission on retry.
 
+H+ freezes its decision, hypothesis, applicability, verification conditions and
+prediction/context identity before execution. It does not retain the whole
+world-model context as `hplus_input`. Prospective positive reviews and nohplus /
+random controls retain a compact prediction-time baseline with existing rule/body
+references; frozen/manual and ordinary H+=0 paths keep their signal without an
+unused full input. In particular, nohplus H+=0 still needs its frozen baseline.
+Unexecuted/skipped new inputs are released when no recorded consumer needs them.
+Pending jobs and valid completed learning receipts retain their actual baseline
+dependencies. A missing control baseline is reported unavailable, never replaced
+with current knowledge. Older full-input references remain readable without
+automatic migration.
+
 ## Existing-entry use and utility
 
 For an adopted rule, pass `execute --used-entry-ids ENTRY@VERSION`. An omitted

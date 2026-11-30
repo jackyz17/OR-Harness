@@ -351,14 +351,16 @@ def maintain_snapshots(home, *, apply=False, backup=None, vacuum=False, expire_o
                     header["input_digest"] = digest(data)
                     header["problem_ref"] = put_value(transaction, store, "problem_input", data.get("joint") or {})
                     header["evidence_versions"] = [
-                        {"identity": hit.get("identity"), "value_ref": put_value(transaction, store, "evidence", hit)}
+                        {"identity": hit.get("identity"), "version": hit.get("version"), "digest": digest(hit)}
                         for hit in (data.get("retrieval") or {}).get("hits", [])]
                     header["target_versions"] = [put_value(transaction, store, "knowledge_target", target)
                                                   for target in data.get("knowledge_targets", [])]
-                    header["feedback_versions"] = {name: put_value(transaction, store, "feedback", value)
+                    from or_harness.world_model.conditions import _feedback_audit
+                    header["feedback_versions"] = {name: _feedback_audit(value)
                         for name, value in (("calibration", calibration_projection(data.get("strategy_calibration"))),
                                             ("paired", data.get("paired_feedback")),
                                             ("hplus", data.get("hplus_feedback"))) if value}
+                    header["runtime_body"] = {"state": "released", "reason": "expired_maintenance"}
                     transaction.execute("UPDATE prediction_contexts SET payload=? WHERE context_id=?", (store.dumps(header), context_id))
                 gc = _knowledge_version_gc(transaction, home)
                 for key in gc["candidates"]:

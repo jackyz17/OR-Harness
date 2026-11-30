@@ -607,12 +607,14 @@ class TestCalibrationChannel(M4Case):
         bind_legacy(self.h,prediction.prediction_id,
                                      record.action_id)
         self.h.close_episode("t1", "ep1")
-        from or_harness.world_model.conditions import ContextExpired, get_value
+        from or_harness.world_model.conditions import ContextExpired, digest
         with self.assertRaises(ContextExpired):
             self.h.get_prediction_context(ctx1.context_id)
         header = self.h.store.loads(self.h.store.get_prediction_context(ctx1.context_id))
-        stored = get_value(self.h.store, header["feedback_versions"]["calibration"])
-        self.assertEqual(stored, ctx1.strategy_calibration)
+        audit = header["feedback_versions"]["calibration"]
+        self.assertEqual(audit['digest'], digest(ctx1.strategy_calibration))
+        self.assertEqual(audit['storage'], 'runtime_only')
+        self.assertEqual(header['runtime_body']['state'], 'released')
         self.assertEqual(json.dumps(ctx1.to_dict(), sort_keys=True), frozen,
                          "closing releases the runtime input without rebasing its frozen values")
 

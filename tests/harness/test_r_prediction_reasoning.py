@@ -38,6 +38,7 @@ class TestRiskReasoningPrompt(unittest.TestCase):
                         'execution_constraints': {'executor': {'timeout_seconds': 30}},
                         'implementation_r_evidence': {'cases': []},
                     },
+                    'risk_convention': {'event_definitions': copy.deepcopy(R_EVENT_DEFINITIONS)},
                 }
                 event = {'event': 'timeout', 'basis': 'Scripted fixture; no measured execution throughput.'}
                 if probability is not None:
@@ -101,7 +102,11 @@ class TestRiskReasoningPrompt(unittest.TestCase):
                 ):
                     self.assertIn(policy, text)
                 for event_name in R_EVENTS:
-                    self.assertIn(R_EVENT_DEFINITIONS[event_name], prompt)
+                    definition = R_EVENT_DEFINITIONS[event_name]
+                    self.assertNotIn(definition, prompt)
+                    self.assertEqual(frozen['risk_convention']['event_definitions'][event_name], definition)
+                    self.assertEqual(wire['messages'][1]['content'].count(definition), 1)
+                self.assertIn('request.risk_convention.event_definitions', prompt)
                 self.assertIn('MAXIMUM single-event probability', prompt)
                 self.assertIn('NOT a joint failure probability', prompt)
 

@@ -1325,6 +1325,42 @@ def _compact_provider_content(content: Dict[str, Any]) -> Dict[str, Any]:
     return content
 
 
+def _dedupe_rule_body(content: Dict[str, Any]) -> None:
+    """Reference only demonstrably equal rule paragraphs in this same hit."""
+    from or_harness.strategy.applicability import _as_text
+    canonical = content.get("rule_body")
+    if not isinstance(canonical, dict):
+        return
+
+    def same_text(left, right):
+        # rule_body already uses this whitespace normalisation. Do not coerce
+        # structured legacy methods, missing values or numbers into paragraphs.
+        return (isinstance(left, str) and isinstance(right, str)
+                and bool(_as_text(right)) and _as_text(left) == _as_text(right))
+
+    knowledge = content.get("knowledge")
+    rule = knowledge.get("rule") if isinstance(knowledge, dict) else None
+    body = rule.get("body") if isinstance(rule, dict) else None
+    if (isinstance(body, dict)
+            and rule.get("body_content_ref") in (None, "content.rule_body")
+            and all(same_text(body.get(key), canonical.get(key))
+                    for key in ("when", "do", "expect"))):
+        extra = {key: value for key, value in body.items()
+                 if key not in ("when", "do", "expect")}
+        if extra:
+            rule["body"] = extra
+        else:
+            rule.pop("body")
+        # body_ref may already identify the original rule version. Keep it.
+        rule["body_content_ref"] = "content.rule_body"
+    applicability = content.get("semantic_applicability")
+    if (isinstance(applicability, dict)
+            and applicability.get("when_ref") in (None, "content.rule_body.when")
+            and same_text(applicability.get("when"), canonical.get("when"))):
+        applicability.pop("when")
+        applicability["when_ref"] = "content.rule_body.when"
+
+
 def _project_retrieval_for_provider(view: "RetrievalView") -> Dict[str, Any]:
     """The duplicate-free retrieval block the provider is actually given.
 
@@ -1388,6 +1424,8 @@ def _project_retrieval_for_provider(view: "RetrievalView") -> Dict[str, Any]:
                     if rec.get(key) is not None:
                         content = _merge_content(content, {key: rec[key]})
         content = _dedupe_content_text(content)
+        if hit.get("layer") == "strategic_knowledge":
+            _dedupe_rule_body(content)
         content = _compact_provider_content(content)
         new_hit = copy.deepcopy(hit)
         new_hit["content"] = content

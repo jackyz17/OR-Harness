@@ -414,15 +414,18 @@ class TestCommonCRScoring(RCase):
 class TestMultiEventRParsing(RCase):
     """The three R events are parsed under ONE strict rule each."""
 
-    def test_prompt_uses_the_same_event_definitions_as_the_labels(self):
+    def test_request_supplies_the_authoritative_event_definitions(self):
         from or_harness.world_model.strategy_prediction import (
             STRATEGY_OUTCOME_SYSTEM_PROMPT)
         from or_harness.world_model.contracts import (
             R_EVENT_DEFINITIONS, R_EVENTS)
+        self.predict_r()
+        definitions = self.provider.requests[-1]['risk_convention']['event_definitions']
+        self.assertEqual(definitions, R_EVENT_DEFINITIONS)
         for name in R_EVENTS:
             self.assertIn(name, STRATEGY_OUTCOME_SYSTEM_PROMPT)
-            self.assertIn(R_EVENT_DEFINITIONS[name],
-                          STRATEGY_OUTCOME_SYSTEM_PROMPT)
+            self.assertNotIn(definitions[name], STRATEGY_OUTCOME_SYSTEM_PROMPT)
+        self.assertIn('request.risk_convention.event_definitions', STRATEGY_OUTCOME_SYSTEM_PROMPT)
         self.assertIn("MAXIMUM single-event probability",
                       STRATEGY_OUTCOME_SYSTEM_PROMPT)
         self.assertIn("NOT a joint failure probability",
