@@ -64,6 +64,10 @@ class TestRiskReasoningPrompt(unittest.TestCase):
                                  probability)
                 text = ' '.join(prompt.split())
                 for policy in (
+                    'Before predicting G/C/R for this candidate',
+                    'key mechanisms governing its actual execution and their potential consequences',
+                    'considering the current task structure, candidate strategy and historical evidence',
+                    'Ground each signal in this reasoning rather than relying solely on empirical judgments from similar historical cases',
                     'unpruned search space from domain cardinalities before crediting pruning',
                     'preprocessing, decomposition or structural reductions actually supported by the candidate',
                     'constraint coupling', 'per-node work',
