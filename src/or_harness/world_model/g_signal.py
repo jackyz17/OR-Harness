@@ -442,8 +442,19 @@ def observe_faithful_g(summary, records, prediction, *, store=None):
             reasons.append("missing or invalid sourced G attribution")
         if audit and checked_attribution(record, audit).get("issues"):
             reasons.append("attribution references no longer resolve to the execution evidence")
-        if not candidate.method or method_key(record.method_planned) != method_key(candidate.method):
+        planned, expected = method_key(record.method_planned), method_key(candidate.method)
+        # An identical nonempty step sequence under a different label is
+        # still the same declared plan, provided substantive fields agree.
+        same_steps = bool(expected.get("steps")) and all(
+            planned.get(key) == expected.get(key)
+            for key in ("steps", "fallback", "extra"))
+        if not candidate.method or (planned != expected and not same_steps):
             reasons.append("the executed plan is not established as this candidate method")
+        from or_harness.adapters.solver import canonical_solver_interface
+        intended = canonical_solver_interface(getattr(candidate, "solver", None))
+        performed = canonical_solver_interface((record.solver or {}).get("name"))
+        if intended and performed and intended != performed:
+            reasons.append("the observed solver interface differs from the candidate's declared interface")
         if not record.method_actual:
             reasons.append("method_actual was not recorded")
         if audit.get("method_fidelity") != "faithful":

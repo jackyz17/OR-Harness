@@ -2182,9 +2182,10 @@ def select_r_history_evidence(
     config = history.get("config") or history_config()
     cap = int(limit or config.get("max_local_cases") or DEFAULT_MAX_LOCAL_CASES)
     pool = history.get("pool") or []
-    interface = getattr(candidate, "solver", None) or (
+    from or_harness.adapters.solver import canonical_solver_interface
+    interface = canonical_solver_interface(getattr(candidate, "solver", None) or (
         ((getattr(context, "solving_context", None) or {}).get(
-            "execution_context") or {}).get("solver_interface"))
+            "execution_context") or {}).get("solver_interface")))
     method_floor = float(config.get("method_similarity_threshold") or 0.0)
     ranked: List[Tuple[Tuple[int, int, float, str], Dict[str, Any]]] = []
     for row in pool:
@@ -2197,7 +2198,7 @@ def select_r_history_evidence(
                 # window execution keeps its own record-derived events.
                 row = {**row, "evaluation": {}}
         similarity = _method_scores(row, history, candidate)
-        same_interface = bool(interface) and row.get("solver_interface") == interface
+        same_interface = bool(interface) and canonical_solver_interface(row.get("solver_interface")) == interface
         technical = (similarity.get("method") is not None
                      and similarity["method"] >= method_floor)
         if same_interface:

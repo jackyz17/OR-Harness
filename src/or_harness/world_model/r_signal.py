@@ -306,7 +306,7 @@ def technical_attempt_fact(record):
     return fact
 
 
-def bound_r_observation(harness, prediction, action):
+def bound_r_observation(harness, prediction, action, *, cutoff=None):
     execution_id = getattr(action, "linked_execution_id", None)
     record = (harness.bank.get_pending(execution_id) or harness.bank.get(execution_id)) if execution_id else None
     if record is None:
@@ -319,13 +319,20 @@ def bound_r_observation(harness, prediction, action):
         fact = technical_attempt_fact(record)
     convention = (prediction.trace.model_info or {}).get("risk_convention") or {}
     if convention.get("observation_rule_version") == R_OBSERVATION_VERSION:
-        from or_harness.world_model.implementation_facts import implementation_window, episode_actions
+        from or_harness.world_model.implementation_facts import (
+            implementation_window, episode_actions, episode_execution_records,
+        )
+        from or_harness.adapters.solver import canonical_solver_interface
         actions = episode_actions(harness, prediction.candidate.task_id, prediction.candidate.episode_id)
-        window = implementation_window(prediction, actions, [record] if record else [])
+        records = episode_execution_records(harness, actions)
+        window = implementation_window(prediction, actions, records, cutoff=cutoff)
         fact["formal_technical_outcome"] = {k: copy.deepcopy(fact.get(k)) for k in
                                              ("label", "reason", "observation_rule_version", "scoring_rule_version", "unit", "scope")}
         fact.update(copy.deepcopy(R_CONVENTION))
         fact.update(window)
+        fact["actual_solver_interface"] = fact.get("solver_interface")
+        fact["solver_interface"] = canonical_solver_interface(prediction.candidate.solver)
+        fact["interface_source"] = "CandidateRef.solver at prediction time"
         fact["r_events"]["implementation_failure"] = {"label": window["label"],
             "basis": window["reason"], "scope": window["scope"]}
         for name in ("timeout", "environment_failure"):
@@ -594,9 +601,9 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                 action_id = prediction.trace.model_info.get("bound_action_id")
                 action = harness.actions.get(action_id) if action_id else None
                 if action:
-                    fact = bound_r_observation(harness, prediction, action)
+                    fact = bound_r_observation(harness, prediction, action, cutoff=closed_at)
                 else:
-                    fact = implementation_window(prediction, actions, records)
+                    fact = implementation_window(prediction, actions, records, cutoff=closed_at)
                     if not fact["implemented"]:
                         continue
                     fact["r_events"] = {name: {"label": fact["label"] if name == "implementation_failure" else None}
@@ -604,18 +611,19 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                     coverage_gaps.append({"prediction_id": prediction.prediction_id,
                         "selection_action_id": choice.action_id, "label": fact["label"],
                         "reason": "selected implementation has no formal execution; facts retained, no formal Evaluation fabricated"})
-                # A local implementation may have no formal receipt. Its
-                # selected candidate still declares the existing interface
-                # identity; never infer one from a solver family or name alias.
-                fact = {**fact, "solver_interface": (
-                    fact.get("solver_interface") or prediction.candidate.solver)}
+                # The risk forecast is conditioned on the declared interface,
+                # not a later fallback's actual interface.
+                from or_harness.adapters.solver import canonical_solver_interface
+                fact = {**fact, "solver_interface": canonical_solver_interface(prediction.candidate.solver),
+                        "interface_source": "CandidateRef.solver at prediction time"}
                 facts[(str(task_id), str(episode_id or ""), choice.action_id)] = fact
     for evaluation, prediction in current:
         fact = (evaluation.risk or {}).get("implementation_observation") or {}
         key = (str(evaluation.task_id), str(evaluation.episode_id or ""), fact.get("selection_action_id"))
         if key not in facts and fact.get("selection_action_id"):
-            facts[key] = {**fact, "solver_interface": (
-                fact.get("solver_interface") or prediction.candidate.solver)}
+            from or_harness.adapters.solver import canonical_solver_interface
+            facts[key] = {**fact, "solver_interface": canonical_solver_interface(prediction.candidate.solver),
+                          "interface_source": "CandidateRef.solver at prediction time"}
     scores = {name: [] for name in R_EVENTS}
     asked = {name: 0 for name in R_EVENTS}
     reported = {name: 0 for name in R_EVENTS}
@@ -631,7 +639,8 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
         for name, probability in valid.items():
             detail = ((evaluation.risk or {}).get("r_events_observation") or {}).get("events", {}).get(name) or {}
             label = detail.get("label")
-            if label in (0, 1) and detail.get("comparable") and (
+            current_label = ((facts[identity].get("r_events") or {}).get(name) or {}).get("label")
+            if label in (0, 1) and label == current_label and detail.get("comparable") and (
                     name != "implementation_failure" or detail.get("observation_rule_version") == R_OBSERVATION_VERSION):
                 scores[name].append({"identity": identity, "probability": probability,
                                      "brier": (probability - label) ** 2})

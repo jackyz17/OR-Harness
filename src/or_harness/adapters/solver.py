@@ -136,6 +136,15 @@ class GurobiAdapter(SolverAdapter):
         return self._spec_probe("gurobipy module found; license/runtime not tested")
 
 
+def canonical_solver_interface(value):
+    """Normalize only known adapter/API aliases, never solver families."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    name = value.strip().lower()
+    return {"highspy": "highs", "pyscipopt": "scip", "coptpy": "copt",
+            "gurobipy": "gurobi"}.get(name, name)
+
+
 def default_adapters() -> List[SolverAdapter]:
     return [HiGHSAdapter(), PuLPAdapter(), ORToolsAdapter(), SCIPAdapter(),
             COPTAdapter(), PyomoAdapter(), GurobiAdapter()]

@@ -26,6 +26,21 @@ def episode_actions(harness, task_id, episode_id):
             if str(a.episode_id or "") == str(episode_id or "")]
 
 
+def episode_execution_records(harness, actions):
+    """Resolve actual execute receipts once, within the caller's episode."""
+    records = {}
+    for action in actions:
+        eid = action.linked_execution_id
+        if (action.action_type != "execute_strategy" or action.source == "hypothetical"
+                or not eid or eid in records
+                or (action.outcome or {}).get("phase") == "association"):
+            continue
+        record = harness.bank.get_pending(eid) or harness.bank.get(eid)
+        if record is not None and record.source == "executed":
+            records[eid] = record
+    return list(records.values())
+
+
 def _refs(value, name):
     if not isinstance(value, list) or not value or any(
             not isinstance(v, str) or not v.strip() or len(v) > 1000 for v in value):
@@ -206,7 +221,9 @@ def collect_facts(actions, records=(), *, cutoff=None):
     for record in records:
         action = next((a for a in actions if a.linked_execution_id == record.execution_id
                        and a.action_type == "execute_strategy"), None)
-        if not action or action.ended_at is None or (cutoff is not None and action.ended_at > cutoff):
+        if (not action or action.source == "hypothetical"
+                or (action.outcome or {}).get("phase") == "association"
+                or action.ended_at is None or (cutoff is not None and action.ended_at > cutoff)):
             continue
         formal = technical_attempt_fact(record)
         if formal["label"] != 1:
@@ -245,11 +262,16 @@ def _merge(found, fact):
 
 
 def implementation_window(prediction, actions, records=(), *, cutoff=None):
-    selected = choices(actions, prediction.prediction_id)
+    from or_harness.adapters.solver import canonical_solver_interface
+    selected = [a for a in choices(actions, prediction.prediction_id)
+                if a.source != "hypothetical"
+                and (cutoff is None or a.started_at <= cutoff)]
     choice = selected[0] if len(selected) == 1 else None
     start = choice.started_at if choice else None
     subsequent = [a.started_at for a in actions if choice and
                   a.action_type == "select_strategy" and (a.params or {}).get("kind") == "plan_next"
+                  and a.source != "hypothetical"
+                  and (cutoff is None or a.started_at <= cutoff)
                   and a.started_at >= start and a.action_id != choice.parent_action_id]
     coverages = [(a, (a.outcome or {}).get("implementation_coverage")) for a in actions
                  if a.source != "hypothetical" and a.ended_at is not None
@@ -257,18 +279,31 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
     coverages = [(a, c) for a, c in coverages if c and choice and
                  c.get("selection_action_id") == choice.action_id]
     ends = subsequent + [c["through"] for _, c in coverages if c.get("candidate_complete")]
-    end = min(ends) if ends else cutoff
+    end = min(ends + ([cutoff] if cutoff is not None else [])) if ends or cutoff is not None else None
+    # A formal receipt from a different explicitly observed interface is
+    # not evidence about implementing this candidate. Keep pre-execute
+    # host facts, but never use that receipt to prove a clean implementation.
+    declared = canonical_solver_interface(prediction.candidate.solver)
+    foreign = {r.execution_id for r in records if declared
+               and canonical_solver_interface((r.solver or {}).get("name")) not in (None, declared)}
+    own_actions = [a for a in actions if choice and a.action_type == "execute_strategy"
+                   and a.source != "hypothetical"
+                   and (a.params or {}).get("decision_choice_action_id") == choice.action_id
+                   and a.started_at >= start and (end is None or a.started_at <= end)]
+    foreign_own = foreign.intersection(a.linked_execution_id for a in own_actions)
     all_facts = collect_facts(actions, records, cutoff=cutoff)
     facts = [f for f in all_facts if choice and choice.action_id in f.get("selection_action_ids", [])
-             and start <= f["occurred_at"] and (end is None or f["occurred_at"] <= end)]
+             and start <= f["occurred_at"] and (end is None or f["occurred_at"] <= end)
+             and f.get("execution_id") not in foreign_own]
     positives = [f for f in facts if f.get("confirmed") is True and not f.get("conflicts")
                  and not f.get("excluded") and f.get("classification") == "implementation"
                  and (f.get("requires_correction") or f.get("obstructed"))]
-    submitted = any((a.params or {}).get("decision_choice_action_id") == choice.action_id
-                    and a.linked_execution_id == r.execution_id
+    submitted = any(a.linked_execution_id == r.execution_id
+                    and r.execution_id not in foreign_own
+                    and a.ended_at is not None and (end is None or a.ended_at <= end)
                     and ((r.execution_features or {}).get("executed") is True or
                          ((r.execution_features or {}).get("artifacts") or {}).get("submitted_script"))
-                    for a in actions for r in records) if choice else False
+                    for a in own_actions for r in records)
     implemented = bool(submitted or any(c.get("implemented") for _, c in coverages) or
         any(f.get("confirmed") is True and not f.get("excluded")
             and (f.get("requires_correction") or f.get("obstructed")) for f in facts))
@@ -276,7 +311,7 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
                      and c["from"] <= start and c["through"] >= end for _, c in coverages)
     ambiguous = any(not f.get("excluded") and (f.get("conflicts") or
                     f.get("confirmed") is not True or f.get("classification") == "unknown") for f in facts)
-    label = 1 if positives else 0 if complete and not ambiguous else None
+    label = 1 if positives else 0 if complete and not ambiguous and not foreign_own else None
     from or_harness.world_model.contracts import R_OBSERVATION_VERSION
     return {"observation_rule_version": R_OBSERVATION_VERSION,
             "scope": "selected_candidate_implementation_window", "label": label,
@@ -285,7 +320,8 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
                        "implementation coverage or selection attribution is incomplete"),
             "selection_action_id": choice.action_id if choice else None,
             "prediction_id": prediction.prediction_id, "start": start, "end": end,
-            "implemented": implemented, "complete": complete, "facts": facts,
+            "implemented": implemented, "complete": complete and not foreign_own, "facts": facts,
+            "excluded_interface_execution_ids": sorted(foreign_own),
             "coverage_refs": [a.action_id for a, _ in coverages],
             "evidence_refs": sorted({r for f in facts for r in f.get("evidence_refs") or []})}
 
@@ -333,6 +369,8 @@ def corrective_rounds(actions, records, *, anchor, end):
             gaps.append("formal action has no recoverable receipt: " + action.action_id)
     attempts = sorted((a for a in actions if a.action_type == "execute_strategy"
                        and a.linked_execution_id in by_id and a.source != "hypothetical"
+                       and (a.outcome or {}).get("phase") != "association"
+                       and by_id[a.linked_execution_id].source == "executed"
                        and (end is None or a.started_at <= end)), key=lambda a: (a.started_at, a.action_id))
     unique, seen = [], set()
     for action in attempts:
@@ -365,6 +403,7 @@ def corrective_rounds(actions, records, *, anchor, end):
         trigger_refs = {previous.action_id, previous.linked_execution_id,
                         formal_event_id(previous.linked_execution_id)} | {a.action_id for a in acceptance_failures}
         ambiguous = []
+        explicit_refs = {}
         for fact, correction in repairs:
             start = correction["started_at"]
             in_between = previous.ended_at is not None and previous.ended_at <= start <= current.started_at
@@ -373,7 +412,26 @@ def corrective_rounds(actions, records, *, anchor, end):
             target = correction.get("retry_action_id")
             if (in_between or same_trigger and start <= current.started_at) and (
                     not isinstance(target, str) or target not in targets):
-                ambiguous.append(correction["round_id"])
+                rid = correction["round_id"]
+                ambiguous.append(rid)
+                # A sourced correction can already identify its actual
+                # resubmission in evidence_refs even if the dedicated
+                # retry_action_id field was omitted. Time alone is NOT
+                # sufficient, and an explicit contradictory target wins.
+                if (target is None and same_trigger and in_between
+                        and fact.get("confirmed") is True and not fact.get("conflicts")
+                        and len(starts.get(rid) or []) == 1
+                        and {current.action_id, current.linked_execution_id}.intersection(
+                            correction.get("evidence_refs") or [])):
+                    explicit_refs[rid] = correction
+        if len(explicit_refs) == 1:
+            rid = next(iter(explicit_refs))
+            if rid in rounds:
+                row = rounds[rid]
+                row["source_refs"] = sorted(set(row["source_refs"]) | {previous.action_id, current.action_id})
+                row["retry_action_ids"] = sorted(set(row.get("retry_action_ids") or []) | {current.action_id})
+            # A confirmed round started before the anchor remains excluded.
+            continue
         if ambiguous:
             gaps.append("formal retry has no explicit round association: " + current.action_id
                         + "; possible rounds: " + ", ".join(sorted(set(ambiguous))))
@@ -402,7 +460,8 @@ def execution_implementation_evidence(harness, record, *, cutoff=None):
     if (prediction.trace.model_info.get("risk_convention") or {}).get("observation_rule_version") != R_OBSERVATION_VERSION:
         return {"coverage": "legacy formal receipt only; no implementation-window negative inferred"}
     actions = episode_actions(harness, record.task_id, prediction.candidate.episode_id)
-    value = implementation_window(prediction, actions, [record], cutoff=cutoff)
+    records = episode_execution_records(harness, actions)
+    value = implementation_window(prediction, actions, records, cutoff=cutoff)
     # Preserve pre-execute abandoned candidates in the later real task chain,
     # as contextual evidence only. Their errors never label this candidate.
     earlier = [a for a in choices(actions) if value.get("start") is not None
@@ -411,7 +470,7 @@ def execution_implementation_evidence(harness, record, *, cutoff=None):
     for choice in earlier[-2:]:
         p = harness.strategy_predictions.get(choice.outcome["prediction_id"])
         if p:
-            prior.append(compact_evidence(implementation_window(p, actions, cutoff=cutoff), max_facts=1))
+            prior.append(compact_evidence(implementation_window(p, actions, records, cutoff=cutoff), max_facts=1))
     if prior:
         value["prior_selected_implementations"] = {"role": "same-episode context only; excluded from this candidate's R label",
                                                    "windows": prior, "omitted_windows": max(0, len(earlier)-2)}

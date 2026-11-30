@@ -1586,8 +1586,23 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
     # A prediction declaring one is never scored against the other, even
     # though both land in [0,1].
     benefit = prediction.benefit
+    # A strategy ID may span several selected candidates. G belongs to
+    # the actual selection, not the terminal receipt of a later selection
+    # that happens to reuse the same strategy ID.
+    g_records = records
+    selection_id = (action.params or {}).get("decision_choice_action_id")
+    if selection_id:
+        bound_id = action.linked_execution_id
+        g_records = []
+        for record in records:
+            receipt_action = _action_for_execution(harness, record)
+            owner = (receipt_action.params or {}).get("decision_choice_action_id") if receipt_action else None
+            if record.execution_id == bound_id or owner == selection_id:
+                g_records.append(record)
+        if len(g_records) != len(records):
+            summary.notes.append("G excludes receipts outside the prediction's selected candidate implementation")
     if g_observation_convention(prediction) is not None:
-        observe_faithful_g(summary, records, prediction, store=harness.store)
+        observe_faithful_g(summary, g_records, prediction, store=harness.store)
     elif benefit is not None and benefit.kind == "solution_quality":
         observable = _observable_benefit_metric(benefit.metric)
         if observable is None:
@@ -1718,7 +1733,7 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
     elif benefit is not None and benefit.kind == "effective_completion":
         observable = _observable_benefit_metric(benefit.metric)
         if benefit.metric == FAITHFUL_G_METRIC:
-            observe_faithful_g(summary, records, prediction, store=harness.store)
+            observe_faithful_g(summary, g_records, prediction, store=harness.store)
         elif observable == OBSERVABLE_COMPLETION_METRIC or observable is None \
                 and str(benefit.metric or "") in (
                     "task_result_check_passed", "task_check_passed"):
@@ -1857,7 +1872,7 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
     from or_harness.world_model.r_signal import uses_technical_r, bound_r_observation
     from or_harness.world_model.contracts import R_OBSERVATION_VERSION
     if uses_technical_r(prediction):
-        fact = bound_r_observation(harness, prediction, action)
+        fact = bound_r_observation(harness, prediction, action, cutoff=closeout_created_at)
         summary.implementation_observation = fact
         execution_id = fact.get("selection_action_id") or fact.get("execution_id")
         label = "occurred" if fact["label"] == 1 else "not_occurred" if fact["label"] == 0 else None
