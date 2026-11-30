@@ -60,6 +60,7 @@ from or_harness.core.schema import PREDICTED_COST_DIMENSIONS
 from or_harness.world_model.contracts import (
     FAITHFUL_G_METRIC,
     FAITHFUL_G_OBSERVATION_VERSION,
+    COST_SYSTEM_WINDOW_VERSION,
     RETRIES_FUTURE_VERSION,
 )
 
@@ -683,6 +684,7 @@ def _evaluation_fact(pair: Dict[str, Any]) -> Dict[str, Any]:
                 actuals = [{"solver": comparison.get("solver"),
                             "config": comparison.get("config") or {}}]
         fact["cost"] = {
+            "observation_rule_version": cost.get("observation_rule_version"),
             "values": _cost_values_from_pair(pair),
             "retry_observation_rule_version": conditions.get("retry_observation_rule_version") or
                 (cost.get("dimension_observation_rule_versions") or {}).get("retries"),
@@ -906,8 +908,7 @@ def _cost_values_from_pair(pair: Dict[str, Any]) -> Dict[str, Any]:
     rule; a legacy retry count is not re-read as the new target.
     """
     fact = pair.get("cost_observed_fact") or {}
-    from or_harness.world_model.contracts import COST_SYSTEM_WINDOW_VERSION
-    if fact.get("observation_rule_version") not in (None, COST_SYSTEM_WINDOW_VERSION):
+    if fact.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
         return {}
     conditions = fact.get("conditions") or {}
     merged: Dict[str, Optional[float]] = {}
@@ -949,9 +950,7 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     tasks, episodes = set(), set()
     n_pairs = 0
     for pair in pairs:
-        from or_harness.world_model.contracts import COST_SYSTEM_WINDOW_VERSION
-        if (pair.get("cost_observed_fact") or {}).get("observation_rule_version") not in (
-                None, COST_SYSTEM_WINDOW_VERSION):
+        if (pair.get("cost_observed_fact") or {}).get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
             continue
         values = _cost_values_from_pair(pair)
         if not values and not pair.get("cost_measured"):
@@ -1030,6 +1029,7 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
             dimensions[dim] = compact
     return _compact_global({
         "version": "wm-c-global/1",
+        "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
         "scope": ("remaining_to_task_end observations from the closed "
                   "calibration window; pre-decision only"),
         "n_pairs_with_cost_fact": n_pairs,
@@ -1832,6 +1832,9 @@ def select_g_history_evidence(
 def _provider_global_cost(global_cost: Dict[str, Any]) -> Dict[str, Any]:
     """The provider copy of the global cost block (no long source lists)."""
     block = copy.deepcopy(global_cost or {})
+    if block.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
+        return {"observation_rule_version": block.get("observation_rule_version"),
+                "support": "unavailable", "note": "saved C history does not establish the current system window"}
     dimensions = block.get("dimensions") or {}
     if (dimensions.get("retries") or {}).get("observation_rule_version") != RETRIES_FUTURE_VERSION:
         dimensions.pop("retries", None)
@@ -1941,6 +1944,9 @@ def select_c_history_evidence(
                 continue
             seen_evaluations.add(str(evaluation_id))
         cost = evaluation.get("cost") or {}
+        if cost.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
+            counts["without_observed_values"] += 1
+            continue
         values = {dim: value for dim, value in (cost.get("values") or {}).items()
                   if dim in PREDICTED_COST_DIMENSIONS
                   and _number(value) is not None}
@@ -2289,7 +2295,8 @@ def decision_cost_scales(context: Any, candidates: Sequence[Any],
         raise ValueError("cost_scales must be a dimension-to-scale object")
     history = getattr(context, "history_retrieval", None) or {}
     global_c = ((history.get("global") or {}).get("c")) or {}
-    dimensions = global_c.get("dimensions") or {}
+    dimensions = (global_c.get("dimensions") or {} if
+                  global_c.get("observation_rule_version") == COST_SYSTEM_WINDOW_VERSION else {})
     created_at = getattr(context, "created_at", None)
     result: Dict[str, Any] = {}
     for dimension in PREDICTED_COST_DIMENSIONS:

@@ -1588,11 +1588,16 @@ class StrategyOutcomeService:
                 "provider call started; result and usage are unknown until a response is saved",
                 failure={"kind": "in_flight", "state": "pending"})
             pending.trace.model_info["call_state"] = "in_flight"
+            pending.trace.model_info["call_started_at"] = time.time()
             self._save_with_conditions(pending, context, request)
+            provider_called = False
 
             def save_result(prediction):
                 prediction.prediction_id = pending.prediction_id
                 prediction.trace.model_info["call_state"] = "returned"
+                prediction.trace.model_info.update(
+                    call_started_at=pending.trace.model_info["call_started_at"],
+                    call_ended_at=time.time(), provider_called=provider_called)
                 self._save_with_conditions(prediction, context, request)
 
             size = request.get("request_size") or {}
@@ -1634,6 +1639,7 @@ class StrategyOutcomeService:
                 strip_request_diagnostics,
             )
             wire_request = strip_request_diagnostics(request)
+            provider_called = True
             try:
                 try:
                     result = self.provider.predict(wire_request,

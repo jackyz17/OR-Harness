@@ -125,5 +125,9 @@ def scored_cli_argv(home, argv):
 
 
 def prediction_anchor(h,prediction):
+    from or_harness.world_model.cost_signal import uses_system_cost_window
     decision_id=prediction.trace.model_info.get('decision_action_id')
-    return h.actions.get(decision_id).started_at if decision_id else prediction.trace.created_at
+    if decision_id:
+        decision=h.actions.get(decision_id)
+        return decision.ended_at if uses_system_cost_window(prediction) else decision.started_at
+    return prediction.trace.created_at

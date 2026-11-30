@@ -22,6 +22,7 @@ from or_harness.core.schema import CostVector, PREDICTED_COST_DIMENSIONS
 from or_harness.strategy.embedding_index import LocalHashEmbeddingBackend
 from or_harness.world_model.contracts import (
     COST_PREDICTION_CONTRACT_VERSION,
+    COST_SYSTEM_WINDOW_VERSION,
     FAITHFUL_G_METRIC,
     FAITHFUL_G_OBSERVATION_VERSION,
     RETRIES_FUTURE_VERSION,
@@ -355,7 +356,7 @@ class TestSyntheticCAggregation(unittest.TestCase):
 
     def test_scale_source_uses_only_frozen_synthetic_p50_or_explicit_override(self):
         context = SimpleNamespace(created_at=123.0, history_retrieval={
-            "global": {"c": {"dimensions": {
+            "global": {"c": {"observation_rule_version": COST_SYSTEM_WINDOW_VERSION, "dimensions": {
                 d: {"p50": peak, "p90": peak * 10, "n": 7, "source_refs": ["synthetic:closed-window"],
                     **({"observation_rule_version": RETRIES_FUTURE_VERSION} if d == "retries" else {})}
                 for d, peak in PEAKS.items()}}}})

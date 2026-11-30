@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION
+from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION, COST_SYSTEM_WINDOW_VERSION
 from or_harness.world_model.cost_signal import decision_cost_scales as wrapped_scales
 from or_harness.world_model.history_retrieval import (
     build_history_retrieval, decision_cost_scales, global_c_statistics,
@@ -25,7 +25,8 @@ FLOORS = {'output_tokens': 1000., 'remaining_latency_s': 30.,
 
 def context(dimensions=None):
     return SimpleNamespace(created_at=100., history_retrieval={
-        'global': {'c': {'dimensions': dimensions or {}}}})
+        'global': {'c': {'observation_rule_version': COST_SYSTEM_WINDOW_VERSION,
+                         'dimensions': dimensions or {}}}})
 
 
 def values(scales):

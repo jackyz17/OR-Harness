@@ -43,9 +43,13 @@ The action log and execution records supply the observed results for each bound 
 |---|---|
 | `attempt` | The bound execution. |
 | `strategy_window` | The matching selection round. Two in-scope executions with 11 and 17 seconds of solver time contribute 28 seconds. |
-| `remaining_to_task_end` (default) | The shared `select_strategy.started_at` anchor through task termination. Include measured modeling, checks, failed attempts, and repairs in that span. |
+| `remaining_to_task_end` (default) | Current `wm-c-window/2` uses the shared planning action's `ended_at` through task termination; archived `/1` keeps `started_at`. Include later modeling, checks, planning, failed attempts and repairs. |
 
 For `remaining_latency_s`, use a matching explicit span when available, or derive it from the decision anchor and `finish_task.ended_at`. The last in-scope execute or verify action supplies a lower bound (`basis="last_action_not_task_end"`). Without a measured span or usable timestamps, the value is unknown. Compare one explicit wall-clock span or consistent repeats. Keep distinct spans separate.
+
+Current `output_tokens` combines solving-Agent host completions with later WM completions, including independent prediction calls and failed calls with measured usage. Parent planning receipts and their child forecasts count once. This decision's own planning cost and post-task induction/publication are excluded. The host must not include WM tokens in its Agent total. A trusted complete host report may establish the end boundary without another finish action; conflicting boundaries or missing WM usage keep the affected total Unknown.
+
+Current C statistics and P50 scales use explicitly versioned `/2` observations. Old evaluations stay readable; `/1` and unversioned C statistics are withheld from current numeric feedback while their G/R facts remain available.
 
 ## 4. The per-field evaluation
 

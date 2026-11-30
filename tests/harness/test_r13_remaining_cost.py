@@ -79,6 +79,10 @@ class TestRemainingCostObservation(M4Case):
         prediction = planned_prediction(h,
             task, {"action_type": "execute_strategy",
                    "strategy_id": "S04"}, "ep1")
+        # Imported v4 forecasts retain their host-only, decision-start target.
+        prediction.cost.prediction_contract = 'wm-c-predict/4'
+        prediction.trace.model_info.pop('cost_window_observation_version', None)
+        h.strategy_predictions._save(prediction)
         self.assertEqual(prediction.cost.scope, "remaining_to_task_end")
         # A failed first attempt then a repaired retry, both in the same
         # episode. The real spend is amended through the proper channel so
@@ -120,7 +124,7 @@ class TestRemainingCostObservation(M4Case):
         self.assertEqual(entry["actual"], 300.0)
         self.assertAlmostEqual(entry["log_ratio"], 0.0, places=5)
 
-    def test_a_backfilled_remaining_latency_is_calibratable(self):
+    def test_legacy_backfilled_remaining_latency_is_calibratable(self):
         """The report's case 4: a real ``remaining_latency_s`` backfilled on
         the record must produce a cost error, not 'unobserved'."""
         from pathlib import Path
@@ -139,6 +143,9 @@ class TestRemainingCostObservation(M4Case):
         prediction = planned_prediction(h,
             task, {"action_type": "execute_strategy",
                    "strategy_id": "S04"}, "ep1")
+        prediction.cost.prediction_contract = 'wm-c-predict/4'
+        prediction.trace.model_info.pop('cost_window_observation_version', None)
+        h.strategy_predictions._save(prediction)
         record = self.solve(task, strategy="S04", episode_id="ep1",
                             tag="lat")
         # Backfill the REAL remaining span (a trusted measurement).
@@ -283,7 +290,7 @@ class TestHostCostWindow(CCase):
         self.check_g(record)
         result, _ = self.finish_c(prediction)
         fact = result["evaluations"][0]["cost"]["observed_fact"]
-        self.assertEqual(fact["window"]["anchor"], self.h.actions.get(plan["decision_action_id"]).started_at)
+        self.assertEqual(fact["window"]["anchor"], self.h.actions.get(plan["decision_action_id"]).ended_at)
         self.assertEqual(fact["values"]["tool_calls"], 8)
 
     def test_complete_episode_call_ledger_is_sliced_to_actual_window(self):
@@ -570,6 +577,9 @@ class TestOutputTokenCost(CCase):
 
     def test_initial_and_retry_anchors_slice_one_complete_host_ledger(self):
         import time
+        # This scripted provider generates no tokens; its measured zero is
+        # separate from the solving host's 700-token ledger.
+        self.provider.usage = {'prompt_tokens': 0, 'completion_tokens': 0}
         first = self.predict_c(cost={"output_tokens": 700})
         self.run_g(first, crash=True)
         first_end = time.time()

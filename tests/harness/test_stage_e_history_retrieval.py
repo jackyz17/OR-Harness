@@ -30,6 +30,7 @@ from or_harness.world_model.contracts import (
     R_CONVENTION,
     R_OBSERVATION_VERSION,
     RETRIES_FUTURE_VERSION,
+    COST_SYSTEM_WINDOW_VERSION,
 )
 from or_harness.world_model.history_retrieval import (
     _attach_evaluation_facts,
@@ -105,7 +106,7 @@ def _history(pool, *, candidate=None, config=None, g=None, c=None, r=None,
                        "below_threshold": 0,
                        "index_items": len(pool),
                        "scanned": len(pool)},
-        "global": {"g": g or {}, "c": c or {}, "r": {"observation_rule_version": R_OBSERVATION_VERSION, **(r or {})}},
+        "global": {"g": g or {}, "c": {"observation_rule_version": COST_SYSTEM_WINDOW_VERSION, **(c or {})}, "r": {"observation_rule_version": R_OBSERVATION_VERSION, **(r or {})}},
         "degraded": degraded or [],
         "missing": missing or [],
         "notes": [],
@@ -181,6 +182,7 @@ def _c_evaluation(evaluation_id="ev-c1", *, values=None, scope=None,
     return {
         "evaluation_id": evaluation_id,
         "cost": {
+            "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
             "values": dict(values or {}),
             "scope": scope or "remaining_to_task_end",
             "window_coverage": window,
@@ -226,6 +228,7 @@ def _pair(evaluation_id="ev1", *, task_id="t1", episode_id="e1",
     }
     if cost_values is not None or cost_predicted_actual is not None:
         pair["cost_observed_fact"] = {
+            "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
             "values": dict(cost_values or {}),
             "conditions": {
                 "scope": scope, "window_coverage": window,

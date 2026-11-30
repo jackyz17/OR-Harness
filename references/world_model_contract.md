@@ -136,13 +136,13 @@ Other registered benefit kinds include `solution_quality` (normalized quality), 
 
 ### C and R
 
-C's default measurement window runs from the shared decision anchor to task termination. Compare forecasts with matching actual dimensions and time scopes. Use `trace.call_cost` for the measured spend of making the forecast itself. See [C observations](episode_closeout.md#c-observations) for supported host reports and cost coverage.
+C's current window (`wm-c-predict/5`, `wm-c-window/2`) runs from shared planning completion to task termination. The current planning call is sunk; later Harness calls are included. Compare forecasts with matching actual dimensions and time scopes. Use `trace.call_cost` for the measured spend of making the forecast itself. See [C observations](episode_closeout.md#c-observations) for supported host reports and cost coverage.
 
-The token forecast is `cost.output_tokens`: execution-model tokens generated
+The token forecast is `cost.output_tokens`: solving-Agent and later WM tokens generated
 during the remaining modelling, coding, self-checks and expected rework. The
 task text and its length are known inputs. Missing output is unknown, not zero.
-The host's trustworthy complete `completion_tokens` in that same window supply
-the actual value; an initial decision includes later retries, and a retry's
+The host's trustworthy complete Agent `completion_tokens` and Harness WM receipts
+in that same window supply the actual value; an initial decision includes later retries, and a retry's
 decision starts its own window. Raw usage, budgets and historical `llm_tokens`
 still mean input plus output. They cannot substitute for output-token evidence
 or its normalization scale. See [generated-token observations](strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).

@@ -65,6 +65,8 @@ orx --world-model URL::MODEL plan-next --task task.json --episode E --candidates
 
 Read `result.selected_prediction_id` (P) and `result.selected_score`. The framework establishes the implementation observation anchor automatically.
 
+C covers resources after this planning decision completes. The host reports the solving Agent's usage; Harness adds later world-model output automatically. See [C observations](references/episode_closeout.md#c-observations) for the shared boundary.
+
 Carry any `capability_gain.verification_conditions` from the selected row into
 the solve. If planning returns a refusal, resolve its cause and plan again. See
 [strategy_outcome.md](references/strategy_outcome.md) for scoring and settings.

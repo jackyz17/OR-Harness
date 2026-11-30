@@ -12,7 +12,7 @@ OR-Harness studies how an agent can adapt its strategies across a stream of opti
 |---|---|
 | **P** | The current externally supplied problem and its task context |
 | **G** | Effective original-task completion and sufficient verification by the current Agent, given faithful execution |
-| **C** | Resources expected from the decision point through task completion |
+| **C** | Future system resources expected from planning completion through task completion |
 | **R** | Implementation and runtime technical risk under each event's declared window |
 | **H+** | Frozen binary induction switch, separate from solving utility |
 | **H** | The capability available through memory, prediction, planning, retrieval, and tools |

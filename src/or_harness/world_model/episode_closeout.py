@@ -1819,7 +1819,9 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
         end=end, end_basis=end_basis, cutoff=closeout_created_at,
         bound_action=action, terminated_at=(end if end_basis=='finish_task' else
             None if retries_convention(prediction) == RETRIES_FUTURE_VERSION else closeout_created_at or closed_through),
-        retry_records=retry_records)
+        retry_records=retry_records,
+        wm_predictions=harness.strategy_predictions.query(task_id=candidate.task_id,
+            episode_id=candidate.episode_id, exact_episode=True))
     # Auxiliary overhead: the OTHER actions of the same episode (model /
     # verify / select_strategy / other executions) — real spend, reported,
     # never folded into the predicted scope's comparison.
@@ -4103,7 +4105,7 @@ def build_calibration_summary(harness, *,
     groups: Dict[str, Dict[str, Any]] = {}
     exclusions: Dict[str, int] = {}
     corrected: List[Dict[str, Any]] = []
-    from or_harness.world_model.cost_signal import conditional_cost_statistics
+    from or_harness.world_model.cost_signal import conditional_cost_statistics, COST_OBSERVATION_VERSION
     g_samples = []
     for stored_evaluation in evaluations:
         # LIVE DERIVATION (shared when supplied). The stored evaluation is
@@ -4212,7 +4214,9 @@ def build_calibration_summary(harness, *,
                 group["benefit_signed_errors"].append(
                     float(benefit["signed_error"]))
         cost = evaluation.cost or {}
-        for dim, entry in (cost.get("per_dim") or {}).items():
+        current_cost = ((cost.get("observed_fact") or {}).get("observation_rule_version")
+                        == COST_OBSERVATION_VERSION)
+        for dim, entry in ((cost.get("per_dim") or {}) if current_cost else {}).items():
             group["cost_episodes"].setdefault(dim, set()).add(episode_key)
             if entry.get("abs_error") is not None:
                 group["cost_abs_errors"].setdefault(dim, []).append(float(entry["abs_error"]))
@@ -4336,6 +4340,7 @@ def build_calibration_summary(harness, *,
                 len(group["brier_by_event"].get(event) or []))) is not None}
         entry: Dict[str, Any] = {
             "n_samples": n,
+            "cost_observation_rule_version": COST_OBSERVATION_VERSION,
             "n_distinct_episodes": distinct,
             "correlated_predictions": n - distinct,
             "mean_benefit_abs_error": _mean(group["benefit_abs_errors"]),
@@ -5426,7 +5431,7 @@ def _observation_fact_row(row: Dict[str, Any], *, available_at: float
             for k in ("execution_id", "observation_rule_version") if k in observation}
     cost = fact.get("cost_observed_fact") or {}
     if cost:
-        cost = {k: cost[k] for k in ("values", "values_not_scored", "conditions",
+        cost = {k: cost[k] for k in ("observation_rule_version", "values", "values_not_scored", "conditions",
             "lower_bounds", "dimension_observation_rule_versions", "source_refs") if k in cost}
         fact["cost_observed_fact"] = cost
     if isinstance(cost.get("conditions"), dict):

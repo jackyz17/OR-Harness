@@ -86,15 +86,15 @@ C first intersects finite nonnegative predictions of the FOUR active
 remaining-task dimensions with identical measurement scopes, then removes
 dimensions without a reliable independent scale. The active C targets are
 `remaining_latency_s`, `output_tokens`, `tool_calls` and `retries`; every one
-covers the decision-to-task-end window. Execution-only `latency_s` (one
+covers the planning-completion-to-task-end window. Execution-only `latency_s` (one
 attempt's sandbox wall-clock), `solver_runtime_s` (the solver's inner runtime)
 and raw `llm_tokens` (input plus output) remain recorded observations for
 diagnostics/audit, but they are NOT prediction targets, not U terms and not
 C-calibration dimensions. Explicit zero is a value; unknown is never imputed as
 zero or a maximum cost.
 
-The token term in U is `output_tokens`: tokens the execution model is expected
-to generate from this decision until task termination. The known task text and
+The token term in U is `output_tokens`: tokens the solving Agent and later WM calls
+are expected to generate after this planning decision completes until task termination. The known task text and
 its length inform that forecast but are not generated-token cost. Later
 modelling, code, self-checks and expected repairs/retries are included. Raw
 `llm_tokens` remains input plus output for usage and budgets; old predictions
@@ -286,14 +286,15 @@ Predictor discrimination still requires comparable attributable real executions.
 
 **A declared budget caps SOLVING, and the stop is the HOST's.** `orx budget --task T [--episode E] --declare 'dim=value,...'` declares (and replaces) a task/episode budget. It is a cap over real consumption, not a promise: the framework REFUSES to START new solving work once a budget is spent, but it does not itself kill a running process.
 
-**Dimensions and scope.** OBSERVATION dimensions are `llm_tokens`, `output_tokens`, `tool_calls`, `solver_runtime_s`, `retries`, `latency_s`, `remaining_latency_s`. A wm-so/1 C PREDICTION may name only the four active remaining-task targets: `remaining_latency_s`, `output_tokens`, `tool_calls`, `retries` (contract marker `wm-c-predict/4`). Raw attempt usage accumulates over the EPISODE (recorded + staged executions, own-cost actions, unparented prediction calls, deduplicated by execution id). `llm_tokens` retains the input-plus-output budget total. The two WALL-CLOCK dimensions are NEVER summed — attempts may overlap, and overlapping prediction ranges would double-count the same span — so they are reported per item. Full decision-window reports are observations, not extra attempt charges.
+**Dimensions and scope.** OBSERVATION dimensions are `llm_tokens`, `output_tokens`, `tool_calls`, `solver_runtime_s`, `retries`, `latency_s`, `remaining_latency_s`. A wm-so/1 C PREDICTION may name only the four active remaining-task targets: `remaining_latency_s`, `output_tokens`, `tool_calls`, `retries` (contract marker `wm-c-predict/5`, observation window `wm-c-window/2`). Raw attempt usage accumulates over the EPISODE (recorded + staged executions, own-cost actions, unparented prediction calls, deduplicated by execution id). `llm_tokens` retains the input-plus-output budget total. The two WALL-CLOCK dimensions are NEVER summed — attempts may overlap, and overlapping prediction ranges would double-count the same span — so they are reported per item. Full decision-window reports are observations, not extra attempt charges.
 
 **Generated-token observations.** C predicts `cost.output_tokens`; saved
 forecasts expose it under `cost.expected.output_tokens` and declare it in
 `expected_measured`. Omit an unknown value (or use JSON `null` with a reason in
 `unsupported_fields`); an explicit zero remains valid. For example, a trusted
 complete same-window host report with 10,000 `prompt_tokens` and 400
-`completion_tokens` gives C an actual `output_tokens=400`, while raw usage and
+`completion_tokens` supplies 400 Agent output tokens; C adds measured later WM
+completions once. With no later WM generation, `output_tokens=400`, while raw usage and
 the `llm_tokens` budget still count 10,400. Reasoning tokens already included
 in completion are counted once. The first decision includes later retries;
 a retry starts a new window at its own decision anchor. Complete timestamped
@@ -303,7 +304,7 @@ attempt totals or unclear boundaries leave output unknown. A raw total alone
 does not establish output. Older trustworthy same-window reports can reuse
 their recorded completion sub-fact without rewriting historical data.
 
-**The PRIMARY latency is `remaining_latency_s`.** It measures the wall-clock from the DECISION's anchor to the END of the task, covering the later modelling, coding, tool calls, solving, checking, repair and retries. Every candidate of one decision shares ONE anchor (the decision point) and ONE end (the end of the task) — stated in the request's `cost_scope` block. `solver_runtime_s` (the solver's own inner runtime) and attempt `latency_s` (one sandbox attempt) are EXECUTION OBSERVATIONS, not C prediction targets: they are never renamed into the remaining span, never added to it, and a new prediction containing either is rejected. When no real start/end boundary is available the framework leaves `remaining_latency_s` UNKNOWN and says so — it never downgrades to the script-execution cost.
+**The PRIMARY latency is `remaining_latency_s`.** It measures wall-clock time from the shared planning action's completion through task termination, including later modelling, solving, checking, repairs and Harness calls. The current decision's retrieval, context, prediction and scoring are sunk; post-task induction/publication are outside the window. `cost_scope` declares this boundary for every candidate. `solver_runtime_s` and attempt `latency_s` remain execution observations. Missing boundaries leave the remaining span Unknown.
 
 **C evidence (`wm-c-history/1`).** `prediction_context.cost_evidence` carries LOCAL similar historical executions recalled through the shared embedding retrieval (up to 10, fewer when fewer pass the similarity floor) with the four actual remaining-task dimensions, a `missing_dimensions` list, the observed scope/window and source references, plus a `global_cost` block with the pre-decision n/p50/p90 per dimension, prediction-vs-actual error direction and rank correlation. The ONE hard applicability constraint is the measurement window: every case covers the same remaining task, never one sandbox attempt or an inner solver runtime. There is NO phase classification: `current_conditions.phase_used` is false, and a current model artifact is ordinary context in `reusable_artifacts`. The ONLY hard exclusion is an incomparable measurement window (different scope or incomplete coverage). Strict means the same known family and NO known structure/solver/config difference; a same-scope case with any known difference (a different solver such as HiGHS vs CBC, a different config, a different structural field) or an unknown condition is `broader_reference` with explicit `differences`/`unknown_conditions` and a lower `relevance_weight` — it is NOT discarded. Missing dimensions stay missing, never zero. `history_retrieval` records the embedding backend, the per-view similarity floors, admission counts and any degradation. The complete audit population and its condition groups stay in the published summary under `conditional_cost`.
 

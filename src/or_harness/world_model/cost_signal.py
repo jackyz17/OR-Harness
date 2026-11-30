@@ -348,6 +348,7 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
         if info:
             candidates.append((info, action.action_id))
     observed, sources, facts = defaultdict(list), defaultdict(list), {}
+    terminations, termination_refs = set(), []
     rejected, conflicted = [], set()
     if anchor is None:
         return {}, {}, {}, ["decision anchor unknown"]
@@ -428,6 +429,9 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
         if "llm_tokens" in conflicts or "host_rounds" in conflicts:
             call_facts.pop("host_rounds", None)
         if usable:
+            if full:
+                terminations.add(target_end)
+                termination_refs.append(ref)
             for dim, value in usable.items():
                 observed[dim].append(value)
                 sources[dim].append(ref)
@@ -444,11 +448,14 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
             actuals[dim] = values[0]
         else:
             rejected.append(dim + ": conflicting reports for the same window")
+    if len(terminations) == 1:
+        facts["termination_at"] = next(iter(terminations))
+        facts["termination_source_refs"] = sorted(set(termination_refs))
     return actuals, dict(sources), facts, rejected
 
 
-def subsequent_wm_output_tokens(actions, *, anchor, anchor_id, end):
-    """Completion tokens of subsequent real plan-next actions, once each.
+def subsequent_wm_output_tokens(actions, *, anchor, anchor_id, end, predictions=()):
+    """Completion usage from planning receipts and unparented calls, once each.
 
     Host reports measure the solving Agent only. Missing or crossing
     planning-action receipts cannot establish a complete system token sum.
@@ -456,6 +463,9 @@ def subsequent_wm_output_tokens(actions, *, anchor, anchor_id, end):
     if anchor is None or end is None:
         return None, [], "decision completion or task termination unknown"
     total, refs = 0.0, []
+    planning_ids = {a.action_id for a in actions if a.source != "hypothetical"
+                    and a.action_type == "select_strategy"
+                    and (a.params or {}).get("kind") == "plan_next"}
     for action in actions:
         if (action.action_id == anchor_id or action.source == "hypothetical"
                 or action.action_type != "select_strategy"
@@ -471,11 +481,39 @@ def subsequent_wm_output_tokens(actions, *, anchor, anchor_id, end):
             return None, refs, "later planning action lacks complete provider completion usage"
         total += completion
         refs.append(action.action_id)
+    seen = set()
+    for prediction in predictions:
+        if prediction.prediction_id in seen:
+            continue
+        seen.add(prediction.prediction_id)
+        info = prediction.trace.model_info or {}
+        parent = info.get("decision_action_id")
+        if parent == anchor_id or parent in planning_ids or info.get("hypothetical"):
+            continue
+        if info.get("provider_called") is False:
+            continue
+        start = number(info.get("call_started_at"))
+        stop = number(info.get("call_ended_at"))
+        if (stop is not None and stop <= anchor) or (start is not None and start >= end):
+            continue
+        if start is None:
+            created = number(prediction.trace.created_at)
+            if created is not None and (created >= end or
+                    created < anchor and info.get("call_state") != "in_flight"):
+                continue
+        if parent or start is None or stop is None or start < anchor or stop > end:
+            return None, refs, "unparented WM call has an incomplete or crossing interval"
+        completion = number((info.get("call_usage") or {}).get("completion_tokens"))
+        if completion is None:
+            return None, refs, "unparented WM call lacks provider completion usage"
+        total += completion
+        refs.append(prediction.prediction_id)
     return total, sorted(set(refs)), None
 
 
 def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor_id,
-                        end, end_basis, cutoff, bound_action=None, terminated_at=None, retry_records=None):
+                        end, end_basis, cutoff, bound_action=None, terminated_at=None, retry_records=None,
+                        wm_predictions=()):
     """Add full-window host facts without charging them to attempt budgets."""
     scope = summary.cost.get("scope")
     system_window = uses_system_cost_window(prediction)
@@ -497,10 +535,14 @@ def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor
         end=(end if end_basis == "finish_task" else None), cutoff=cutoff,
         task_id=prediction.candidate.task_id, episode_id=prediction.candidate.episode_id,
         system_window=system_window)
+    system_end = end if end_basis == "finish_task" else facts.get("termination_at")
+    if system_window and system_end is not None and end_basis != "finish_task":
+        summary.cost["window"].update(end=system_end, end_basis="complete_host_span")
+        terminated_at = system_end
     if system_window and "output_tokens" in actual:
         wm, wm_refs, reason = subsequent_wm_output_tokens(
             actions, anchor=anchor, anchor_id=anchor_id,
-            end=(end if end_basis == "finish_task" else None))
+            end=system_end, predictions=wm_predictions)
         host_tokens = actual.pop("output_tokens")
         facts["host_output_tokens"] = host_tokens
         if wm is None:
@@ -636,8 +678,7 @@ def conditional_cost_statistics(samples, min_samples=5):
                     "n_log_ratio": 0} for d in COST_DIMENSIONS}
     for evaluation, prediction in samples:
         cost = evaluation.cost or {}
-        if (cost.get("observed_fact") or {}).get("observation_rule_version") not in (
-                None, COST_OBSERVATION_VERSION):
+        if (cost.get("observed_fact") or {}).get("observation_rule_version") != COST_OBSERVATION_VERSION:
             continue
         predicted = getattr(prediction, "cost", None)
         # C calibration scores ONLY the active four remaining-task targets.
@@ -712,7 +753,7 @@ def conditional_cost_statistics(samples, min_samples=5):
     retry_pairs = []
     for evaluation, prediction in samples:
         if ((evaluation.cost or {}).get("observed_fact") or {}).get(
-                "observation_rule_version") not in (None, COST_OBSERVATION_VERSION):
+                "observation_rule_version") != COST_OBSERVATION_VERSION:
             continue
         entry = (evaluation.cost or {}).get("per_dim", {}).get("retries") or {}
         if (retries_convention(prediction) == RETRIES_FUTURE_VERSION

@@ -293,8 +293,12 @@ def filter_prediction_reminders(reminders):
 def calibration_projection(summary):
     """Keep audit details at their source; send counts/reasons to the model."""
     out = copy.deepcopy(summary or {})
-    from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION
+    from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION, COST_SYSTEM_WINDOW_VERSION
     for name, group in (out.get("groups") or {}).items():
+        if group.get("cost_observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
+            for key in ("mean_cost_abs_error", "mean_cost_signed_error", "mean_cost_log_error",
+                        "mean_cost_log_ratio", "cost_evidence", "cost_absolute_evidence"):
+                group.pop(key, None)
         if "|retries:" + RETRIES_FUTURE_VERSION not in name:
             for key in ("mean_cost_abs_error", "mean_cost_signed_error", "mean_cost_log_error",
                         "mean_cost_log_ratio", "cost_evidence", "cost_absolute_evidence"):

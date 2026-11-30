@@ -3,7 +3,7 @@ import copy
 import time
 
 from tests.harness.g_fixtures import GCase, COUPLED
-from decision_fixtures import planned_prediction
+from decision_fixtures import planned_prediction, prediction_anchor
 
 REUSE = {"name": "reuse joint model", "steps": [
     "Reuse the available joint supply-chain model and preserve the factory coupling.",
@@ -39,7 +39,7 @@ class CCase(GCase):
         end = time.time()
         decision_id = prediction.trace.model_info.get("decision_action_id")
         decision = self.h.actions.get(decision_id) if decision_id else None
-        anchor = decision.started_at if decision else prediction.trace.created_at
+        anchor = prediction_anchor(self.h, prediction)
         report = {"schema": "or-host-usage/1", "host": "test-host", "model": model,
             "scope": "remaining_to_task_end", "report_id": "report-" + prediction.prediction_id,
             "window": {"started_at": anchor, "ended_at": end,

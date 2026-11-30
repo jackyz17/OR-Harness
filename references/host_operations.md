@@ -86,6 +86,8 @@ The executor records available latency and solver runtime. Pass whole-attempt ho
 
 Reports can include window, counter or call evidence for [C observations](episode_closeout.md#c-observations). A wider scope is stored alongside attempt costs. Submit later reports through `amend-cost --usage-file`.
 
+For current C, read the planning decision action's `ended_at` and use it as `window.started_at`, with that decision ID in `anchor_action_id`. Report the solving Agent's own completions and tool invocations; Harness adds subsequent WM usage once. A wider timed ledger can be sliced at the same boundary. Archived predictions retain their original window.
+
 ## Cost corrections
 
 ### `orx amend-cost <execution_id> [--override llm_tokens=1840,tool_calls=9] [--usage-file JSON|PATH] [--usage-host HOST] [--usage-source host] [--mode replace|increment] [--source agent_observed|agent_estimate|provider_usage] [--force]`
