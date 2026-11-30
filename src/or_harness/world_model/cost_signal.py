@@ -1,6 +1,7 @@
 """Measured C windows and small, applicable cost experience (no calibrator).
 
-The host's model is the execution host, never the world-model provider.
+Host usage is the solving Agent's own usage; subsequent world-model
+completion tokens are added separately under the system-window contract.
 Missing boundaries/counts stay unknown. This module consumes existing
 receipts/reports and the closed-episode publication; it performs no I/O.
 """
@@ -12,11 +13,22 @@ import math
 from collections import defaultdict
 
 from or_harness.core.schema import COST_DIMENSIONS, PREDICTED_COST_DIMENSIONS
-from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION, RETRIES_FORMAL_VERSION, RETRIES_LEGACY_VERSION
+from or_harness.world_model.contracts import (
+    RETRIES_FUTURE_VERSION, RETRIES_FORMAL_VERSION, RETRIES_LEGACY_VERSION,
+    COST_PREDICTION_CONTRACT_VERSION, COST_SYSTEM_WINDOW_VERSION,
+)
 from or_harness.world_model.usage import with_output_token_dimension
 
-COST_OBSERVATION_VERSION = "wm-c-window/1"
+COST_OBSERVATION_VERSION = COST_SYSTEM_WINDOW_VERSION
+LEGACY_COST_OBSERVATION_VERSION = "wm-c-window/1"
 TRUSTED = {"agent_observed", "provider_usage"}
+
+
+def uses_system_cost_window(prediction):
+    info = getattr(getattr(prediction, "trace", None), "model_info", None) or {}
+    return (info.get("cost_window_observation_version") == COST_OBSERVATION_VERSION
+            or getattr(getattr(prediction, "cost", None), "prediction_contract", None)
+            == COST_PREDICTION_CONTRACT_VERSION)
 
 
 def execution_attempts(actions, records, *, task_id, episode_id, through=None,
@@ -87,7 +99,8 @@ def observe_remaining_retries(summary, prediction, actions, records, *, bound_ac
     from or_harness.world_model.implementation_facts import corrective_rounds
     decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
     decision = next((a for a in actions if a.action_id == decision_id), None)
-    anchor = decision.started_at if decision else None
+    anchor = ((decision.ended_at if uses_system_cost_window(prediction)
+               else decision.started_at) if decision else None)
     observed = corrective_rounds(actions, records, anchor=anchor, end=terminated_at)
     complete = observed["complete"] and terminated_at is not None and anchor is not None
     lower = float(len(observed["rounds"]))
@@ -218,7 +231,7 @@ def cost_conditions(context, candidate=None):
     }
 
 
-def _call_values(info, anchor, end):
+def _call_values(info, anchor, end, *, count_tool_starts=False):
     """Per-dimension ledger totals/bounds; absence of model calls is unknown.
 
     Legacy complete ledgers establish only the call kinds they contain.
@@ -248,8 +261,13 @@ def _call_values(info, anchor, end):
         if call.get("kind") not in ("tool", "model", "llm"):
             invalid(call, "unknown call kind")
             continue
-        if start < anchor or stop > end:
-            # A call crossing the anchor cannot be split honestly.
+        if count_tool_starts and call.get("kind") == "tool":
+            # Count invocations; the current plan-next starts before its
+            # completion boundary and is excluded, not a fractional call.
+            if start < anchor or start >= end:
+                continue
+        elif start < anchor or stop > end:
+            # A crossing model call's generated tokens cannot be split.
             if start < anchor < stop or start < end < stop:
                 invalid(call, "call crosses a measurement boundary")
             continue
@@ -310,7 +328,7 @@ def _execution_tool_floor(actions, records, anchor, end):
 
 
 def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff,
-                             task_id=None, episode_id=None):
+                             task_id=None, episode_id=None, system_window=False):
     """Read counters/full spans or a complete timed ledger for this window.
 
     Reports may be referenced from several records/actions. Full-window
@@ -345,7 +363,8 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
         same_anchor = (start is not None and abs(start - anchor) <= 1e-6)
         if window.get("anchor_action_id"):
             same_anchor = (window["anchor_action_id"] == anchor_id and
-                           (start is None or abs(start - anchor) <= 1e-6))
+                           ((start is None and not system_window)
+                            or (start is not None and abs(start - anchor) <= 1e-6)))
         target_end = end
         if end is None and stop is not None and window.get("end_event") in (
                 "finish_task", "final_failure", "confirmed_abort"):
@@ -360,7 +379,8 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
                          stop is not None and stop >= target_end)
         values, call_facts = ({}, {})
         if ledger_covers:
-            values, call_facts = _call_values(info, anchor, target_end)
+            values, call_facts = _call_values(
+                info, anchor, target_end, count_tool_starts=system_window)
         detail_dims = set(values)
         if not numeric_window and not values and not call_facts.get("_conflicts"):
             rejected.append(ref + ": no complete matching decision-to-termination window")
@@ -427,11 +447,40 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
     return actuals, dict(sources), facts, rejected
 
 
+def subsequent_wm_output_tokens(actions, *, anchor, anchor_id, end):
+    """Completion tokens of subsequent real plan-next actions, once each.
+
+    Host reports measure the solving Agent only. Missing or crossing
+    planning-action receipts cannot establish a complete system token sum.
+    """
+    if anchor is None or end is None:
+        return None, [], "decision completion or task termination unknown"
+    total, refs = 0.0, []
+    for action in actions:
+        if (action.action_id == anchor_id or action.source == "hypothetical"
+                or action.action_type != "select_strategy"
+                or (action.params or {}).get("kind") != "plan_next"):
+            continue
+        start, stop = number(action.started_at), number(action.ended_at)
+        if (stop is not None and stop <= anchor) or (start is not None and start >= end):
+            continue
+        if start is None or stop is None or start < anchor or stop > end:
+            return None, refs, "later planning action has an incomplete or crossing interval"
+        completion = number((action.outcome or {}).get("wm_output_tokens"))
+        if completion is None:
+            return None, refs, "later planning action lacks complete provider completion usage"
+        total += completion
+        refs.append(action.action_id)
+    return total, sorted(set(refs)), None
+
+
 def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor_id,
                         end, end_basis, cutoff, bound_action=None, terminated_at=None, retry_records=None):
     """Add full-window host facts without charging them to attempt budgets."""
     scope = summary.cost.get("scope")
-    summary.cost["observation_rule_version"] = COST_OBSERVATION_VERSION
+    system_window = uses_system_cost_window(prediction)
+    summary.cost["observation_rule_version"] = (COST_OBSERVATION_VERSION if system_window
+                                                else LEGACY_COST_OBSERVATION_VERSION)
     from or_harness.world_model.g_signal import actual_solving_conditions
     summary.cost["actual_solving_conditions"] = [actual_solving_conditions(r) for r in records]
     if any(getattr(r, "solver_runtime_provenance", None) == "wall_proxy" for r in records):
@@ -446,7 +495,20 @@ def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor
     actual, sources, facts, rejected = scoped_host_observations(
         actions, records, anchor=anchor, anchor_id=anchor_id,
         end=(end if end_basis == "finish_task" else None), cutoff=cutoff,
-        task_id=prediction.candidate.task_id, episode_id=prediction.candidate.episode_id)
+        task_id=prediction.candidate.task_id, episode_id=prediction.candidate.episode_id,
+        system_window=system_window)
+    if system_window and "output_tokens" in actual:
+        wm, wm_refs, reason = subsequent_wm_output_tokens(
+            actions, anchor=anchor, anchor_id=anchor_id,
+            end=(end if end_basis == "finish_task" else None))
+        host_tokens = actual.pop("output_tokens")
+        facts["host_output_tokens"] = host_tokens
+        if wm is None:
+            rejected.append("output_tokens: " + reason)
+        else:
+            facts["wm_output_tokens"] = wm
+            actual["output_tokens"] = host_tokens + wm
+            sources["output_tokens"] = list(sources.get("output_tokens") or []) + wm_refs
     for dim in ("llm_tokens", "output_tokens", "tool_calls"):
         legacy = summary.cost.get(dim) or {}
         if dim not in actual and (legacy.get("comparable") or {}).get("value") is not None:
@@ -459,7 +521,10 @@ def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor
             "comparable": {"value": value, "basis": "complete host decision-to-termination window", "is_sum": False},
             "n_measured": 1, "n_items": 1, "complete": True,
             "observation_scope": scope, "source_refs": sorted(set(sources.get(dim) or [])),
-            "observed_from": {"source": "host_usage", "end_basis": "complete_host_span"},
+            "observed_from": {"source": ("host_and_later_wm_usage" if system_window
+                                        and dim == "output_tokens" else "host_usage"),
+                              "end_basis": "complete_host_span"},
+            "observation_rule_version": summary.cost["observation_rule_version"],
         }
     facts["execution_attempts"] = len(records)
     facts["solver_reported_attempts"] = sum(
@@ -518,7 +583,8 @@ def cost_observed_fact(summary, prediction):
             "dimension_scopes": {d: ("attempt" if d == "latency_s" else
                 "recorded_solver_receipts" if d == "solver_runtime_s" else conditions["scope"])
                 for d in values},
-            "observation_rule_version": COST_OBSERVATION_VERSION,
+            "observation_rule_version": summary.cost.get("observation_rule_version",
+                                                          LEGACY_COST_OBSERVATION_VERSION),
             'dimension_observation_rule_versions':{'retries':retries_convention(prediction)},
             'retries_observed_from':copy.deepcopy((summary.cost.get('retries') or {}).get('observed_from')),
             "window": copy.deepcopy(summary.cost.get("window") or {}),
@@ -570,6 +636,9 @@ def conditional_cost_statistics(samples, min_samples=5):
                     "n_log_ratio": 0} for d in COST_DIMENSIONS}
     for evaluation, prediction in samples:
         cost = evaluation.cost or {}
+        if (cost.get("observed_fact") or {}).get("observation_rule_version") not in (
+                None, COST_OBSERVATION_VERSION):
+            continue
         predicted = getattr(prediction, "cost", None)
         # C calibration scores ONLY the active four remaining-task targets.
         # A legacy latency_s/solver_runtime_s prediction is readable but is
@@ -642,6 +711,9 @@ def conditional_cost_statistics(samples, min_samples=5):
             "source_refs": sorted(group["source_refs"])})
     retry_pairs = []
     for evaluation, prediction in samples:
+        if ((evaluation.cost or {}).get("observed_fact") or {}).get(
+                "observation_rule_version") not in (None, COST_OBSERVATION_VERSION):
+            continue
         entry = (evaluation.cost or {}).get("per_dim", {}).get("retries") or {}
         if (retries_convention(prediction) == RETRIES_FUTURE_VERSION
                 and entry.get("observation_rule_version") == RETRIES_FUTURE_VERSION

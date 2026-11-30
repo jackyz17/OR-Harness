@@ -2760,8 +2760,20 @@ class ORHarness:
         # one is allowed.
         planning_total: Dict[str, float] = {}
         planning_measured: set = set()
+        wm_output_tokens = 0.0
+        wm_output_complete = True
 
         def _charge_call(prediction) -> None:
+            nonlocal wm_output_tokens, wm_output_complete
+            # Keep provider completion usage separate from the existing
+            # input-plus-output budget ledger. Missing usage is not zero.
+            from or_harness.world_model.cost_signal import number
+            completion = number((prediction.trace.model_info.get("call_usage") or {})
+                                .get("completion_tokens"))
+            if completion is None:
+                wm_output_complete = False
+            else:
+                wm_output_tokens += completion
             # Association is independent of whether this call measured any spend.
             prediction.trace.model_info["decision_action_id"] = decision.action_id
             if prediction.trace.call_cost is None:
@@ -2956,6 +2968,7 @@ class ORHarness:
             "suggestion_withheld": self.plan_mode == "shadow" or budget_exceeded,
             "status": plan.status, "truncation_reason": plan.truncation_reason,
             "model_calls_made": int(plan.model_calls_made),
+            "wm_output_tokens": wm_output_tokens if wm_output_complete else None,
             "planning_cost": copy.deepcopy(plan.planning_cost),
             "budget_confirmation": plan.budget_confirmation,
             "benefit_convention": copy.deepcopy(plan.benefit_convention),

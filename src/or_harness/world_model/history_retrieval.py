@@ -906,6 +906,9 @@ def _cost_values_from_pair(pair: Dict[str, Any]) -> Dict[str, Any]:
     rule; a legacy retry count is not re-read as the new target.
     """
     fact = pair.get("cost_observed_fact") or {}
+    from or_harness.world_model.contracts import COST_SYSTEM_WINDOW_VERSION
+    if fact.get("observation_rule_version") not in (None, COST_SYSTEM_WINDOW_VERSION):
+        return {}
     conditions = fact.get("conditions") or {}
     merged: Dict[str, Optional[float]] = {}
     for source in (fact.get("values") or {},
@@ -946,6 +949,10 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     tasks, episodes = set(), set()
     n_pairs = 0
     for pair in pairs:
+        from or_harness.world_model.contracts import COST_SYSTEM_WINDOW_VERSION
+        if (pair.get("cost_observed_fact") or {}).get("observation_rule_version") not in (
+                None, COST_SYSTEM_WINDOW_VERSION):
+            continue
         values = _cost_values_from_pair(pair)
         if not values and not pair.get("cost_measured"):
             continue
@@ -1986,7 +1993,7 @@ def select_c_history_evidence(
     }
     block = {
         "version": "wm-c-history/1",
-        "observation_rule_version": "wm-c-window/1",
+        "observation_rule_version": "wm-c-window/2",
         "current_conditions": {
             "scope": current.get("scope"),
             "family": current.get("family"),
@@ -2311,7 +2318,7 @@ def decision_cost_scales(context: Any, candidates: Sequence[Any],
             "scope": "remaining_to_task_end",
             "source": ("pre_decision_measured_history" if supported
                        else "cold_start_default"),
-            "observation_rule_version": "wm-c-window/1",
+            "observation_rule_version": "wm-c-window/2",
             "as_of": created_at,
             "n": entry.get("n"),
             "source_refs": list(entry.get("source_refs") or [])[:6] if supported else [],

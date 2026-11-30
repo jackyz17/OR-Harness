@@ -317,7 +317,8 @@ COST_SCOPE_KINDS = ("remaining_to_task_end", "attempt", "strategy_window")
 #: Contract marker on a wm-so/1 ``ExpectedCost`` produced under the
 #: four-dimensional remaining-task C contract. ``None`` on old records means
 #: "read as historical", never "convert to the new contract".
-COST_PREDICTION_CONTRACT_VERSION = "wm-c-predict/4"
+COST_PREDICTION_CONTRACT_VERSION = "wm-c-predict/5"
+COST_SYSTEM_WINDOW_VERSION = "wm-c-window/2"
 # Raw attempt increments and remaining predicted counts are different facts.
 RETRIES_INCREMENT_VERSION = "or-retry-increment/1"
 RETRIES_FORMAL_VERSION = "wm-retry-additional-attempts/1"
@@ -1601,7 +1602,7 @@ class ExpectedCost:
     measured: List[str] = field(default_factory=list)
     scope: str = "remaining_to_task_end"
     notes: List[str] = field(default_factory=list)
-    #: ``wm-c-predict/4`` when this cost was produced by the active
+    #: ``wm-c-predict/5`` when this cost was produced by the active
     #: four-dimensional remaining-task contract. ``None`` = an archived
     #: prediction written before that contract; its values stay READABLE but
     #: never enter new U/C calibration or normalization.
@@ -2325,8 +2326,8 @@ def validate_strategy_outcome(prediction: StrategyOutcomePrediction
                 "is not a prediction")
     cost = prediction.cost
     if cost is not None and cost.expected is not None:
-        active_contract = (cost.prediction_contract
-                          == COST_PREDICTION_CONTRACT_VERSION)
+        active_contract = cost.prediction_contract in (
+            COST_PREDICTION_CONTRACT_VERSION, "wm-c-predict/4")
         if active_contract:
             # The NEW contract prices ONLY the four remaining-task targets.
             # A legacy observation dimension in a new prediction is a

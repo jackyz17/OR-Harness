@@ -1001,6 +1001,13 @@ def _decision_anchor(harness, prediction,
     info = getattr(getattr(prediction, "trace", None), "model_info", None) \
         or {}
     decision_id = info.get("decision_action_id")
+    from or_harness.world_model.cost_signal import uses_system_cost_window
+    if uses_system_cost_window(prediction):
+        decision = harness.actions.get(str(decision_id)) if decision_id else None
+        if (decision is not None and decision.ended_at is not None
+                and decision.status != "running"):
+            return float(decision.ended_at), "decision_action_completion"
+        return None, "missing_decision_completion"
     if decision_id:
         decision = harness.actions.get(str(decision_id))
         if decision is not None and decision.started_at is not None:
@@ -1227,7 +1234,9 @@ def _observe_remaining_latency(summary, harness, prediction, anchor_action,
     # record measured it. Overwriting a real backfilled measurement with a
     # narrower derived span would drop the observation the report needs.
     existing = summary.cost.get("remaining_latency_s") or {}
-    if (existing.get("comparable") or {}).get("value") is not None:
+    from or_harness.world_model.cost_signal import uses_system_cost_window
+    if (not uses_system_cost_window(prediction)
+            and (existing.get("comparable") or {}).get("value") is not None):
         # Keep the record's own measurement; add the timestamp span as a
         # SEPARATE diagnostic when it can be derived, never as a rewrite.
         derived = (max(0.0, end - anchor)
