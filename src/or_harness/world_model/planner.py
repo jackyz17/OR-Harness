@@ -608,7 +608,7 @@ def score_strategy_outcome_predictions(
     for dim in sorted(common):
         raw=scales.get(dim)
         info=copy.deepcopy(raw) if isinstance(raw,dict) else {'peak':raw,'source':'explicit_plan_limits'}
-        peak=info.get('peak')
+        peak=info.get('scale', info.get('peak'))
         key=measurement_key(participants[0],dim)
         if (not isinstance(peak,(int,float)) or isinstance(peak,bool) or
                 not math.isfinite(peak) or peak<=0 or info.get('scope',key)!=key):
@@ -731,7 +731,7 @@ def score_strategy_outcome_predictions(
             "cost_weights": normalized_weights,
             "cost_normalized_values": {},
             "cost_scale_sources":copy.deepcopy(scale_sources),
-            "cost_normalization":"clip(log1p(predicted) / log1p(peak), 0, 1)",
+            "cost_normalization":"predicted / (predicted + scale)",
             "utility_weights": {"alpha": alpha, "beta": beta, "gamma": gamma},
             "cost_measurement_scopes": {d: measurement_key(participants[0], d) for d in basis},
             "omitted_cost_dimensions": copy.deepcopy(omitted_dims),
@@ -761,9 +761,15 @@ def score_strategy_outcome_predictions(
             scores.append(score)
             continue
         score.benefit_value = float(prediction.benefit.value)
-        normalized_values = {d: min(1.0, max(0.0,
-            math.log1p(float(getattr(prediction.cost.expected, d)))
-            / math.log1p(norms[d]))) for d in basis}
+        # Soft saturation: preserve ordering without a hard ceiling at scale.
+        # The branch avoids overflow in x + scale for large finite inputs.
+        normalized_values = {}
+        for d in basis:
+            x = float(getattr(prediction.cost.expected, d))
+            scale = norms[d]
+            normalized_values[d] = (
+                (x / scale) / (1.0 + x / scale) if x <= scale
+                else 1.0 / (1.0 + scale / x))
         # Preserve full precision here so the existing score audit can
         # reproduce C and U, each rounded only at its final output boundary.
         score.scoring_basis["cost_normalized_values"] = normalized_values

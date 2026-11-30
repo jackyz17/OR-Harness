@@ -2266,17 +2266,20 @@ def select_r_history_evidence(
 def decision_cost_scales(context: Any, candidates: Sequence[Any],
                          configured: Optional[Dict[str, Any]] = None
                          ) -> Dict[str, Any]:
-    """Shared positive cost peaks for U normalization.
+    """Shared positive scales for soft-saturation U normalization.
 
-    Configured peaks win. Otherwise the peak is the p90 of the pre-decision
-    measured remaining-task history (global C block frozen on the context) —
-    the same population for every candidate, because a shared scale must not
-    depend on which candidate it is scoring. Nothing from the CURRENT
-    forecasts enters the peak.
+    Explicit overrides win. Otherwise use the median of measured, completed
+    pre-decision remaining-task history, with a per-dimension cold-start
+    fallback and floor. The existing global C block supplies this history;
+    candidate forecasts never determine the shared scale.
     """
+    defaults = {"output_tokens": 15000.0, "remaining_latency_s": 350.0,
+                "tool_calls": 25.0, "retries": 1.0}
+    floors = {"output_tokens": 1000.0, "remaining_latency_s": 30.0,
+              "tool_calls": 1.0, "retries": 1.0}
     configured = configured or {}
     if not isinstance(configured, dict):
-        raise ValueError("cost_scales must be a dimension-to-peak object")
+        raise ValueError("cost_scales must be a dimension-to-scale object")
     history = getattr(context, "history_retrieval", None) or {}
     global_c = ((history.get("global") or {}).get("c")) or {}
     dimensions = global_c.get("dimensions") or {}
@@ -2295,19 +2298,25 @@ def decision_cost_scales(context: Any, candidates: Sequence[Any],
                 "as_of": created_at}
             continue
         entry = dimensions.get(dimension) or {}
-        if dimension == "retries" and entry.get("observation_rule_version") != RETRIES_FUTURE_VERSION:
-            continue
-        peak = _number(entry.get("p90"))
-        if peak is not None and peak > 0:
-            result[dimension] = {
-                "peak": peak,
-                "scope": "remaining_to_task_end",
-                "source": "pre_decision_measured_history",
-                "observation_rule_version": "wm-c-window/1",
-                "as_of": created_at,
-                "n": entry.get("n"),
-                "source_refs": list(entry.get("source_refs") or [])[:6],
-                "statistic": "p90 of the global pre-decision remaining-task "
-                             "distribution",
-            }
+        n = _number(entry.get("n")) or 0
+        median = _number(entry.get("p50"))
+        compatible = (dimension != "retries" or
+                      entry.get("observation_rule_version") == RETRIES_FUTURE_VERSION)
+        supported = compatible and n >= 5 and median is not None and median >= 0
+        scale = max(floors[dimension], median if supported else defaults[dimension])
+        result[dimension] = {
+            # Retain the existing peak transport key for consumers/audits;
+            # its value is now a soft-saturation reference, not a cap.
+            "peak": scale,
+            "scope": "remaining_to_task_end",
+            "source": ("pre_decision_measured_history" if supported
+                       else "cold_start_default"),
+            "observation_rule_version": "wm-c-window/1",
+            "as_of": created_at,
+            "n": entry.get("n"),
+            "source_refs": list(entry.get("source_refs") or [])[:6] if supported else [],
+            "statistic": ("p50 of the global pre-decision remaining-task distribution"
+                          if supported else "cold-start default"),
+            "scale_floor": floors[dimension],
+        }
     return result
