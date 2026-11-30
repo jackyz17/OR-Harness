@@ -91,7 +91,7 @@ attempt's sandbox wall-clock), `solver_runtime_s` (the solver's inner runtime)
 and raw `llm_tokens` (input plus output) remain recorded observations for
 diagnostics/audit, but they are NOT prediction targets, not U terms and not
 C-calibration dimensions. Explicit zero is a value; unknown is never imputed as
-zero or peak cost.
+zero or a maximum cost.
 
 The token term in U is `output_tokens`: tokens the execution model is expected
 to generate from this decision until task termination. The known task text and
@@ -100,23 +100,36 @@ modelling, code, self-checks and expected repairs/retries are included. Raw
 `llm_tokens` remains input plus output for usage and budgets; old predictions
 keep that meaning and cannot supply the new token term. `output_tokens` has
 its own weight; an old `llm_tokens` weight does not supply it. Its scale must
-come from output-token history or an explicit
+come from output-token history, its cold-start default or an explicit
 `cost_scales.output_tokens`, never a total-token scale.
 
-Each retained dimension uses `clip(log1p(predicted_d)/log1p(peak_d),0,1)`.
-Positive `peak_d` comes from explicit `limits.cost_scales` / CLI `--cost-scales`,
-or the global pre-decision remaining-task distribution frozen on the context (the p90
-of each dimension in `history_retrieval.global.c`). That population is the same
-for every participating candidate and uses no phase classification. The current
-candidate costs and current planning spend never set the peak. A scalar explicit peak is a declared resource scale; a structured
-one can declare scope and a source reference, for example
-`{"tool_calls":{"peak":30,"scope":"remaining_to_task_end","reference":"training-v1"}}`.
-History provenance records its observation version, support and source IDs.
-An unavailable, invalid, nonpositive or mismatched scale removes that dimension
-and explains why. Existing positive dimension weights are normalized over the
-retained set. Scores preserve raw resources, normalized C, scales, sources,
-weights, actual terms and omissions. Candidate costs do not change another
-candidate's same-dimension normalized value.
+Each retained dimension uses `predicted_d / (predicted_d + scale_d)`.
+At the scale it is 0.5; at twice the scale it is 2/3, without a hard cap.
+`plan_next` uses the complete frozen `history_retrieval.global.c` P50 when
+that dimension has at least five valid observations. Otherwise it uses the
+cold-start scale below. Supported medians receive the positive floor;
+missing observations never become zeros. Retries history must use the current
+corrective-round observation rule. The existing configured closed-episode
+calibration window supplies the statistics, independently of provider trimming.
+
+| Dimension | Cold-start scale | Minimum historical scale |
+|---|---:|---:|
+| `output_tokens` | 15000 | 1000 |
+| `remaining_latency_s` | 350 | 30 |
+| `tool_calls` | 25 | 1 |
+| `retries` | 1 | 1 |
+
+Explicit `limits.cost_scales` / CLI `--cost-scales` override each dimension;
+other dimensions still use history/defaults. Scalars and structured values
+are supported, for example
+`{"tool_calls":{"scale":30,"scope":"remaining_to_task_end","reference":"training-v1"}}`.
+The existing `peak` key remains an alias for the soft reference, not a cap;
+`scale` takes precedence when both are supplied. Non-object scale maps are
+rejected. An explicitly invalid, nonpositive or mismatched dimension is omitted
+without falling back silently. History provenance records version, support and
+source IDs. Every candidate shares these independent scales: current forecasts
+and current planning spend never determine them. Positive dimension weights
+are renormalized over the retained set; raw values and omissions stay auditable.
 
 ### C resource weights and explicit overrides
 
@@ -139,7 +152,7 @@ for j in D)` and `C = sum(w_d * normalized_d for d in D)`. C stays in [0,1].
 Removing an unknown, invalid, differently scoped, unscaled or nonpositively
 weighted dimension removes it for every ranked candidate and renormalizes the
 remaining positive weights. No common valid dimensions means `C = null` and
-the C term is omitted from U. Clipping and six-decimal output rounding can
+the C term is omitted from U. Six-decimal output rounding can
 produce ties; componentwise lower costs cannot produce a higher C on the same
 valid dimensions, scales and nonnegative weights.
 
@@ -194,8 +207,8 @@ candidate, while `execution_refusal_reason` explains the others.
 |---|---|
 | `cost_reported.values` | Raw declared active C predictions; absent/invalid dimensions remain unknown |
 | `scoring_basis.cost_dimensions` | Common valid dimensions actually charged |
-| `scoring_basis.cost_normalized_values` | Per-dimension clipped log1p values, at full calculation precision; omitted dimensions have no value |
-| `scoring_basis.cost_scales`, `cost_scale_sources` | Peaks and their explicit or pre-decision provenance |
+| `scoring_basis.cost_normalized_values` | Per-dimension soft-saturation values, at full calculation precision; omitted dimensions have no value |
+| `scoring_basis.cost_scales`, `cost_scale_sources` | Soft reference scales and their explicit, historical or cold-start provenance |
 | `scoring_basis.cost_weights` | Positive weights renormalized over the charged dimensions |
 | `scoring_basis.omitted_cost_dimensions`, `incomparable` | Reasons that reported dimensions or whole terms could not be used |
 | `scoring_basis.cost_weight_diagnostic`, `notes` | Nonblocking migration warning when legacy weight keys are present; configured dimensions are distinct from charged dimensions |
@@ -211,36 +224,35 @@ For each decision in the experiment report, retain `selected_prediction_id`,
 the actual `plan.limits.cost_weights` and each candidate's existing score
 audit. Record the effective `cost_dimensions`, `omitted_cost_dimensions`,
 `cost_weights`, `cost_scale_sources` and whether `terms` contains C. A retained
-scale with `source=pre_decision_measured_history` uses the frozen history p90;
-`source=explicit_plan_limits` uses an explicit scale. Inspect these sources
-per dimension, since one decision can mix them.
+scale with `source=pre_decision_measured_history` uses the supported frozen P50
+and floor; `source=explicit_plan_limits` uses an explicit scale;
+`source=cold_start_default` uses the defaults above. Inspect sources per
+dimension, since one decision can mix them.
 
-An empty history with no explicit scales gives `cost_dimensions=[]`,
-`cost_scale_sources={}`, `cost_weights={}` and `cost_normalized=null`; C is
-absent from `terms` and U uses the remaining comparable terms. Even positive
-configured weights cannot affect that decision. With only some valid scales,
-the effective dimensions and renormalized weights can differ from the full
-default profile. Report this coverage before attributing any early-task
-selection to the new weights. No cold-start scale or candidate-derived peak
-is introduced.
+Empty or insufficient history now permits C through cold-start scales, provided
+the candidates supplied common valid predictions and positive weights. This
+does not impute missing predictions or observations. With no common usable
+dimensions, `cost_dimensions=[]`, `cost_normalized=null` and C remains absent
+from `terms`. Direct scorer calls without a context require supplied scales;
+`plan_next` obtains them through `decision_cost_scales` before final scoring.
 
 The following are **synthetic fixtures only**, from
-`tests/harness/test_c_aggregation_weights.py`. Fixed peaks in the dimension
+`tests/harness/test_c_aggregation_weights.py`. Fixed scales in the dimension
 order above are `(99, 9999, 15, 3)`; G=0.8, R=0.2 and alpha=beta=gamma=1.
 These deliberately constructed resource combinations test arithmetic, not
 whether any real solving workflow has these costs.
 
 | Synthetic candidate | Raw four-dimensional costs | Normalized costs | Previous C | Current C | Previous U | Current U |
 |---|---|---|---:|---:|---:|---:|
-| A | `(9, 99, 3, 0)` | `(0.5, 0.5, 0.5, 0)` | 0.196970 | 0.416667 | 0.403030 | 0.183333 |
-| B | `(0, 0, 0, 3)` | `(0, 0, 0, 1)` | 0.606061 | 0.166667 | -0.006061 | 0.433333 |
+| A | `(99, 9999, 15, 0)` | `(0.5, 0.5, 0.5, 0)` | 0.196970 | 0.416667 | 0.403030 | 0.183333 |
+| B | `(0, 0, 0, 3)` | `(0, 0, 0, 0.5)` | 0.303030 | 0.083333 | 0.296970 | 0.516667 |
 
 The previous preference selects A; the current preference selects B. Neither
 dominates the other in all dimensions. With beta=0 both have U=0.6 under
 either preference, and the existing stable tie rule applies. Missing retries
 on one candidate removes retries for both and gives the current remaining
-weights `(0.4, 0.4, 0.2)`; absent scales omit C rather than deriving peaks from
-these predictions. Tests also cover per-dimension monotonicity, dominance,
+weights `(0.4, 0.4, 0.2)`; no scale is derived from these predictions.
+Tests also cover per-dimension monotonicity, dominance,
 explicit empty/partial/zero overrides, single/multiple candidate agreement,
 audit recomputation and unchanged legacy reads.
 

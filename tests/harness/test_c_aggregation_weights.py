@@ -44,7 +44,7 @@ from or_harness.world_model.planner import (
 from or_harness.world_model.provider import WorldModelProvider
 
 
-# Synthetic fixtures only. Independent peaks are fixed before any prediction.
+# Synthetic fixtures only. Independent scales are fixed before any prediction.
 PEAKS = {"remaining_latency_s": 99.0, "output_tokens": 9999.0,
          "tool_calls": 15.0, "retries": 3.0}
 OLD_WEIGHTS = {"remaining_latency_s": 0.1, "output_tokens": 1.0,
@@ -55,9 +55,9 @@ LEGACY_WEIGHTS = {"llm_tokens": 1.0, "output_tokens": 1.0,
                   "tool_calls": 0.2, "solver_runtime_s": 0.5,
                   "retries": 2.0, "latency_s": 0.1,
                   "remaining_latency_s": 0.1}
-# A normalizes to (0.5, 0.5, 0.5, 0); B to (0, 0, 0, 1).
-SYNTHETIC_A = {"remaining_latency_s": 9.0, "output_tokens": 99.0,
-               "tool_calls": 3.0, "retries": 0.0}
+# Equal cost and scale give 0.5: A=(0.5,0.5,0.5,0), B=(0,0,0,0.5).
+SYNTHETIC_A = {"remaining_latency_s": 99.0, "output_tokens": 9999.0,
+               "tool_calls": 15.0, "retries": 0.0}
 SYNTHETIC_B = {"remaining_latency_s": 0.0, "output_tokens": 0.0,
                "tool_calls": 0.0, "retries": 3.0}
 
@@ -101,8 +101,8 @@ class TestSyntheticCAggregation(unittest.TestCase):
         predictions = [synthetic_prediction("a"),
                        synthetic_prediction("b", SYNTHETIC_B)]
         # Independent arithmetic: old denominator=3.3, proposed denominator=3.
-        for weights, expected_c in ((OLD_WEIGHTS, (13 / 66, 20 / 33)),
-                                    (NEW_WEIGHTS, (5 / 12, 1 / 6))):
+        for weights, expected_c in ((OLD_WEIGHTS, (13 / 66, 10 / 33)),
+                                    (NEW_WEIGHTS, (5 / 12, 1 / 12))):
             with self.subTest(weights=weights):
                 scores = synthetic_scores(predictions, cost_weights=weights)
                 for score, c in zip(scores, expected_c):
@@ -118,7 +118,7 @@ class TestSyntheticCAggregation(unittest.TestCase):
         for dim, weight in NEW_WEIGHTS.items():
             self.assertAlmostEqual(score.scoring_basis["cost_weights"][dim], weight / 3)
 
-    def test_each_dimension_is_monotone_and_clipped_under_both_profiles(self):
+    def test_each_dimension_is_monotone_and_soft_saturated_under_both_profiles(self):
         for weights in (OLD_WEIGHTS, NEW_WEIGHTS):
             for dim, peak in PEAKS.items():
                 values = []
@@ -131,7 +131,7 @@ class TestSyntheticCAggregation(unittest.TestCase):
                     self.assertLessEqual(score.cost_normalized, 1)
                 with self.subTest(weights=weights, dimension=dim):
                     self.assertEqual(values, sorted(values))
-                    self.assertEqual(values[-1], values[-2])
+                    self.assertGreater(values[-1], values[-2])
 
     def test_missing_dimension_is_removed_for_every_candidate_and_reweighted(self):
         for missing in PREDICTED_COST_DIMENSIONS:
@@ -203,7 +203,7 @@ class TestSyntheticCAggregation(unittest.TestCase):
         before = copy.deepcopy(weights)
         mixed = synthetic_scores(predictions, cost_weights=weights)
         active_only = synthetic_scores(predictions, cost_weights={"retries": 2})
-        self.assertEqual([s.cost_normalized for s in mixed], [0.0, 1.0])
+        self.assertEqual([s.cost_normalized for s in mixed], [0.0, 0.5])
         self.assertEqual([s.utility for s in mixed], [s.utility for s in active_only])
         self.assertEqual(weights, before)
         for score in mixed:
@@ -343,8 +343,8 @@ class TestSyntheticCAggregation(unittest.TestCase):
                                  alpha=0.7, beta=0.4, gamma=0.3)[0].to_dict()
         basis = score["scoring_basis"]
         for dim in basis["cost_dimensions"]:
-            expected = min(1, max(0, math.log1p(score["cost_reported"]["values"][dim])
-                                   / math.log1p(basis["cost_scales"][dim])))
+            x = score["cost_reported"]["values"][dim]
+            expected = x / (x + basis["cost_scales"][dim])
             self.assertEqual(basis["cost_normalized_values"][dim], expected)
             self.assertEqual(basis["cost_scale_sources"][dim]["reference"], "synthetic:peaks")
         c = sum(basis["cost_weights"][d] * basis["cost_normalized_values"][d]
@@ -353,10 +353,10 @@ class TestSyntheticCAggregation(unittest.TestCase):
         self.assertEqual(score["utility"], round(0.7 * score["benefit_value"]
                          - 0.4 * c - 0.3 * score["risk_effective"], 6))
 
-    def test_scale_source_uses_only_frozen_synthetic_p90_or_explicit_override(self):
+    def test_scale_source_uses_only_frozen_synthetic_p50_or_explicit_override(self):
         context = SimpleNamespace(created_at=123.0, history_retrieval={
             "global": {"c": {"dimensions": {
-                d: {"p90": peak, "n": 7, "source_refs": ["synthetic:closed-window"],
+                d: {"p50": peak, "p90": peak * 10, "n": 7, "source_refs": ["synthetic:closed-window"],
                     **({"observation_rule_version": RETRIES_FUTURE_VERSION} if d == "retries" else {})}
                 for d, peak in PEAKS.items()}}}})
         candidates = [synthetic_prediction().candidate]
@@ -460,20 +460,24 @@ class TestSyntheticCWeightPlanning(unittest.TestCase):
         self.assertEqual(inherited["limits"]["cost_weights"], weights)
         self.assertEqual(overridden["limits"]["cost_weights"], NEW_WEIGHTS)
 
-    def test_empty_history_without_explicit_scales_reports_inactive_c(self):
+    def test_empty_history_without_explicit_scales_uses_cold_start_c(self):
         harness, _ = self.harness()
         plan = self.plan(harness, cost_scales={})
         self.assertEqual(plan["limits"]["cost_weights"], NEW_WEIGHTS)
         for candidate in plan["candidates"]:
             score = candidate["score"]
             basis = score["scoring_basis"]
-            self.assertIsNone(score["cost_normalized"])
-            self.assertEqual(score["utility"], 0.6)
-            self.assertEqual(basis["terms"], ["G", "R"])
-            for key in ("cost_dimensions", "cost_scale_sources", "cost_weights"):
-                self.assertFalse(basis[key])
-            for dim in PEAKS:
-                self.assertIn("scale", basis["omitted_cost_dimensions"][dim]["reason"])
+            self.assertIsNotNone(score["cost_normalized"])
+            self.assertEqual(basis["terms"], ["G", "C", "R"])
+            self.assertEqual(basis["cost_scales"], {'output_tokens': 15000.,
+                'remaining_latency_s': 350., 'tool_calls': 25., 'retries': 1.})
+            self.assertTrue(all(s['source'] == 'cold_start_default'
+                                for s in basis['cost_scale_sources'].values()))
+            c = sum(basis['cost_weights'][d] * score['cost_reported']['values'][d]
+                    / (score['cost_reported']['values'][d] + basis['cost_scales'][d])
+                    for d in basis['cost_dimensions'])
+            self.assertEqual(score['cost_normalized'], round(c, 6))
+            self.assertEqual(score['utility'], round(.8 - c - .2, 6))
 
     def test_harness_external_coefficients_and_beta_zero_are_preserved(self):
         harness, _ = self.harness(alpha=0.7, beta=0.0, gamma=0.3)
@@ -572,7 +576,7 @@ class TestSyntheticCWeightPlanning(unittest.TestCase):
                     self.assertEqual(response["summary"].count(diagnostic["message"]), 1)
                     self.assertEqual(result["plan"]["limits"]["cost_weights"], weights)
                     self.assertIsNotNone(result["selected_prediction_id"])
-                    if not scales or "retries" not in weights:
+                    if "retries" not in weights:
                         self.assertIsNone(score["cost_normalized"])
                         self.assertEqual(score["utility"], 0.6)
                     else:

@@ -601,15 +601,19 @@ class TestCHistoryEvidence(unittest.TestCase):
         self.assertIn("legacy_retry_observation_rule",
                       retries["incomplete_reasons"])
 
-    def test_decision_cost_scales_use_global_p90_and_configured_wins(self):
+    def test_decision_cost_scales_use_supported_global_p50_and_configured_wins(self):
         history = _history([], c={"dimensions": {
             "tool_calls": {"n": 4, "p50": 10, "p90": 25}}})
         context = _context(history=history)
         scales = decision_cost_scales(context, [_candidate()])
         self.assertEqual(scales["tool_calls"]["peak"], 25)
         self.assertEqual(scales["tool_calls"]["source"],
-                         "pre_decision_measured_history")
+                         "cold_start_default")
         self.assertEqual(scales["tool_calls"]["n"], 4)
+        history['global']['c']['dimensions']['tool_calls']['n'] = 5
+        supported = decision_cost_scales(context, [_candidate()])
+        self.assertEqual(supported['tool_calls']['peak'], 10)
+        self.assertEqual(supported['tool_calls']['source'], 'pre_decision_measured_history')
         configured = decision_cost_scales(
             context, [_candidate()], {"tool_calls": 99})
         self.assertEqual(configured["tool_calls"]["peak"], 99)

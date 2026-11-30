@@ -658,13 +658,12 @@ def conditional_cost_statistics(samples, min_samples=5):
 
 
 def decision_cost_scales(context, candidates, configured=None):
-    """Shared positive cost peaks for U normalization — no phase, no groups.
+    """Shared positive soft-saturation scales — no phase, no groups.
 
-    Configured peaks win. Otherwise the peak is the p90 of the pre-decision
-    measured remaining-task history frozen on the context (the global C
-    block). The SAME population is used for every candidate: a shared scale
-    must not depend on which candidate it is scoring, and neither current
-    forecasts nor model-call spend from this decision may contribute a peak.
+    Explicit scales win per dimension. Otherwise use the frozen global C
+    median with at least five valid observations, or the cold-start default.
+    The same pre-decision population supplies every candidate; current
+    forecasts and this decision's model-call spend never set its scales.
     """
     from or_harness.world_model.history_retrieval import (
         decision_cost_scales as _scales,

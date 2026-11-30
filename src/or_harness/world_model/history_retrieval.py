@@ -2277,7 +2277,7 @@ def decision_cost_scales(context: Any, candidates: Sequence[Any],
                 "tool_calls": 25.0, "retries": 1.0}
     floors = {"output_tokens": 1000.0, "remaining_latency_s": 30.0,
               "tool_calls": 1.0, "retries": 1.0}
-    configured = configured or {}
+    configured = {} if configured is None else configured
     if not isinstance(configured, dict):
         raise ValueError("cost_scales must be a dimension-to-scale object")
     history = getattr(context, "history_retrieval", None) or {}

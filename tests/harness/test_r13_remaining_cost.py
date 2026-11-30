@@ -559,8 +559,9 @@ class TestOutputTokenCost(CCase):
         decision = self.h.actions.get(later.trace.model_info["decision_action_id"])
         basis = decision.outcome["selected_score"]["scoring_basis"]
         self.assertEqual(basis["cost_dimensions"], ["output_tokens"])
-        self.assertEqual(basis["cost_scales"]["output_tokens"], 400)
-        self.assertEqual(basis["cost_scale_sources"]["output_tokens"]["source"], "pre_decision_measured_history")
+        self.assertEqual(basis["cost_scales"]["output_tokens"], 15000)
+        self.assertEqual(basis["cost_scale_sources"]["output_tokens"]["source"], "cold_start_default")
+        self.assertEqual(basis["cost_scale_sources"]["output_tokens"]["n"], 1)
         evidence = self.provider.requests[-1]["prediction_context"]["cost_evidence"]
         output = evidence["global_cost"]["dimensions"]["output_tokens"]
         self.assertEqual(output["p50"], 400)
@@ -678,7 +679,7 @@ class TestOutputTokenCost(CCase):
         for index, (cost, scales, expected) in enumerate([
                 ({"output_tokens": 400}, {"output_tokens": 1000}, ["output_tokens"]),
                 ({"output_tokens": 0}, {"output_tokens": 1000}, ["output_tokens"]),
-                ({"output_tokens": 400}, {"llm_tokens": 10400}, [])]):
+                ({"output_tokens": 400}, {"llm_tokens": 10400}, ["output_tokens"])]):
             with self.subTest(cost=cost, scales=scales):
                 self.provider.payload["cost"] = cost
                 result = self.h.plan_next(self.task, "scoring" + str(index), candidates=[{
@@ -686,6 +687,10 @@ class TestOutputTokenCost(CCase):
                         "cost_weights": {"output_tokens": 1}, "cost_scales": scales})
                 score = result["selected_score"]
                 self.assertEqual(score["scoring_basis"]["cost_dimensions"], expected)
+                if 'output_tokens' not in scales:
+                    source = score['scoring_basis']['cost_scale_sources']['output_tokens']
+                    self.assertEqual(source['source'], 'cold_start_default')
+                    self.assertEqual(source['peak'], 15000)
                 if cost.get("output_tokens") == 0:
                     self.assertEqual(score["cost_normalized"], 0)
         # An old raw-token prediction is a CONTRACT ERROR, not a U term.

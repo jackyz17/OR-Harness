@@ -215,7 +215,7 @@ class TestUnifiedSolving(HarnessTestCase):
         self.assertIsNone(plan['planning_cost'])
         self.assertEqual(self.h._episode_progress('unified','E')['selected_plan']['value']['prediction_id'],p)
         self.assertIsNotNone(p)
-        self.assertAlmostEqual(plan['selected_score']['utility'],.8-math.log1p(3)/math.log1p(30)-.2,places=6)
+        self.assertAlmostEqual(plan['selected_score']['utility'],.8-3/(3+30)-.2,places=6)
         decision=self.h.actions.get(plan['decision_action_id'])
         self.assertEqual(decision.outcome['selected_prediction_id'],p)
         self.assertEqual(decision.outcome['candidates'],plan['candidates'])
@@ -237,7 +237,7 @@ class TestUnifiedSolving(HarnessTestCase):
         high=self.plan([self.candidate('high',seed=30)])
         multi=self.plan([self.candidate('low',seed=3),self.candidate('high',seed=30)])
         self.assertLess(low['selected_score']['cost_normalized'],high['selected_score']['cost_normalized'])
-        self.assertAlmostEqual(low['selected_score']['cost_normalized'],math.log1p(3)/math.log1p(30),places=6)
+        self.assertAlmostEqual(low['selected_score']['cost_normalized'],3/(3+30),places=6)
         self.assertEqual(multi['candidates'][0]['score']['cost_normalized'],low['selected_score']['cost_normalized'])
         self.assertEqual(multi['candidates'][1]['score']['cost_normalized'],high['selected_score']['cost_normalized'])
         self.assertEqual(multi['selected_prediction_id'],multi['candidates'][0]['prediction_id'])
@@ -245,13 +245,14 @@ class TestUnifiedSolving(HarnessTestCase):
                          self.provider.requests[-2]['prediction_context']['context_id'])
         self.assertEqual(len(self.provider.requests),4)
 
-    def test_no_scale_omits_C_and_missing_R_is_partial_without_penalty(self):
+    def test_cold_start_prices_C_and_missing_R_is_partial_without_penalty(self):
         self.provider.r=None
         plan=self.plan(cost_scales={})
         score=plan['selected_score']
-        self.assertEqual(score['utility'],.8)
-        self.assertEqual(score['scoring_basis']['terms'],['G'])
-        self.assertIn('scale',str(score['scoring_basis']['omitted_cost_dimensions']))
+        self.assertEqual(score['utility'],round(.8 - 3/(3+25), 6))
+        self.assertEqual(score['scoring_basis']['terms'],['G','C'])
+        self.assertEqual(score['scoring_basis']['cost_scale_sources']['tool_calls']['source'], 'cold_start_default')
+        self.assertIsNone(score['risk_effective'])
         self.run_selected(plan)
 
     def test_Hplus_never_changes_U_and_explicit_zero_is_valid(self):
@@ -262,7 +263,7 @@ class TestUnifiedSolving(HarnessTestCase):
         self.assertEqual(a['selected_score']['utility'],b['selected_score']['utility'])
         self.run_selected(b)
 
-    def test_resource_peak_comes_from_applicable_pre_decision_measured_history(self):
+    def test_resource_scale_uses_default_with_one_pre_decision_observation(self):
         import time
         self.h.execution_context={'host':'unit-runner','model':'executor/v1','phase':'initial_modelling'}
         first=self.plan(cost_scales={});record=self.run_selected(first)
@@ -278,14 +279,14 @@ class TestUnifiedSolving(HarnessTestCase):
         self.task={**self.task,'task_id':'next-original-task'}
         second=self.plan(cost_scales={})
         score=second['selected_score']
-        self.assertEqual(score['scoring_basis']['cost_scales']['tool_calls'],30)
+        self.assertEqual(score['scoring_basis']['cost_scales']['tool_calls'],25)
         source=score['scoring_basis']['cost_scale_sources']['tool_calls']
-        self.assertEqual(source['source'],'pre_decision_measured_history')
-        self.assertTrue(source['source_refs'])
+        self.assertEqual(source['source'],'cold_start_default')
+        self.assertFalse(source['source_refs'])
         self.assertEqual(source['n'],1)
 
     def test_negative_U_still_uses_existing_permission_rules(self):
-        self.provider.cost=30;plan=self.plan()
+        self.provider.cost=300;plan=self.plan()
         self.assertLess(plan['selected_score']['utility'],0)
         self.run_selected(plan)
 

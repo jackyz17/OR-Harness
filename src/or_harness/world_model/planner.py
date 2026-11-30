@@ -50,8 +50,8 @@ class PlanLimits:
     beta: Optional[float] = None
     gamma: Optional[float] = None
     cost_weights: Optional[Dict[str, float]] = None
-    #: Candidate-independent resource peaks; absent dimensions need applicable
-    #: pre-decision measured history. No candidate maximum is a scale.
+    #: Candidate-independent soft-saturation scales. plan_next fills absent
+    #: dimensions from frozen history P50 or cold-start defaults.
     cost_scales: Optional[Dict[str, Any]] = None
     #: The benefit CONVENTION this ONE decision compares under. ``None`` on
     #: both = the candidates' own agreement is used when they share one, else
@@ -597,8 +597,10 @@ def score_strategy_outcome_predictions(
     if "llm_tokens" in all_dims:
         common.discard("llm_tokens")
         omitted_dims["llm_tokens"] = {"reason": "raw input-plus-output total; token C uses output_tokens"}
-    scales=cost_scales if cost_scales is not None else limits.cost_scales or {}
-    if not isinstance(scales,dict):scales={}
+    scales=cost_scales if cost_scales is not None else (
+        limits.cost_scales if limits.cost_scales is not None else {})
+    if not isinstance(scales,dict):
+        raise ValueError("cost_scales must be a dimension-to-scale object")
     norms={};scale_sources={}
     # Only an unspecified map receives defaults. Explicit partial/empty maps
     # and zero weights must not acquire an implicit output-token charge.
@@ -608,6 +610,7 @@ def score_strategy_outcome_predictions(
     for dim in sorted(common):
         raw=scales.get(dim)
         info=copy.deepcopy(raw) if isinstance(raw,dict) else {'peak':raw,'source':'explicit_plan_limits'}
+        info.setdefault('source', 'explicit_plan_limits')
         peak=info.get('scale', info.get('peak'))
         key=measurement_key(participants[0],dim)
         if (not isinstance(peak,(int,float)) or isinstance(peak,bool) or

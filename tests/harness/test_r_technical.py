@@ -348,8 +348,8 @@ class TestCommonCRScoring(RCase):
         b = payload(None, cost={"output_tokens": 700000})
         scores = self.plan(a, b)
         self.assertTrue(all(s["scoring_basis"]["cost_dimensions"] == ["output_tokens"] for s in scores))
-        self.assertAlmostEqual(scores[0]["cost_normalized"], __import__("math").log1p(500000)/__import__("math").log1p(700000), places=6)
-        self.assertEqual(scores[1]["cost_normalized"], 1)
+        self.assertAlmostEqual(scores[0]["cost_normalized"], 500000/(500000+700000), places=6)
+        self.assertEqual(scores[1]["cost_normalized"], .5)
         self.assertIsNone(scores[1]["cost_reported"]["values"].get("remaining_latency_s"))
 
     def test_explicit_zero_in_all_candidates_is_valid(self):

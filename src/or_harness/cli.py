@@ -2932,7 +2932,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "compared; `recall` shows what memory already "
                         "holds for this problem")
     p.add_argument('--cost-scales',default=None,metavar='JSON_OR_FILE',
-                   help='candidate-independent positive resource peaks, e.g. {"tool_calls":30}; absent dimensions use applicable pre-decision measured history or are omitted')
+                   help='positive soft-saturation resource scales, e.g. {"tool_calls":30}; absent dimensions use pre-decision history P50 (n>=5) or cold-start defaults')
     p.add_argument("--horizon", type=int, default=1,
                    help="fixed at 1: planning compares macro strategy "
                         "candidates once, then you re-plan from the REAL "
