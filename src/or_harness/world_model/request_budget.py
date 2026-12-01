@@ -714,7 +714,8 @@ def _gcr_evidence_summary(key, block):
                      "cases remain in the stored context"),
         }
     if key == "implementation_r_evidence":
-        return {
+        from or_harness.world_model.history_retrieval import refresh_r_history_coverage
+        return refresh_r_history_coverage({
             "version": block.get("version"),
             "solver_interface": block.get("solver_interface"),
             "event_definitions": copy.deepcopy(
@@ -731,7 +732,7 @@ def _gcr_evidence_summary(key, block):
                      "request within its bound; the interface and global event rates and "
                      "prediction performance remain, and the per-case facts "
                      "remain in the stored context"),
-        }
+        })
     return {
         "version": block.get("version"),
         "selection": copy.deepcopy(block.get("selection")),

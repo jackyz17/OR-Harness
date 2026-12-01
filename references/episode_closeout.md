@@ -119,8 +119,8 @@ events stay Unknown. The event set and U coefficients do not change.
 
 `evaluations[].risk.implementation_observation` uses
 `wm-r-implementation-window/1`: actual selection through implementation,
-execution and necessary technical verification, ending at completion or the
-next formal strategy decision. One confirmed substantive defect supplies 1,
+execution and necessary technical verification, ending at the earliest evidenced
+technical completion, next real planning start or real task termination. One confirmed substantive defect supplies 1,
 even when repaired locally or recovered internally. Zero needs actual
 implementation and complete coverage; final execute success alone is insufficient.
 Expected handling, probes and confirmed environment/framework faults do not label
@@ -146,13 +146,37 @@ reflection and H+=1 induction material. Only matching-version labels/probabiliti
 provide current numeric feedback; historical formal diagnostics remain qualitative.
 ### Implementation observation and correction counting
 
-The implementation window begins at automatic selection (decision completion), ending at candidate completion or the next planning decision's start. Reporting by prediction ID resolves the original selection action. A selected candidate needs actual implementation evidence to enter the observation population. Report candidate coverage and task-end corrective coverage using the [host action interface](host_operations.md#implementation-and-correction-reports).
+The implementation window begins at automatic selection (decision completion). Its end is the earliest evidenced technical completion (`candidate_complete=true`), next real planning start, or real terminal `finish_task.ended_at` in the same task/episode. A finish needs valid chronological timestamps and terminal status and must be visible at the observation cutoff. Duplicate later finishes do not extend the window; a finish contradicted by continuing bound execution cannot establish a clean negative. The cutoff only bounds readable facts; it cannot establish completion. Reporting by prediction ID resolves the original selection action. A selected candidate needs actual implementation evidence to enter the observation population. Report candidate coverage and task-end corrective coverage using the [host action interface](host_operations.md#implementation-and-correction-reports).
+
+A last candidate with `candidate_complete=false` can receive implementation R=0 when trustworthy complete implementation coverage reaches the real finish, with no qualifying defect, interface mismatch or attribution conflict. A repaired substantive defect remains R=1. Missing termination or incomplete coverage remains Unknown. R may end at technical completion before C: C retains its declared resource window, including necessary checks and failure analysis.
 
 Deduplicate events by stable ID within the task/episode; executor and host reports of the same terminal implementation error share `execution:EX:technical`. Distinct occurrences retain separate IDs, even when their exception text matches. Conflicting sources cannot establish a clean negative.
 
 Count distinct actually started correction rounds by round ID and start time. One round can address several defects. A failure, repair and formal resubmission in the same round count once when linked by `correction.retry_action_id`. A later forecast excludes rounds that began before its own decision anchor. If a failed attempt is followed by resubmission, the formal receipt can establish an additional round; ambiguous intervening repairs or conflicting round times leave only a lower bound and Unknown. A failed repair followed by new reimplementation is a separate started round.
 
 Retain original observations and versions; new numeric R/retries feedback uses matching contracts only. Abandoned implementations without formal execution remain auditable via their action facts and can accompany a later execution as context; they do not receive a fabricated Evaluation. Cross-task retrieval uses recorded Execution Evidence.
+
+### Recovering historical implementation labels
+
+This boundary correction keeps `wm-r-implementation-window/1` and `wm-r-max-event/2`. Existing live rederivation uses the original closeout cutoff and preserved actions/coverage; rebuild publishes effective labels, global/interface rates, R errors and paired facts without overwriting original predictions or Evaluations. Missing original facts cannot be recovered by inventing coverage. Historical frozen prediction inputs stay frozen.
+
+For an experiment home, first stop all writers, retain its original model identity, calibration window and minimum-sample configuration, and make a full home backup to a new path outside that home (including SQLite WAL and supporting artifacts). With the corrected code installed, use:
+
+```bash
+cp -a /abs/experiment-home /abs/experiment-home.before-r-boundary
+orx --home /abs/experiment-home calibration --rebuild > /abs/r-boundary-rebuild.json
+```
+
+If the experiment used an explicit `--min-samples N`, pass the same value. This runs no solver or model. In the CLI JSON's `result`, inspect `technical_r.events.implementation_failure` (`not_occurred`, `unknown`, `n_scorable`, `mean_brier`), `technical_r.solver_interface_base_rates` (canonical interface names such as `highs`), selected-window coverage, and `validity_corrections`. Eligible fully covered last candidates should move from Unknown to 0; incomplete candidates stay Unknown. Paired observations and later local R cases use the same effective labels. Repeating rebuild must not add Evaluations or duplicate selected-window facts. Exact totals depend on the surviving facts and configured window.
+
+To roll back with all writers stopped, use a new destination for the rebuilt copy:
+
+```bash
+mv /abs/experiment-home /abs/experiment-home.after-r-boundary
+cp -a /abs/experiment-home.before-r-boundary /abs/experiment-home
+```
+
+Restore the prior code/configuration before resuming. Keep both copies until checked. This procedure is for an explicitly requested recovery, not automatic database migration.
 
 ### C observations
 

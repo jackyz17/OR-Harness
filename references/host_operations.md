@@ -109,7 +109,7 @@ The host uses the existing `orx action --report TYPE --task t.json --episode E -
 | Outcome field | When to submit | Required content |
 |---|---|---|
 | `implementation_facts` | When a real defect or corrective round is evidenced | List of facts with prediction, stable event ID, actual occurrence time, phase, classification, observer and evidence references |
-| `implementation_coverage` | At candidate completion or before moving to the next decision | Prediction P, actual `through`, `implemented`, `complete`, `candidate_complete`, observer and evidence references; `from` defaults to selection time |
+| `implementation_coverage` | At candidate completion, before moving to the next decision, or with task termination | Prediction P, actual `through`, `implemented`, `complete`, `candidate_complete`, observer and evidence references; `from` defaults to selection time |
 | `correction_coverage` | With `finish_task` | `from` = earliest covered decision start, `through` = actual task-end timestamp, `complete`, observer and evidence references |
 
 Example `model` outcome for an observed implementation defect and a started repair (replace identifiers, timestamps and references with actual observations):
@@ -159,6 +159,8 @@ Example `finish_task` outcome (use the same actual terminal time as the finish a
 ```
 
 In Python, set `started_at` / `ended_at` on `report_action` when supplying measured action boundaries. Use `complete: false` when coverage is incomplete. See [observation and deduplication rules](episode_closeout.md#implementation-observation-and-correction-counting) for evaluation. Formal execution quotas use their own attempt increments.
+
+For the last candidate, complete implementation coverage may retain `candidate_complete: false` and reach the real `finish_task.ended_at`; the framework uses that termination to close R. Set `candidate_complete: true` only for evidenced earlier technical completion. Report the actual terminal timestamps and stable prediction/selection references, rather than the later closeout time. No new Runner command or extra check is required.
 
 ## Budget and retry observations
 

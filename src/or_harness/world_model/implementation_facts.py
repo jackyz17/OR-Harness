@@ -263,14 +263,18 @@ def _merge(found, fact):
 
 def implementation_window(prediction, actions, records=(), *, cutoff=None):
     from or_harness.adapters.solver import canonical_solver_interface
+    actions = [a for a in actions if str(a.task_id) == str(prediction.candidate.task_id)
+               and str(a.episode_id or "") == str(prediction.candidate.episode_id or "")]
     selected = [a for a in choices(actions, prediction.prediction_id)
                 if a.source != "hypothetical"
+                and timestamp(a.started_at) is not None
                 and (cutoff is None or a.started_at <= cutoff)]
     choice = selected[0] if len(selected) == 1 else None
     start = choice.started_at if choice else None
-    subsequent = [a.started_at for a in actions if choice and
+    subsequent = [a for a in actions if choice and
                   a.action_type == "select_strategy" and (a.params or {}).get("kind") == "plan_next"
                   and a.source != "hypothetical"
+                  and timestamp(a.started_at) is not None
                   and (cutoff is None or a.started_at <= cutoff)
                   and a.started_at >= start and a.action_id != choice.parent_action_id]
     coverages = [(a, (a.outcome or {}).get("implementation_coverage")) for a in actions
@@ -278,8 +282,19 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
                  and (cutoff is None or a.ended_at <= cutoff)]
     coverages = [(a, c) for a, c in coverages if c and choice and
                  c.get("selection_action_id") == choice.action_id]
-    ends = subsequent + [c["through"] for _, c in coverages if c.get("candidate_complete")]
-    end = min(ends + ([cutoff] if cutoff is not None else [])) if ends or cutoff is not None else None
+    boundaries = [(a.started_at, "next_plan_start", a.action_id) for a in subsequent]
+    boundaries += [(c["through"], "implementation_complete", a.action_id) for a, c in coverages
+                   if c.get("candidate_complete") and timestamp(c.get("through")) is not None
+                   and c["through"] >= start and c["through"] <= a.ended_at]
+    boundaries += [(a.ended_at, "finish_task", a.action_id) for a in actions
+                   if start is not None and a.action_type == "finish_task"
+                   and a.source != "hypothetical" and a.status in ("completed", "failed", "cancelled")
+                   and timestamp(a.started_at) is not None and timestamp(a.ended_at) is not None
+                   and a.started_at <= a.ended_at and a.ended_at >= start
+                   and (cutoff is None or a.ended_at <= cutoff)]
+    # A read cutoff bounds visible facts; it does not prove that work ended.
+    end = min(at for at, _, _ in boundaries) if boundaries else None
+    end_sources = [{"basis": basis, "action_id": aid} for at, basis, aid in boundaries if at == end]
     # A formal receipt from a different explicitly observed interface is
     # not evidence about implementing this candidate. Keep pre-execute
     # host facts, but never use that receipt to prove a clean implementation.
@@ -307,20 +322,36 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
     implemented = bool(submitted or any(c.get("implemented") for _, c in coverages) or
         any(f.get("confirmed") is True and not f.get("excluded")
             and (f.get("requires_correction") or f.get("obstructed")) for f in facts))
-    complete = bool(ends) and any(c.get("complete") and c.get("implemented")
+    complete = bool(boundaries) and any(c.get("complete") and c.get("implemented")
                      and c["from"] <= start and c["through"] >= end for _, c in coverages)
+    crossing = [a.action_id for a in own_actions if end is not None and a.ended_at is not None
+                and a.started_at <= end < a.ended_at]
+    if any(source["basis"] == "finish_task" for source in end_sources):
+        crossing += [a.action_id for a in actions if a.action_type == "execute_strategy"
+                     and a.source != "hypothetical"
+                     and (a.outcome or {}).get("phase") != "association"
+                     and (a.params or {}).get("decision_choice_action_id") == choice.action_id
+                     and timestamp(a.started_at) is not None and a.started_at > end
+                     and (cutoff is None or a.started_at <= cutoff)]
+        crossing += [aid for f in all_facts if not f.get("excluded")
+                     and choice.action_id in f.get("selection_action_ids", []) and f["occurred_at"] > end
+                     for aid in f.get("source_action_ids", [])]
+    crossing = sorted(set(crossing))
     ambiguous = any(not f.get("excluded") and (f.get("conflicts") or
                     f.get("confirmed") is not True or f.get("classification") == "unknown") for f in facts)
-    label = 1 if positives else 0 if complete and not ambiguous and not foreign_own else None
+    label = 1 if positives else 0 if complete and not ambiguous and not foreign_own and not crossing else None
     from or_harness.world_model.contracts import R_OBSERVATION_VERSION
     return {"observation_rule_version": R_OBSERVATION_VERSION,
             "scope": "selected_candidate_implementation_window", "label": label,
             "reason": ("confirmed substantive implementation defect" if positives else
                        "complete observed implementation with no qualifying defect" if label == 0 else
+                       "implementation boundary conflicts with bound activity" if crossing else
                        "implementation coverage or selection attribution is incomplete"),
             "selection_action_id": choice.action_id if choice else None,
             "prediction_id": prediction.prediction_id, "start": start, "end": end,
-            "implemented": implemented, "complete": complete and not foreign_own, "facts": facts,
+            "end_sources": end_sources, "cutoff": cutoff,
+            "implemented": implemented, "complete": complete and not foreign_own and not crossing, "facts": facts,
+            "boundary_conflicts": crossing,
             "excluded_interface_execution_ids": sorted(foreign_own),
             "coverage_refs": [a.action_id for a, _ in coverages],
             "evidence_refs": sorted({r for f in facts for r in f.get("evidence_refs") or []})}

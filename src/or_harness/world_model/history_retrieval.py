@@ -2094,6 +2094,16 @@ def refresh_r_history_coverage(block: Dict[str, Any]) -> Dict[str, Any]:
     selection["n_cases_included"] = len(cases)
     selection["n_cases_omitted"] = max(
         0, int(selection.get("n_condition_relevant") or 0) - len(cases))
+    selection["n_included"] = selection["n_cases_included"]
+    selection["n_omitted"] = selection["n_cases_omitted"]
+    from or_harness.adapters.solver import canonical_solver_interface
+    interface = canonical_solver_interface(block.get("solver_interface"))
+    same = [case for case in cases if interface and
+            canonical_solver_interface(case.get("solver_interface")) == interface]
+    known = lambda case: ((case.get("events") or {}).get("implementation_failure") or {}).get("label") in (0, 1)
+    selection["n_same_interface_cases"] = len(same)
+    selection["n_known_implementation_labels"] = sum(known(case) for case in cases)
+    selection["n_same_interface_known_implementation_labels"] = sum(known(case) for case in same)
     block["support"] = ("local_cases_with_global_base_rates" if cases
                         and (block.get("global_event_base_rates") or {})
                         else "local_cases" if cases
@@ -2120,9 +2130,11 @@ def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
             if local.get("observation_rule_version") != R_OBSERVATION_VERSION:
                 local = {"label": None, "basis": "historical formal diagnostic; implementation-window coverage unknown"}
         label = paired.get("label", local.get("label"))
+        if isinstance(label, str):
+            label = {"occurred": 1, "not_occurred": 0}.get(label)
         item: Dict[str, Any] = {
             "label": label,
-            "basis": local.get("basis") or paired.get("label_basis"),
+            "basis": paired.get("label_basis") or local.get("basis"),
         }
         predicted = paired.get("predicted")
         if predicted is not None:
@@ -2145,6 +2157,18 @@ def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         "status": row.get("status"),
         "events": events,
     }
+    methods = row.get("method") or {}
+    actual, planned = methods.get("actual"), methods.get("planned")
+    if _case_steps(actual):
+        method, source = actual, "performed"
+    elif _case_steps(planned):
+        method, source = planned, "planned"
+    else:
+        method, source = (actual, "performed") if _method_view(actual)["name"] else (planned, "planned")
+    work = {"name": " ".join(_method_view(method)["name"].split())[:120],
+            "steps": _case_steps(method), "source": source}
+    if work["name"] or work["steps"]:
+        case["work"] = work
     if row.get("failure_classes"):
         case["failure_classes"] = list(row["failure_classes"])[:3]
     if row.get("implementation_evidence"):
@@ -2190,7 +2214,7 @@ def select_r_history_evidence(
         ((getattr(context, "solving_context", None) or {}).get(
             "execution_context") or {}).get("solver_interface")))
     method_floor = float(config.get("method_similarity_threshold") or 0.0)
-    ranked: List[Tuple[Tuple[int, int, float, str], Dict[str, Any]]] = []
+    ranked: List[Tuple[Tuple[int, int, int, int, float, str], Dict[str, Any]]] = []
     for row in pool:
         evaluation = row.get("evaluation") or {}
         if "bound_execution_id" in evaluation:
@@ -2212,14 +2236,16 @@ def select_r_history_evidence(
             relevance = "similar_execution"
         else:
             continue
-        events = (row.get("r_events") or {})
+        case = _r_case(row, similarity=similarity, relevance=relevance)
+        events = case["events"]
         known = sum(1 for entry in events.values()
                     if (entry or {}).get("label") in (0, 1))
-        key = (known, 1 if same_interface else 0,
+        implementation_known = events["implementation_failure"]["label"] in (0, 1)
+        key = (int(implementation_known and (same_interface or technical)), int(same_interface),
+               int(implementation_known), known,
                float(similarity.get("overall") or 0.0),
                str(row.get("execution_id")))
-        ranked.append((key, _r_case(row, similarity=similarity,
-                                    relevance=relevance)))
+        ranked.append((key, case))
     ranked.sort(key=lambda item: item[0], reverse=True)
     cases = [case for _key, case in ranked[:cap]]
     global_rates = (history.get("global", {}).get("r") or {})
@@ -2247,8 +2273,8 @@ def select_r_history_evidence(
             "n_omitted": max(0, len(ranked) - len(cases)),
             "limit": cap,
             "basis": ("shared embedding pool reranked for technical "
-                      "relevance: same solver interface, then candidate "
-                      "method similarity, then general similarity"),
+                      "relevance: comparable implementation labels, same solver interface, "
+                      "other observed events, then similarity"),
         },
         "cases": cases,
         "global_event_base_rates": global_rates.get("events") or {},

@@ -82,6 +82,16 @@ default. Weak candidate evidence does not justify a large unsupported departure
 or invented differences; when neither source supports an estimate, omit it with
 the existing reason fields. Probability estimation remains the LLM's judgment.
 
+Local R cases include bounded `work.name` and up to three `work.steps`, using
+recorded performed work first, otherwise planned work with `work.source="planned"`.
+The selector prioritizes technically comparable known implementation labels, then
+interface, other observed events and similarity; timeout/environment cases remain
+eligible. `selection.n_same_interface_cases`, `n_known_implementation_labels` and
+`n_same_interface_known_implementation_labels` count only final delivered cases
+and refresh after budget trimming, including summary-only delivery. Unknown is
+never counted as a known label. Global/interface rates stay separate from these
+local counts. See [R observation boundaries](episode_closeout.md#implementation-observation-and-correction-counting).
+
 C first intersects finite nonnegative predictions of the FOUR active
 candidate-window dimensions with identical measurement scopes, then removes
 dimensions without a reliable independent scale. The active C targets are

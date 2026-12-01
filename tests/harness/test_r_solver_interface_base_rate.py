@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from decision_fixtures import planned_prediction
+from or_harness.adapters.solver import canonical_solver_interface
 from g_fixtures import GCase, COUPLED
 from or_harness.world_model.contracts import (
     R_CONVENTION, R_OBSERVATION_VERSION, R_FORMAL_OBSERVATION_VERSION,
@@ -49,7 +50,7 @@ class TestInterfaceObservedStatistics(unittest.TestCase):
                    sample('ortools', 0, 'd', 'd')]
         stats = technical_r_statistics({}, samples, min_samples=2)
         rates = stats['solver_interface_base_rates']
-        self.assertEqual(rates['highspy']['occurrence_rate'], .5)
+        self.assertEqual(rates['highs']['occurrence_rate'], .5)
         self.assertEqual(rates['ortools']['occurrence_rate'], 0)
         self.assertTrue(all(r['support'] == 'measured' for r in rates.values()))
         changed = [sample(i, l, e, s, probability=.01)
@@ -68,12 +69,12 @@ class TestInterfaceObservedStatistics(unittest.TestCase):
     def test_duplicate_window_and_multiple_structures_share_episode_support(self):
         a = sample('highspy', 1, 'same', 'first', structure={'family': 'routing'})
         b = sample('highspy', 0, 'same', 'second', structure={'family': 'assignment'})
-        rate = technical_r_statistics({}, [a, a, b], min_samples=2)['solver_interface_base_rates']['highspy']
+        rate = technical_r_statistics({}, [a, a, b], min_samples=2)['solver_interface_base_rates']['highs']
         self.assertEqual((rate['occurred'], rate['not_occurred'], rate['n_known_labels']), (1, 1, 2))
         self.assertEqual(rate['n_labelled_distinct_episodes'], 1)
         self.assertEqual(rate['support'], 'insufficient_evidence')
         c = sample('highspy', 0, 'other', 'third')
-        rate = technical_r_statistics({}, [a, a, b, c], min_samples=2)['solver_interface_base_rates']['highspy']
+        rate = technical_r_statistics({}, [a, a, b, c], min_samples=2)['solver_interface_base_rates']['highs']
         self.assertEqual(rate['n_labelled_distinct_episodes'], 2)
         self.assertEqual(rate['support'], 'measured')
 
@@ -87,11 +88,11 @@ class TestInterfaceObservedStatistics(unittest.TestCase):
                    sample('ortools', None, 'c', 'c'), sample(None, 1, 'd', 'd'), legacy]
         stats = technical_r_statistics({}, samples, min_samples=2)
         rates = stats['solver_interface_base_rates']
-        self.assertEqual(set(rates), {'highspy', 'ortools'})
-        self.assertEqual((rates['highspy']['occurred'], rates['highspy']['not_occurred'],
-                          rates['highspy']['unknown']), (1, 0, 1))
-        self.assertEqual(rates['highspy']['occurrence_rate'], 1)
-        self.assertEqual(rates['highspy']['n_labelled_distinct_episodes'], 1)
+        self.assertEqual(set(rates), {'highs', 'ortools'})
+        self.assertEqual((rates['highs']['occurred'], rates['highs']['not_occurred'],
+                          rates['highs']['unknown']), (1, 0, 1))
+        self.assertEqual(rates['highs']['occurrence_rate'], 1)
+        self.assertEqual(rates['highs']['n_labelled_distinct_episodes'], 1)
         self.assertIsNone(rates['ortools']['occurrence_rate'])
         self.assertEqual(rates['ortools']['n_labelled_distinct_episodes'], 0)
         published = global_r_statistics({'technical_r': stats})
@@ -178,7 +179,7 @@ class TestInterfaceProviderDelivery(GCase):
         for interface, expected in (('highspy', .4), ('ortools', 0)):
             prediction, evidence = self.request_for(interface, 'next-' + interface)
             rate = evidence['solver_interface_base_rate']
-            self.assertEqual(rate, stats[interface])
+            self.assertEqual(rate, stats[canonical_solver_interface(interface)])
             self.assertEqual(rate['occurrence_rate'], expected)
             self.assertEqual(rate['support'], 'measured')
             self.assertFalse(evidence['cases'])  # full window, empty retrieval pool
