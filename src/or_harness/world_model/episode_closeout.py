@@ -1004,8 +1004,14 @@ def _decision_anchor(harness, prediction,
     info = getattr(getattr(prediction, "trace", None), "model_info", None) \
         or {}
     decision_id = info.get("decision_action_id")
-    from or_harness.world_model.cost_signal import uses_system_cost_window
-    if uses_system_cost_window(prediction):
+    from or_harness.world_model.cost_signal import (
+        uses_candidate_cost_window, uses_system_cost_window,
+    )
+    if uses_candidate_cost_window(prediction):
+        # The CURRENT candidate window may only be anchored on the real
+        # plan-next decision that produced this prediction: same task and
+        # episode, completed, not hypothetical. Anything else leaves the
+        # window unknown rather than borrowing another decision's boundary.
         decision = harness.actions.get(str(decision_id)) if decision_id else None
         if (decision is not None and decision.ended_at is not None
                 and decision.status != "running" and decision.source != "hypothetical"
@@ -1013,6 +1019,15 @@ def _decision_anchor(harness, prediction,
                 and (decision.params or {}).get("kind") == "plan_next"
                 and str(decision.task_id) == str(prediction.candidate.task_id)
                 and str(decision.episode_id or "") == str(prediction.candidate.episode_id or "")):
+            return float(decision.ended_at), "decision_action_completion"
+        return None, "missing_decision_completion"
+    if uses_system_cost_window(prediction):
+        # Archived /2 predictions keep their ORIGINAL rule: the decision
+        # action exists, has completed, and is not running. No new identity
+        # or action-type check is imposed on historical data.
+        decision = harness.actions.get(str(decision_id)) if decision_id else None
+        if (decision is not None and decision.ended_at is not None
+                and decision.status != "running"):
             return float(decision.ended_at), "decision_action_completion"
         return None, "missing_decision_completion"
     if decision_id:
@@ -1531,24 +1546,33 @@ def _selected_implementation_without_execution(harness, prediction, *, cutoff=No
     """
     from or_harness.world_model.cost_signal import uses_candidate_cost_window
     from or_harness.world_model.implementation_facts import (
-        episode_actions, episode_execution_records, implementation_window,
+        choices, episode_actions, episode_execution_records, implementation_window,
     )
     if not uses_candidate_cost_window(prediction):
         return None
     candidate = prediction.candidate
     actions = episode_actions(harness, candidate.task_id, candidate.episode_id)
-    records = episode_execution_records(harness, actions)
-    fact = implementation_window(prediction, actions, records, cutoff=cutoff)
-    if not fact.get("implemented") or not fact.get("selection_action_id"):
+    # P4: the cheap, decisive check first. A prediction that was never
+    # actually selected is not an implemented candidate, so no execution
+    # receipt is read and no implementation fact scan runs for it.
+    selected = [a for a in choices(actions, prediction.prediction_id)
+                if a.source != "hypothetical"
+                and (cutoff is None or a.started_at <= cutoff)]
+    if len(selected) != 1:
         return None
-    choice = next((a for a in actions if a.action_id == fact["selection_action_id"]), None)
-    if choice is None or choice.status != "completed":
+    choice = selected[0]
+    if choice.status != "completed":
         return None
     decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
     decision = next((a for a in actions if a.action_id == decision_id), None)
     if (decision is None or decision.source == "hypothetical"
             or choice.parent_action_id != decision_id
             or (decision.outcome or {}).get("selected_prediction_id") != prediction.prediction_id):
+        return None
+    # Only a REAL selected candidate pays for the implementation scan.
+    records = episode_execution_records(harness, actions)
+    fact = implementation_window(prediction, actions, records, cutoff=cutoff)
+    if not fact.get("implemented"):
         return None
     return choice
 

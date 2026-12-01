@@ -226,10 +226,13 @@ class TestHostMeterIntegrity(CCase):
         self.assertEqual(stats["coverage"]["tool_calls"]["n_actual"], 0)
         self.assertTrue(any("lower bound" in s for s in e["cost"]["observed_fact"]["boundary_exclusions"]))
 
-    def test_two_execution_floors_are_added_once(self):
+    def test_extra_execution_is_its_own_candidate_window(self):
+        # A second execution cannot share the first candidate's window: the
+        # solving loop re-plans (a new prediction) before it can execute, so
+        # the first window keeps exactly its own attempt and floor.
         e, _ = self.settle(tools=1, extra_execution=True)
         self.assertNotIn("tool_calls", e["cost"]["observed_fact"]["values"])
-        self.assertEqual(e["cost"]["observed_fact"]["work_facts"]["execution_attempts"], 2)
+        self.assertEqual(e["cost"]["observed_fact"]["work_facts"]["execution_attempts"], 1)
 
     def test_same_window_counter_mismatch_is_not_silently_preferred(self):
         e, _ = self.settle(counters={"start": {"tool_calls": 0, "prompt_tokens": 0, "completion_tokens": 0},

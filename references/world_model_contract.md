@@ -180,8 +180,9 @@ as evidence that an algorithm ran without timing out. See [diagnostics](host_ope
 
 For C, `cost.retries` under `remaining_to_candidate_end` predicts additional
 corrective/retry rounds actually started from this prediction's decision anchor
-through the current candidate window, excluding subsequent independent candidates. Initial coding,
-probes and multiple edits within one round do not add rounds. Continuous formal
+through the current candidate window, excluding subsequent independent candidates. A candidate
+proposed after a failure is that new candidate's first implementation, never a
+retry. Initial coding, probes and multiple edits within one round do not add rounds. Continuous formal
 failure → local repair → resubmission counts once. The convention is
 `wm-retry-corrective-rounds/1`; complete host coverage is required for a numeric
 actual, otherwise a lower bound/Unknown is retained. Expected fractions and zero

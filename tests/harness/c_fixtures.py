@@ -61,6 +61,17 @@ class CCase(GCase):
             report.pop("tokens", None)
             report.pop("tool_calls", None)
             report["call_details"] = calls
+            # A host ledger must DECLARE the dimensions it covers; the
+            # fixture host declares exactly the kinds it submitted.
+            kinds = {c.get("kind") for c in calls if isinstance(c, dict)}
+            complete = []
+            if kinds & {"tool"}:
+                complete.append("tool_calls")
+            if kinds & {"model", "llm"}:
+                complete += ["llm_tokens", "output_tokens"]
+            report["call_details_complete"] = complete
+            report["provenance"] = {dim: "provider_usage"
+                                    for dim in complete}
         if duplicate_record is not None:
             # A repeated report reference must not re-charge the same call.
             self.h.record(duplicate_record, host_usage=report)

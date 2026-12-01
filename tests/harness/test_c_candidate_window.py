@@ -46,10 +46,10 @@ class CandidateWindowCase(GCase):
     def decision(self, prediction):
         return self.h.actions.get(prediction.trace.model_info["decision_action_id"])
 
-    def execute(self, prediction, name, *, crash=False):
+    def execute(self, prediction, name, *, crash=False, episode="ep1"):
         script, work = self.write_script(name, crash=crash)
         record = execute_scored(self.h, self.task, "S04", script, work,
-                                solver="highs", episode_id="ep1",
+                                solver="highs", episode_id=episode,
                                 prediction_id=prediction.prediction_id)
         self.h.record(record)
         return record
@@ -163,6 +163,350 @@ class TestCandidateWindows(CandidateWindowCase):
         coverage = result["calibration_summary"]["conditional_cost"]["coverage"]
         self.assertEqual(coverage["remaining_latency_s"]["n_actual"], 1)
         self.assertEqual(coverage["remaining_latency_s"]["n_error"], 1)
+
+
+    def test_implemented_candidate_with_correction_observes_all_four_dimensions(self):
+        # No formal execution ever runs. The host reports a real defect, a
+        # started correction, one complete ledger and complete coverage; C
+        # must observe latency, output tokens, tool calls and retries without
+        # fabricating an execution record.
+        self.provider.payload["cost"] = {"tool_calls": 1, "output_tokens": 5,
+                                         "retries": 1}
+        prediction = planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S04",
+            "solver": "highs", "method": REUSE}, "ep1")
+        decision = self.decision(prediction)
+        choice = self.h.actions.get(
+            decision.outcome["implementation_selection_action_id"])
+        started = time.time()
+        self.h.report_action("model", self.task, "ep1", started_at=started,
+            ended_at=started, params={"phase": "implementation"}, outcome={
+                "implementation_facts": [{
+                    "selection_action_id": choice.action_id,
+                    "event_id": "local-defect", "occurred_at": started,
+                    "phase": "pre_execute", "classification": "implementation",
+                    "confirmed": True, "requires_correction": True,
+                    "excluded": False, "observer": "agent transcript",
+                    "summary": "The first expression build rejected a native scalar.",
+                    "evidence_refs": ["artifact://failure.py"],
+                    "correction": {"round_id": "round-1",
+                                   "started_at": started,
+                                   "method": "Normalize the scalar before building.",
+                                   "result": "targeted check passed",
+                                   "evidence_refs": ["artifact://repair.diff"]}}]})
+        later = planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S05",
+            "solver": "highs", "method": REUSE}, "ep1")
+        window_end = self.decision(later).started_at
+        end = time.time()
+        span = max(window_end - decision.ended_at, 1e-3)
+        calls = [
+            {"id": "m1", "kind": "model",
+             "started_at": decision.ended_at + span * .2,
+             "ended_at": decision.ended_at + span * .35,
+             "prompt_tokens": 100, "completion_tokens": 40},
+            {"id": "t1", "kind": "tool",
+             "started_at": decision.ended_at + span * .4,
+             "ended_at": decision.ended_at + span * .55},
+        ]
+        self.h.report_action("finish_task", self.task, "ep1", ended_at=end, outcome={
+            "correction_coverage": {"from": decision.started_at, "through": end,
+                                    "complete": True, "observer": "agent transcript",
+                                    "evidence_refs": ["host-log:complete-span"]}},
+            host_usage={"schema": "or-host-usage/1", "host": "test-host",
+                "model": "executor-model/v1", "scope": COST_CANDIDATE_SCOPE,
+                "measured": ["tool_calls", "llm_tokens", "output_tokens"],
+                "window": {"started_at": decision.ended_at, "ended_at": end,
+                           "complete": True, "end_event": "finish_task"},
+                "call_details": calls,
+                "call_details_complete": ["tool_calls", "llm_tokens",
+                                          "output_tokens"],
+                "provenance": {"tool_calls": "provider_usage",
+                               "llm_tokens": "provider_usage",
+                               "output_tokens": "provider_usage"}})
+        result = self.h.close_episode("factory", "ep1", min_calibration_samples=1)
+        evaluation = next(e for e in result["evaluations"]
+                          if e["prediction_id"] == prediction.prediction_id)
+        fact = evaluation["cost"]["observed_fact"]
+        self.assertEqual(fact["window"]["end_basis"], "next_plan_start")
+        self.assertEqual(fact["execution_ids"], [])
+        self.assertEqual(self.h.bank.count(), 0)
+        self.assertEqual(fact["values"]["tool_calls"], 1)
+        self.assertEqual(fact["values"]["output_tokens"], 40)
+        self.assertEqual(fact["values"]["retries"], 1)
+        self.assertGreater(fact["values"]["remaining_latency_s"], 0)
+        self.assertTrue({"remaining_latency_s", "output_tokens",
+                         "tool_calls", "retries"} <= set(fact["values"]))
+        coverage = result["calibration_summary"]["conditional_cost"]["coverage"]
+        for dim in ("remaining_latency_s", "output_tokens", "tool_calls", "retries"):
+            self.assertEqual(coverage[dim]["n_actual"], 1, dim)
+        # No G/R truth is invented for a candidate that never executed.
+        self.assertEqual(evaluation["benefit"]["eligibility"], "unobserved")
+        self.assertEqual(evaluation["risk"]["observed_units"], {})
+
+
+class TestHostObservationCompleteness(CandidateWindowCase):
+    """A complete dimension needs a trusted declaration, never an inference."""
+
+    def settle_with_ledger(self, calls, *, declared, episode="ep1"):
+        self.provider.payload["cost"] = {"tool_calls": 1, "output_tokens": 5}
+        prediction = planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S04",
+            "solver": "highs", "method": REUSE}, episode)
+        self.execute(prediction, "ledger-" + episode, episode=episode)
+        end = time.time()
+        anchor = self.decision(prediction).ended_at
+        report = {"schema": "or-host-usage/1", "host": "test-host",
+                  "model": "executor-model/v1", "scope": COST_CANDIDATE_SCOPE,
+                  "measured": ["tool_calls", "output_tokens"],
+                  "window": {"started_at": anchor, "ended_at": end,
+                             "complete": True, "end_event": "finish_task"},
+                  "call_details": calls(anchor, end)}
+        if declared is not None:
+            report["call_details_complete"] = declared
+            report["provenance"] = {dim: "provider_usage" for dim in declared}
+        self.h.report_action("finish_task", self.task, episode, started_at=end,
+                             ended_at=end, host_usage=report)
+        result = self.h.close_episode("factory", episode,
+                                      min_calibration_samples=1)
+        return result["evaluations"][0]["cost"]
+
+    @staticmethod
+    def calls(anchor, end):
+        def at(fraction):
+            return anchor + (end - anchor) * fraction
+        return [
+            {"id": "m1", "kind": "model", "started_at": at(.10),
+             "ended_at": at(.20), "prompt_tokens": 100, "completion_tokens": 40},
+            {"id": "t1", "kind": "tool", "started_at": at(.30), "ended_at": at(.40)},
+            {"id": "t2", "kind": "tool", "started_at": at(.50), "ended_at": at(.60)},
+        ]
+
+    def test_undeclared_ledger_keeps_only_lower_bounds(self):
+        cost = self.settle_with_ledger(self.calls, declared=None)
+        values = cost["observed_fact"]["values"]
+        self.assertNotIn("tool_calls", values)
+        self.assertNotIn("output_tokens", values)
+        bounds = cost["observed_fact"]["work_facts"]["call_lower_bounds"]
+        self.assertEqual(bounds["tool_calls"], 2)
+        self.assertEqual(bounds["output_tokens"], 40)
+        self.assertTrue(any("completeness declaration" in reason
+                            for reason in cost["observed_fact"]["boundary_exclusions"]))
+        self.assertNotIn("tool_calls", cost.get("per_dim") or {})
+
+    def test_declared_ledger_is_a_complete_observation(self):
+        cost = self.settle_with_ledger(
+            self.calls, declared=["tool_calls", "output_tokens"])
+        self.assertEqual(cost["observed_fact"]["values"]["tool_calls"], 2)
+        self.assertEqual(cost["observed_fact"]["values"]["output_tokens"], 40)
+
+    def test_different_length_ledgers_serve_the_same_window(self):
+        # Two trusted complete ledgers of different spans still describe the
+        # SAME candidate window; their in-window calls agree, so this is one
+        # observation, not a conflict.
+        self.provider.payload["cost"] = {"tool_calls": 1}
+        prediction = planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S04",
+            "solver": "highs", "method": REUSE}, "ep1")
+        self.execute(prediction, "two-ledgers")
+        anchor = self.decision(prediction).ended_at
+        end = time.time()
+        inside = {"id": "t-in", "kind": "tool",
+                  "started_at": anchor + (end - anchor) * .3,
+                  "ended_at": anchor + (end - anchor) * .4}
+        outside = {"id": "t-out", "kind": "tool",
+                   "started_at": anchor - 1.0, "ended_at": anchor - 0.5}
+        for offset, calls, report_id in (
+                (1.0, [outside, inside], "long"),
+                (0.0, [inside], "short")):
+            self.h.report_action("verify", self.task, "ep1",
+                started_at=anchor, ended_at=end, outcome={"host_usage": {
+                    "schema": "or-host-usage/1", "host": "test-host",
+                    "model": "executor-model/v1",
+                    "scope": COST_CANDIDATE_SCOPE, "report_id": report_id,
+                    "measured": ["tool_calls"],
+                    "window": {"started_at": anchor - offset, "ended_at": end,
+                               "complete": True, "end_event": "finish_task"},
+                    "call_details": calls,
+                    "call_details_complete": ["tool_calls"],
+                    "provenance": {"tool_calls": "provider_usage"}}})
+        self.h.report_action("finish_task", self.task, "ep1",
+                             started_at=end, ended_at=end)
+        result = self.h.close_episode("factory", "ep1", min_calibration_samples=1)
+        fact = result["evaluations"][0]["cost"]["observed_fact"]
+        self.assertEqual(fact["values"]["tool_calls"], 1)
+        self.assertFalse(any("conflicting" in reason
+                             for reason in fact["boundary_exclusions"]))
+
+    def test_declared_empty_ledger_is_a_true_zero(self):
+        self.provider.payload["cost"] = {"output_tokens": 1}
+        cost = self.settle_with_ledger(
+            lambda anchor, end: [], declared=["output_tokens"], episode="ep2")
+        self.assertEqual(cost["observed_fact"]["values"]["output_tokens"], 0)
+        self.assertEqual(cost["per_dim"]["output_tokens"]["actual"], 0)
+
+
+class TestCandidateTermination(CandidateWindowCase):
+    def settle(self, reports):
+        self.provider.payload["cost"] = {"tool_calls": 1}
+        prediction = planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S04",
+            "solver": "highs", "method": REUSE}, "ep1")
+        self.execute(prediction, "termination-run")
+        anchor = self.decision(prediction).ended_at
+        now = time.time()
+        for index, (fraction, tools) in enumerate(reports):
+            stop = anchor + (now - anchor) * fraction
+            self.h.report_action("verify", self.task, "ep1",
+                started_at=anchor, ended_at=stop, outcome={"host_usage": {
+                    "schema": "or-host-usage/1", "host": "test-host",
+                    "model": "executor-model/v1", "scope": COST_CANDIDATE_SCOPE,
+                    "report_id": "termination-" + str(index),
+                    "measured": ["tool_calls"], "tool_calls": tools,
+                    "provenance": {"tool_calls": "provider_usage"},
+                    "window": {"started_at": anchor, "ended_at": stop,
+                               "complete": True, "end_event": "finish_task"}}})
+        result = self.h.close_episode(self.task["task_id"], "ep1",
+                                      terminal_state="failed",
+                                      min_calibration_samples=1)
+        return result["evaluations"][0]["cost"]
+
+    def test_conflicting_host_termination_is_not_stitched(self):
+        cost = self.settle([(0.5, 3), (0.9, 20)])
+        self.assertEqual(cost["observed_fact"]["values"], {})
+        conflict = cost["observed_fact"]["work_facts"]["host_termination_conflict"]
+        self.assertEqual(len(conflict), 2)
+        self.assertTrue(any("conflicting trusted host termination" in reason
+                            for reason in cost["observed_fact"]["boundary_exclusions"]))
+
+    def test_single_host_termination_establishes_the_window(self):
+        cost = self.settle([(0.5, 3)])
+        fact = cost["observed_fact"]
+        self.assertEqual(fact["window"]["end_basis"], "complete_host_span")
+        self.assertEqual(fact["values"]["tool_calls"], 3)
+
+
+class TestAnchorCompatibility(CandidateWindowCase):
+    def raw_decision(self, kind):
+        action = self.h.actions.begin_action(
+            "select_strategy", self.task["task_id"], "ep1",
+            params={"kind": kind} if kind else {})
+        self.h.actions.end_action(action.action_id, status="completed")
+        return self.h.actions.get(action.action_id)
+
+    def test_archived_decision_anchor_keeps_its_original_rule(self):
+        from tests.harness.test_c_aggregation_weights import synthetic_prediction
+        from or_harness.world_model.episode_closeout import _decision_anchor
+        from or_harness.world_model.contracts import COST_CANDIDATE_SCOPE
+
+        decision = self.raw_decision("choose_next")  # not a plan-next action
+        archived = synthetic_prediction("anchor-archived", {"output_tokens": 10})
+        archived.cost.scope = "remaining_to_task_end"
+        archived.cost.prediction_contract = "wm-c-predict/5"
+        archived.trace.model_info["cost_window_observation_version"] = "wm-c-window/2"
+        archived.trace.model_info["decision_action_id"] = decision.action_id
+        anchor, basis = _decision_anchor(self.h, archived, None)
+        self.assertEqual((anchor, basis),
+                         (decision.ended_at, "decision_action_completion"))
+
+        current = synthetic_prediction("anchor-current", {"output_tokens": 10})
+        self.assertEqual(current.cost.scope, COST_CANDIDATE_SCOPE)
+        current.trace.model_info["decision_action_id"] = decision.action_id
+        self.assertEqual(_decision_anchor(self.h, current, None),
+                         (None, "missing_decision_completion"))
+
+    def test_archived_running_decision_is_still_refused(self):
+        from tests.harness.test_c_aggregation_weights import synthetic_prediction
+        from or_harness.world_model.episode_closeout import _decision_anchor
+        action = self.h.actions.begin_action(
+            "select_strategy", self.task["task_id"], "ep1",
+            params={"kind": "plan_next"})
+        archived = synthetic_prediction("anchor-running", {"output_tokens": 10})
+        archived.cost.scope = "remaining_to_task_end"
+        archived.cost.prediction_contract = "wm-c-predict/5"
+        archived.trace.model_info["cost_window_observation_version"] = "wm-c-window/2"
+        archived.trace.model_info["decision_action_id"] = action.action_id
+        self.assertEqual(_decision_anchor(self.h, archived, None),
+                         (None, "missing_decision_completion"))
+
+
+class TestCostOnlyEvaluationDoesNotChangeR(CandidateWindowCase):
+    def test_cost_only_evaluation_is_not_an_r_sample(self):
+        from tests.harness.test_c_aggregation_weights import synthetic_prediction
+        from or_harness.world_model.contracts import R_OBSERVATION_VERSION
+        from or_harness.world_model.episode_closeout import StrategyPredictionEvaluation
+        from or_harness.world_model.r_signal import technical_r_statistics
+
+        self.provider.payload["risk"] = {"events": [
+            {"event": "implementation_failure", "probability": 0.2}]}
+        prediction = planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S04",
+            "solver": "highs", "method": REUSE}, "ep1")
+        self.execute(prediction, "r-sample")
+        decision = self.decision(prediction)
+        choice = self.h.actions.get(
+            decision.outcome["implementation_selection_action_id"])
+        stop = time.time()
+        self.h.report_action("model", self.task, "ep1", started_at=stop,
+            ended_at=stop, params={"phase": "implementation"}, outcome={
+                "implementation_coverage": {
+                    "prediction_id": prediction.prediction_id,
+                    "from": choice.started_at, "through": stop,
+                    "implemented": True, "complete": True,
+                    "candidate_complete": True, "observer": "agent transcript",
+                    "evidence_refs": ["artifact://solve.py"]}})
+        planned_prediction(self.h, self.task, {
+            "action_type": "execute_strategy", "strategy_id": "S05",
+            "solver": "highs", "method": REUSE}, "ep1")
+        end = time.time()
+        self.h.report_action("finish_task", self.task, "ep1", started_at=end,
+                             ended_at=end)
+        result = self.h.close_episode("factory", "ep1", min_calibration_samples=1)
+        technical = result["calibration_summary"]["technical_r"]
+        # The executed candidate is the ONE R sample; the cost-only
+        # evaluation of the never-executed... here the executed prediction is
+        # the bound sample, so the denominators count it once.
+        self.assertEqual(technical["events"]["implementation_failure"]["n_asked"], 1)
+        # A C-only evaluation added to the same window would leave that count
+        # unchanged: R only counts predictions with a bound execution or an
+        # observed implementation.
+        unbound = synthetic_prediction("c-only", {"tool_calls": 1})
+        unbound.trace.model_info["risk_convention"] = {
+            "observation_rule_version": R_OBSERVATION_VERSION}
+        evaluation = StrategyPredictionEvaluation(
+            prediction_id=unbound.prediction_id, task_id="factory",
+            episode_id="ep1", risk={"eligibility": "unobserved",
+                                    "observed_units": {}})
+        stats = technical_r_statistics({}, [(evaluation, unbound)])
+        self.assertEqual(stats["events"]["implementation_failure"]["n_asked"], 0)
+
+
+class TestCloseoutShortCircuit(CandidateWindowCase):
+    def test_unselected_predictions_do_not_scan_implementation_facts(self):
+        from unittest.mock import patch
+        from or_harness.world_model import implementation_facts as facts_module
+        from or_harness.world_model.contracts import ActionSpec
+
+        self.provider.payload["cost"] = {"tool_calls": 1}
+        self.h.plan_next(self.task, "ep1", candidates=[
+            ActionSpec("execute_strategy", self.task["task_id"],
+                       strategy_id="S04", solver="highs", method=REUSE),
+            ActionSpec("execute_strategy", self.task["task_id"],
+                       strategy_id="S05", solver="highs", method=REUSE),
+            ActionSpec("execute_strategy", self.task["task_id"],
+                       strategy_id="S06", solver="highs", method=REUSE)])
+        end = time.time()
+        self.h.report_action("finish_task", self.task, "ep1",
+                             started_at=end, ended_at=end)
+        calls = []
+        real = facts_module.implementation_window
+        with patch.object(facts_module, "implementation_window",
+                          side_effect=lambda *a, **k: calls.append(a) or real(*a, **k)):
+            self.h.close_episode("factory", "ep1", min_calibration_samples=1)
+        # One decision, three predictions, ONE real selection: only the
+        # selected candidate and the R window scan may read implementation
+        # facts. A per-prediction scan would show at least three calls.
+        self.assertLessEqual(len(calls), 2)
 
 
 class TestArchivedCostIsolation(unittest.TestCase):

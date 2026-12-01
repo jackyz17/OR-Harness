@@ -86,7 +86,8 @@ C first intersects finite nonnegative predictions of the FOUR active
 candidate-window dimensions with identical measurement scopes, then removes
 dimensions without a reliable independent scale. The active C targets are
 `remaining_latency_s`, `output_tokens`, `tool_calls` and `retries`; every one
-covers the planning-completion-to-task-end window. Execution-only `latency_s` (one
+covers the candidate implementation window (planning completion to the next
+real planning start or task termination). Execution-only `latency_s` (one
 attempt's sandbox wall-clock), `solver_runtime_s` (the solver's inner runtime)
 and raw `llm_tokens` (input plus output) remain recorded observations for
 diagnostics/audit, but they are NOT prediction targets, not U terms and not
@@ -318,8 +319,9 @@ another attempt.
 In a current `remaining_to_candidate_end` forecast, `cost.retries` predicts the
 expected number of additional corrective/retry rounds started from that
 prediction's decision through the current candidate's end, excluding subsequent independent candidates.
-Initial implementation is excluded; a failure, local repair and resubmission
-in one continuous round count once. Use nonnegative fractions, explicit zero or
+Initial implementation is excluded, and a candidate proposed after a failure
+is still that NEW candidate's first implementation (not a retry); a failure,
+local repair and resubmission in one continuous round count once. Use nonnegative fractions, explicit zero or
 Unknown, without a 0.1 default/floor. The request freezes
 `wm-retry-corrective-rounds/1` under `cost_scope.retries_convention`; the trace
 keeps `cost_observation_rule_versions.retries`. Complete host coverage is needed

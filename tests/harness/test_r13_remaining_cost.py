@@ -81,6 +81,7 @@ class TestRemainingCostObservation(M4Case):
                    "strategy_id": "S04"}, "ep1")
         # Imported v4 forecasts retain their host-only, decision-start target.
         prediction.cost.prediction_contract = 'wm-c-predict/4'
+        prediction.cost.scope = "remaining_to_task_end"
         prediction.trace.model_info.pop('cost_window_observation_version', None)
         h.strategy_predictions._save(prediction)
         self.assertEqual(prediction.cost.scope, "remaining_to_task_end")
@@ -144,6 +145,7 @@ class TestRemainingCostObservation(M4Case):
             task, {"action_type": "execute_strategy",
                    "strategy_id": "S04"}, "ep1")
         prediction.cost.prediction_contract = 'wm-c-predict/4'
+        prediction.cost.scope = "remaining_to_task_end"
         prediction.trace.model_info.pop('cost_window_observation_version', None)
         h.strategy_predictions._save(prediction)
         record = self.solve(task, strategy="S04", episode_id="ep1",
@@ -200,7 +202,7 @@ class TestHostCostWindow(CCase):
         self.assertEqual(cost["per_dim"]["output_tokens"]["actual"], 80)
         self.assertEqual(cost["observed_fact"]["work_facts"]["host_rounds"], 1)
 
-    def test_ambiguous_attempt_totals_and_last_action_are_lower_bounds(self):
+    def test_ambiguous_attempt_totals_and_unestablished_end_stay_unknown(self):
         from or_harness.world_model.episode_closeout import summarize_real_outcome
         prediction = self.predict_c(cost={"tool_calls": 8, "remaining_latency_s": 1})
         record = self.run_g(prediction)
@@ -210,8 +212,14 @@ class TestHostCostWindow(CCase):
         cost = result["evaluations"][0]["cost"]
         self.assertFalse(cost.get("per_dim"))
         summary = summarize_real_outcome(self.h, self.h.strategy_predictions.get(prediction.prediction_id))
-        self.assertFalse(summary.cost["remaining_latency_s"]["complete"])
-        self.assertIn("LOWER BOUND", summary.cost["remaining_latency_s"]["boundary_note"])
+        # The current candidate scope does not substitute a last-action or
+        # attempt-total boundary: without a next planning start or a real
+        # termination the latency stays UNKNOWN (never a made-up lower bound
+        # dressed as a cost).
+        latency = summary.cost["remaining_latency_s"]
+        self.assertFalse(latency["complete"])
+        self.assertIsNone(latency["comparable"]["value"])
+        self.assertEqual(latency["observed_from"]["end_basis"], "candidate_end_unknown")
 
     def test_failed_and_aborted_terminal_windows_have_spent_cost(self):
         for terminal in ("failed", "aborted"):
@@ -309,7 +317,9 @@ class TestHostCostWindow(CCase):
             outcome={"host_usage": {"schema": "or-host-usage/1", "host": "test-host",
                 "model": "executor-model/v1", "scope": "episode", "measured": ["tool_calls"],
                 "window": {"started_at": anchor - 3, "ended_at": stop, "complete": True},
-                "call_details": calls}})
+                "call_details": calls,
+                "call_details_complete": ["tool_calls"],
+                "provenance": {"tool_calls": "provider_usage"}}})
         result = self.close_g()
         self.assertEqual(result["evaluations"][0]["cost"]["per_dim"]["tool_calls"]["actual"], 1)
 
@@ -324,7 +334,7 @@ class TestHostCostWindow(CCase):
         self.assertNotIn("tool_calls", result["evaluations"][0]["cost"].get("per_dim") or {})
         self.h.report_action("finish_task", self.task, "ep1", started_at=end, ended_at=end,
             host_usage={"schema": "or-host-usage/1", "host": "test-host", "model": "executor-model/v1",
-                "scope": "remaining_to_task_end", "tool_calls": 8, "measured": ["tool_calls"],
+                "scope": "remaining_to_candidate_end", "tool_calls": 8, "measured": ["tool_calls"],
                 "window": {"started_at": prediction_anchor(self.h,prediction), "ended_at": end, "complete": True}})
         summary = self.h.calibration_summary()
         self.assertEqual(summary["conditional_cost"]["coverage"]["tool_calls"]["n_actual"], 1)
@@ -347,7 +357,7 @@ class TestHostCostWindow(CCase):
         self.h.report_action("finish_task", self.task, "ep1", started_at=end, ended_at=end)
         self.close_g()
         report = {"schema": "or-host-usage/1", "host": "test-host", "model": "executor-model/v1",
-            "scope": "remaining_to_task_end", "tool_calls": 8, "measured": ["tool_calls"],
+            "scope": "remaining_to_candidate_end", "tool_calls": 8, "measured": ["tool_calls"],
             "window": {"started_at": prediction_anchor(self.h,prediction), "ended_at": end, "complete": True}}
         with patch.object(cli, "_harness", return_value=self.h), patch.object(self.h, "close"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["amend-cost", record.execution_id, "--usage-file", json.dumps(report)]), 0)
@@ -533,7 +543,7 @@ class TestOutputTokenCost(CCase):
         import time
         end = time.time()
         report = {"schema": "or-host-usage/1", "host": "test-host",
-            "model": "executor-model/v1", "scope": "remaining_to_task_end",
+            "model": "executor-model/v1", "scope": "remaining_to_candidate_end",
             "measured": ["llm_tokens"], "window": {
                 "started_at": prediction_anchor(self.h, prediction), "ended_at": end,
                 "anchor_action_id": prediction.trace.model_info["decision_action_id"],
@@ -596,9 +606,11 @@ class TestOutputTokenCost(CCase):
         result = self.finish_output(first, call_details=[before, after, dict(before)],
             call_details_complete=["llm_tokens"])
         costs = {e["prediction_id"]: e["cost"] for e in result["evaluations"]}
-        self.assertEqual(costs[first.prediction_id]["per_dim"]["output_tokens"]["actual"], 700)
+        # One ledger, TWO candidate windows: each candidate is scored against
+        # its own generation only (the retry's plan starts the next window).
+        self.assertEqual(costs[first.prediction_id]["per_dim"]["output_tokens"]["actual"], 400)
         self.assertEqual(costs[retry.prediction_id]["per_dim"]["output_tokens"]["actual"], 300)
-        self.assertEqual(costs[first.prediction_id]["observed_fact"]["work_facts"]["host_rounds"], 2)
+        self.assertEqual(costs[first.prediction_id]["observed_fact"]["work_facts"]["host_rounds"], 1)
         self.assertEqual(costs[retry.prediction_id]["observed_fact"]["work_facts"]["host_rounds"], 1)
 
     def test_total_only_is_not_output_and_legacy_prediction_stays_readable(self):
@@ -672,6 +684,12 @@ class TestOutputTokenCost(CCase):
     def test_legacy_normalized_window_can_reuse_recorded_completion_subfact(self):
         import time
         prediction = self.predict_c(cost={"output_tokens": 400})
+        # An ARCHIVED /2 forecast keeps its original task-end window and its
+        # allowance to reuse the provider total's completion sub-fact.
+        prediction.cost.scope = "remaining_to_task_end"
+        prediction.cost.prediction_contract = "wm-c-predict/5"
+        prediction.trace.model_info["cost_window_observation_version"] = "wm-c-window/2"
+        self.h.strategy_predictions._save(prediction)
         record = self.run_g(prediction)
         self.check_g(record)
         end = time.time()

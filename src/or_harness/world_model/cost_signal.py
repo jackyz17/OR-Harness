@@ -112,17 +112,36 @@ def retries_convention(prediction):
         'retries',RETRIES_LEGACY_VERSION)
 
 
-def observe_remaining_retries(summary, prediction, actions, records, *, bound_action, terminated_at):
-    """New corrective-round window; old forecasts keep their formal target."""
+def observe_remaining_retries(summary, prediction, actions, records, *, bound_action, terminated_at,
+                              anchor=None):
+    """Corrective rounds inside the declared cost window.
+
+    The anchor is the SAME validated decision boundary the cost dimensions
+    use: a current candidate window accepts only the real plan-next
+    completion, while archived scopes keep their original rules. Callers
+    that already resolved the boundary pass it in so no dimension can read a
+    different one.
+    """
     if retries_convention(prediction) != RETRIES_FUTURE_VERSION:
         return _observe_formal_retries(summary, prediction, actions, records,
                                       bound_action=bound_action, terminated_at=terminated_at)
     from or_harness.world_model.implementation_facts import corrective_rounds
     decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
-    decision = next((a for a in actions if a.action_id == decision_id), None)
-    anchor = ((decision.ended_at if uses_system_cost_window(prediction)
-               else decision.started_at) if decision else None)
     candidate_window = uses_candidate_cost_window(prediction)
+    if anchor is None:
+        decision = next((a for a in actions if a.action_id == decision_id), None)
+        if candidate_window:
+            decision = decision if (decision is not None
+                and decision.ended_at is not None and decision.status != "running"
+                and decision.source != "hypothetical"
+                and decision.action_type == "select_strategy"
+                and (decision.params or {}).get("kind") == "plan_next"
+                and str(decision.task_id) == str(prediction.candidate.task_id)
+                and str(decision.episode_id or "") == str(prediction.candidate.episode_id or "")) else None
+            anchor = decision.ended_at if decision is not None else None
+        else:
+            anchor = ((decision.ended_at if uses_system_cost_window(prediction)
+                       else decision.started_at) if decision else None)
     observed = corrective_rounds(actions, records, anchor=anchor, end=terminated_at,
                                  candidate_window=candidate_window)
     complete = observed["complete"] and terminated_at is not None and anchor is not None
@@ -254,12 +273,15 @@ def cost_conditions(context, candidate=None):
     }
 
 
-def _call_values(info, anchor, end, *, count_tool_starts=False):
+def _call_values(info, anchor, end, *, count_tool_starts=False,
+                 require_declared_complete=False):
     """Per-dimension ledger totals/bounds; absence of model calls is unknown.
 
     Legacy complete ledgers establish only the call kinds they contain.
-    An explicit call_details_complete list can declare zero/partial kinds.
-    Internal bounds/conflicts are consumed before publishing work facts.
+    An explicit ``call_details_complete`` list can declare zero/partial
+    kinds. Under the current candidate contract a ledger must DECLARE its
+    completeness: seeing calls is not proof that the dimension is complete,
+    so without the declaration only lower bounds are kept.
     """
     calls = info.get("call_details")
     if not isinstance(calls, list):
@@ -301,12 +323,14 @@ def _call_values(info, anchor, end, *, count_tool_starts=False):
         unique[identity] = call
     tools = [c for c in unique.values() if c.get("kind") == "tool"]
     models = [c for c in unique.values() if c.get("kind") in ("model", "llm")]
-    complete = info.get("call_details_complete")
-    if isinstance(complete, list) and not all(isinstance(d, str) and
-            d in ("tool_calls", "llm_tokens", "output_tokens") for d in complete):
+    declared = info.get("call_details_complete")
+    if isinstance(declared, list) and not all(isinstance(d, str) and
+            d in ("tool_calls", "llm_tokens", "output_tokens") for d in declared):
         invalid({}, "invalid per-dimension call-detail coverage")
-        complete = []
-    complete = (set(complete) if isinstance(complete, list) else
+        declared = []
+    undeclared = not isinstance(declared, list) and require_declared_complete
+    complete = (set(declared) if isinstance(declared, list) else
+                set() if undeclared else
                 ({"tool_calls"} if tools else set()) | ({"llm_tokens"} if models else set()))
     if "llm_tokens" in complete:
         complete.add("output_tokens")
@@ -323,6 +347,10 @@ def _call_values(info, anchor, end, *, count_tool_starts=False):
     if "output_tokens" in complete and all(number(c.get("completion_tokens")) is not None for c in models):
         values["output_tokens"] = sum(float(c["completion_tokens"]) for c in models)
     facts = {"call_ids": sorted(unique), "_bounds": bounds, "_conflicts": conflicts}
+    if undeclared:
+        # Audit the known lower bounds, but publish no complete total.
+        facts["completeness_declared"] = False
+        facts["call_lower_bounds"] = dict(bounds)
     if "output_tokens" in complete and "output_tokens" not in conflicts:
         facts["host_rounds"] = len(models)
     explicit_solves = [c for c in tools if c.get("phase") == "solve"]
@@ -379,9 +407,33 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
     # A candidate window normally ends at the next real planning start or a
     # recorded termination. When neither exists yet, a TRUSTED complete host
     # span whose declared end event is a termination may still establish it
-    # (exactly as for the archived task-end scope); the per-report checks
-    # below reject any span that does not cover this anchor, so this cannot
-    # borrow a neighbouring candidate's boundary.
+    # (exactly as for the archived task-end scope).
+    #
+    # The boundary is fixed BEFORE any dimension is read: two reports that
+    # claim different termination times describe different windows, so their
+    # dimensions must never be stitched into one "complete" candidate cost.
+    if candidate_window and end is None:
+        trusted_ends = set()
+        for info, _ref in candidates:
+            info = with_output_token_dimension(info)
+            identity = info.get("scope_identity") or {}
+            if (identity.get("task_id") not in (None, task_id) or
+                    str(identity.get("episode_id") or "") not in ("", str(episode_id or ""))):
+                continue
+            window = info.get("window") or {}
+            stop = number(window.get("ended_at"))
+            if (not window.get("complete") or stop is None or stop < anchor
+                    or window.get("end_event") not in
+                    ("finish_task", "final_failure", "confirmed_abort")
+                    or (cutoff is not None and stop > cutoff)):
+                continue
+            trusted_ends.add(stop)
+        if len(trusted_ends) > 1:
+            return {}, {}, {"host_termination_conflict": sorted(trusted_ends)}, [
+                "conflicting trusted host termination boundaries: "
+                + ", ".join(f"{value:g}" for value in sorted(trusted_ends))]
+        if trusted_ends:
+            end = next(iter(trusted_ends))
     for info, ref in candidates:
         info = with_output_token_dimension(info)
         identity = info.get("scope_identity") or {}
@@ -412,11 +464,15 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
         values, call_facts = ({}, {})
         if ledger_covers:
             values, call_facts = _call_values(
-                info, anchor, target_end, count_tool_starts=system_window)
+                info, anchor, target_end, count_tool_starts=system_window,
+                require_declared_complete=candidate_window)
         detail_dims = set(values)
-        if not numeric_window and not values and not call_facts.get("_conflicts"):
-            rejected.append(ref + ": no complete matching decision-to-termination window")
-            continue
+        if call_facts.get("completeness_declared") is False:
+            # The current contract never infers a complete dimension from
+            # the calls it happens to see. Keep the proven lower bounds for
+            # audit and leave the totals unknown.
+            facts.setdefault("call_lower_bounds", {}).update(
+                call_facts.get("call_lower_bounds") or {})
         if numeric_window:
             # Numeric reports/counter deltas have the declared full window.
             for dim, value in (info.get("dimensions") or {}).items():
@@ -430,6 +486,13 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
                 values[dim] = value
             if "remaining_latency_s" in (info.get("measured") or []):
                 values.setdefault("remaining_latency_s", target_end - anchor)
+        if not values and not call_facts.get("_conflicts"):
+            if call_facts.get("completeness_declared") is False:
+                rejected.append(ref + ": call ledger has no explicit "
+                                "completeness declaration; only lower bounds are known")
+            else:
+                rejected.append(ref + ": no complete matching decision-to-termination window")
+            continue
         bounds = call_facts.pop("_bounds", {})
         conflicts = {**(info.get("dimension_conflicts") or {}), **call_facts.pop("_conflicts", {})}
         if numeric_window and "host_rounds" in call_facts and number(info.get("model_calls")) is not None \
@@ -624,7 +687,7 @@ def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor
     summary.cost["work_facts"] = facts
     summary.cost["boundary_exclusions"] = rejected
     observe_remaining_retries(summary,prediction,actions,records if retry_records is None else retry_records,
-        bound_action=bound_action,terminated_at=terminated_at)
+        bound_action=bound_action,terminated_at=terminated_at,anchor=anchor)
 
 
 def cost_observed_fact(summary, prediction):

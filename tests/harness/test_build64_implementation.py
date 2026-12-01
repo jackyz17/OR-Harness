@@ -101,6 +101,17 @@ class TestBuild64Implementation(GCase):
         self.assertEqual(s.implementation_observation['label'], 1)
         self.assertEqual(s.cost['retries']['comparable']['value'], 1)
 
+    def test_later_candidates_own_correction_stays_in_its_window(self):
+        p, _ = self.predict()
+        self.run_g(p, crash=True)
+        q, d = self.predict()
+        self.run_g(q)
+        self.report(d, event_id='later-defect', round_id='later-round')
+        self.covered(d)
+        self.finish(p)
+        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 0)
+        self.assertEqual(self.summary(q).cost['retries']['comparable']['value'], 1)
+
     def test_c_local_rounds_and_formal_resubmission_count_once(self):
         p, c = self.predict()
         self.report(c)
@@ -131,7 +142,10 @@ class TestBuild64Implementation(GCase):
         self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 1)
         self.assertEqual(self.summary(q).cost['retries']['comparable']['value'], 0)
 
-    def test_unlinked_overlapping_repair_keeps_only_trustworthy_lower_bound(self):
+    def test_started_round_is_counted_once_in_its_own_window(self):
+        # The round STARTED in candidate 1's window; its formal resubmission
+        # lands in candidate 2's window and is that candidate's first
+        # implementation, so it is not counted again there.
         p, c = self.predict()
         self.run_g(p, crash=True)
         self.report(c, event_id='old-method-defect', round_id='old-method-repair')
@@ -139,13 +153,12 @@ class TestBuild64Implementation(GCase):
         self.run_g(q)
         self.covered(d)
         self.finish(p)
-        for prediction, lower in ((p, 1), (q, 0)):
-            with self.subTest(prediction=prediction.prediction_id):
-                real = self.summary(prediction).cost['retries']
-                self.assertFalse(real['complete'])
-                self.assertIsNone(real['comparable']['value'])
-                self.assertEqual(real['lower_bound'], lower)
-                self.assertTrue(any('association' in gap for gap in real['observed_from']['gaps']))
+        first = self.summary(p).cost['retries']
+        second = self.summary(q).cost['retries']
+        self.assertTrue(first['complete'])
+        self.assertEqual(first['comparable']['value'], 1)
+        self.assertTrue(second['complete'])
+        self.assertEqual(second['comparable']['value'], 0)
 
     def test_abandoned_repair_then_started_reimplementation_are_distinct_rounds(self):
         p, c = self.predict()
@@ -160,8 +173,23 @@ class TestBuild64Implementation(GCase):
         self.h.report_action('model', self.task, 'ep1', outcome={'implementation_facts': [rework]})
         self.covered(d)
         self.finish(p)
-        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 2)
+        # One round started inside each candidate's own window.
+        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 1)
         self.assertEqual(self.summary(q).cost['retries']['comparable']['value'], 1)
+
+    def test_conflicting_correction_start_keeps_retries_unknown(self):
+        p, c = self.predict()
+        self.report(c, event_id='defect-a', round_id='shared-round')
+        time.sleep(0.01)
+        self.report(c, event_id='defect-b', round_id='shared-round')
+        self.run_g(p)
+        self.covered(c)
+        self.finish(p)
+        retry = self.summary(p).cost['retries']
+        self.assertFalse(retry['complete'])
+        self.assertIsNone(retry['comparable']['value'])
+        self.assertTrue(any('conflicting start' in gap
+                            for gap in retry['observed_from']['gaps']))
 
     def test_round_association_requires_a_real_retry_action(self):
         _, c = self.predict()
@@ -362,7 +390,16 @@ class TestBuild64Implementation(GCase):
         result = self.h.close_episode(self.task['task_id'], 'ep1', terminal_state='aborted')
         self.assertEqual(self.h.bank.count(), 0)
         self.assertEqual(len(self.h.bank.pending(task_id=self.task['task_id'])), 0)
-        self.assertEqual(result['evaluations'], [])
+        # The selected implementation now gets a COST-ONLY evaluation. It is
+        # excluded from G/R and carries no fabricated execution fact; with no
+        # termination boundary its cost window stays unknown.
+        self.assertEqual([e['prediction_id'] for e in result['evaluations']],
+                         [p.prediction_id])
+        evaluation = result['evaluations'][0]
+        self.assertEqual(evaluation['benefit']['eligibility'], 'unobserved')
+        self.assertEqual(evaluation['risk']['observed_units'], {})
+        self.assertEqual(evaluation['cost']['observed_fact']['values'], {})
+        self.assertIsNone(evaluation['cost']['observed_fact']['window']['end'])
         gaps = result['calibration_summary']['technical_r']['selected_without_execution']
         self.assertEqual(gaps[0]['prediction_id'], p.prediction_id)
         self.assertEqual(gaps[0]['label'], 1)
@@ -459,17 +496,24 @@ class TestBuild64Implementation(GCase):
         self.assertFalse(s.cost['retries']['complete'])
         self.assertNotIn('retries', evaluate_strategy_prediction(p, s).cost['per_dim'])
 
-    def test_new_prediction_after_formal_failure_counts_its_started_retry(self):
+    def test_replanned_first_attempt_is_not_a_retry(self):
+        # Candidate 1 fails and the plan is re-run; candidate 2's FIRST
+        # implementation is not a corrective round, and candidate 1's window
+        # ended before that attempt, so neither window counts it.
         p, _ = self.predict()
         self.run_g(p, crash=True)
         q, d = self.predict()
         self.run_g(q)
         self.covered(d)
         self.finish(p)
-        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 1)
-        self.assertEqual(self.summary(q).cost['retries']['comparable']['value'], 1)
+        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 0)
+        self.assertEqual(self.summary(q).cost['retries']['comparable']['value'], 0)
+        self.assertTrue(self.summary(p).cost['retries']['complete'])
+        self.assertTrue(self.summary(q).cost['retries']['complete'])
 
-    def test_acceptance_failure_counts_only_when_known_before_retry(self):
+    def test_acceptance_failure_alone_does_not_add_a_round(self):
+        # A failed acceptance is a real failure, but no corrective round was
+        # STARTED before the next planning decision: the count stays zero.
         p, _ = self.predict()
         first = self.run_g(p, split=True)
         self.check_g(first)
@@ -477,7 +521,8 @@ class TestBuild64Implementation(GCase):
         self.run_g(q)
         self.covered(c)
         self.finish(p)
-        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 1)
+        self.assertEqual(self.summary(p).cost['retries']['comparable']['value'], 0)
+        self.assertEqual(self.summary(q).cost['retries']['comparable']['value'], 0)
 
     def test_late_acceptance_failure_does_not_retroactively_invent_retry(self):
         p, _ = self.predict()

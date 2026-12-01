@@ -581,6 +581,14 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
     """
     current, legacy = [], []
     for evaluation, prediction in samples:
+        # R is a statement about a REAL execution (or an observed selected
+        # implementation). A cost-only evaluation of a candidate that never
+        # ran is not an R sample: counting it would inflate the asked/
+        # reported denominators without adding a truth.
+        info = prediction.trace.model_info or {}
+        if not info.get("bound_action_id") and not (
+                (evaluation.risk or {}).get("implementation_observation")):
+            continue
         convention = (prediction.trace.model_info or {}).get("risk_convention") or {}
         (current if convention.get("observation_rule_version") == R_OBSERVATION_VERSION
          else legacy).append((evaluation, prediction))
