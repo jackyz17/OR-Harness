@@ -52,7 +52,11 @@ def material_pair(index=0):
         'observation_rule_version': R_OBSERVATION_VERSION, 'reason': 'Retain the API error cause. ' * 20,
         'semantic_attribution': {'failure_source': 'implementation', 'assessment': 'Wrong API argument.'}}
     row['cost_observed_fact']['dimension_observation_rule_versions'] = {'retries': RETRIES_FUTURE_VERSION}
-    row['cost_observed_fact']['conditions'] = {'scope': 'remaining_to_task_end',
+    # Publication/compaction is version-agnostic, but the provider projection
+    # withholds a non-current C window: keep this material fact current.
+    from or_harness.world_model.contracts import COST_SYSTEM_WINDOW_VERSION
+    row['cost_observed_fact']['observation_rule_version'] = COST_SYSTEM_WINDOW_VERSION
+    row['cost_observed_fact']['conditions'] = {'scope': 'remaining_to_candidate_end',
         'window_coverage': 'complete', 'family': 'routing', 'structure': {'problem_class': 'milp'},
         'solver_conditions': {'solver': 'highs', 'config': {'time_limit': 20},
                               'constraints': {'timeout': 120}},
@@ -85,7 +89,7 @@ class TestPublicationMaterial(unittest.TestCase):
         self.assertEqual(sent['unrecognised_original_note'], original['unrecognised_original_note'])
         self.assertEqual(sent['method_deviation']['assessment'], 'Recorded explanation.')
         self.assertEqual(sent['method_deviation']['actual_steps_ref'], 'method_actual.steps')
-        self.assertEqual(sent['cost_observed_fact']['conditions']['scope'], 'remaining_to_task_end')
+        self.assertEqual(sent['cost_observed_fact']['conditions']['scope'], 'remaining_to_candidate_end')
         self.assertEqual(sent['cost_observed_fact']['conditions']['solver_conditions']['config_ref'],
                          'execution_conditions.comparison_key.config')
         self.assertEqual(row, original)

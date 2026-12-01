@@ -1040,7 +1040,7 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "n_distinct_episodes": len(episodes),
         "dimensions": dimensions,
         "observation_basis": (
-            "actual = the complete observed candidate-window-end window; a "
+            "actual = the complete observed candidate-window; a "
             "dimension without a complete ledger observation is counted as "
             "incomplete and stays missing (never zero). Legacy retry-rule "
             "observations are not counted as retries."),

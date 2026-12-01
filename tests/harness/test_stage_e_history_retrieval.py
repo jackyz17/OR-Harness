@@ -30,7 +30,7 @@ from or_harness.world_model.contracts import (
     R_CONVENTION,
     R_OBSERVATION_VERSION,
     RETRIES_FUTURE_VERSION,
-    COST_SYSTEM_WINDOW_VERSION,
+    COST_CANDIDATE_SCOPE, COST_SYSTEM_WINDOW_VERSION,
 )
 from or_harness.world_model.history_retrieval import (
     _attach_evaluation_facts,
@@ -184,7 +184,7 @@ def _c_evaluation(evaluation_id="ev-c1", *, values=None, scope=None,
         "cost": {
             "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
             "values": dict(values or {}),
-            "scope": scope or "remaining_to_task_end",
+            "scope": scope or COST_CANDIDATE_SCOPE,
             "window_coverage": window,
             "retry_observation_rule_version": retry_rule,
             "family": family,
@@ -216,7 +216,7 @@ def _pair(evaluation_id="ev1", *, task_id="t1", episode_id="e1",
           observed=1, predicted=0.7, cost_values=None,
           cost_predicted_actual=None, risk=None, retry_rule=None,
           metric=FAITHFUL_G_METRIC, rule=FAITHFUL_G_OBSERVATION_VERSION,
-          window="complete", scope="remaining_to_task_end"):
+          window="complete", scope=COST_CANDIDATE_SCOPE):
     pair = {
         "evaluation_id": evaluation_id,
         "task_id": task_id,
@@ -497,7 +497,7 @@ class TestCHistoryEvidence(unittest.TestCase):
             context, SimpleNamespace(solver="highs", config={}))
         self.assertNotIn("phase", conditions)
         self.assertNotIn("phase_basis", conditions)
-        self.assertEqual(conditions["scope"], "remaining_to_task_end")
+        self.assertEqual(conditions["scope"], COST_CANDIDATE_SCOPE)
         self.assertTrue(conditions["reusable_artifacts"])
 
     def test_local_cases_use_four_dimensions_and_missing_is_not_zero(self):
@@ -1199,7 +1199,7 @@ class TestEvidenceAttribution(unittest.TestCase):
             "cost_observed_fact": {
                 "values": {"tool_calls": 10},
                 "conditions": {
-                    "scope": "remaining_to_task_end",
+                    "scope": COST_CANDIDATE_SCOPE,
                     "window_coverage": "complete",
                     "family": "assignment",
                     "structure": {"problem_class": "milp"},

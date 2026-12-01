@@ -1269,17 +1269,19 @@ def _observe_remaining_latency(summary, harness, prediction, anchor_action,
                                *, episode_id: Optional[str] = None,
                                closeout_created_at: Optional[float] = None
                                ) -> None:
-    """Observe the REAL remaining wall-clock span (anchor -> task end).
+    """Observe the REAL wall-clock span of the declared cost window.
 
     Measured from two REAL timestamps: the SHARED decision anchor and the
-    task's REAL end (``_task_end_boundary``). When the end boundary is not
-    established the dimension stays UNKNOWN with a reason — the framework
-    never substitutes the script-execution cost for the remaining span, and
+    declared end — the next real planning start or task termination for the
+    current candidate scope (``_candidate_cost_end``), the task end for the
+    archived task-end scope (``_task_end_boundary``). When the end boundary
+    is not established the dimension stays UNKNOWN with a reason — the
+    framework never substitutes the script-execution cost for the span, and
     never uses "the close-out ran" as the task end.
 
-    Only meaningful for the ``remaining_to_task_end`` scope; an
-    ``attempt``/``strategy_window`` cost does not claim the remaining span,
-    so no ``remaining_latency_s`` is invented for it.
+    Only meaningful for the two remaining-window scopes; an
+    ``attempt``/``strategy_window`` cost does not claim a remaining span, so
+    no ``remaining_latency_s`` is invented for it.
     """
     if cost_scope not in ("remaining_to_task_end", "remaining_to_candidate_end"):
         return

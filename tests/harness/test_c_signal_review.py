@@ -67,7 +67,7 @@ class TestFirstProposal(CCase):
         # the comparable one.
         self.assertGreaterEqual(len(e["cases"]), 1)
         case = e["cases"][0]
-        self.assertEqual(case["scope"], "remaining_to_task_end")
+        self.assertEqual(case["scope"], "remaining_to_candidate_end")
         self.assertEqual(case["grade"], "strict")
         self.assertIn("tool_calls", case["cost"])
         self.assertNotIn("phase", e["current_conditions"])
@@ -137,7 +137,7 @@ class TestFirstProposal(CCase):
         self.assertGreaterEqual(len(evidence["cases"]), 2)
         for case in evidence["cases"]:
             self.assertNotIn("execution_host", case)
-            self.assertEqual(case["scope"], "remaining_to_task_end")
+            self.assertEqual(case["scope"], "remaining_to_candidate_end")
         tool = evidence["global_cost"]["dimensions"].get("tool_calls") or {}
         self.assertGreaterEqual(tool.get("n", 0), 2)
         self.assertIsNotNone(tool.get("p50"))

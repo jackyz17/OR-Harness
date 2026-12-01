@@ -77,7 +77,7 @@ PYTHONPATH=src:tests/harness python -m unittest discover -s tests/harness
 
 > **Stage E/1 update.** The provider `cost_evidence` block is no longer the
 > condition-group selection described above. It is now the unified-history
-> block `wm-c-history/1`: LOCAL similar executions with the four remaining-task
+> block `wm-c-history/1`: LOCAL similar executions with the four candidate-window
 > actuals plus a GLOBAL pre-decision distribution. The phase classification was
 > removed from C retrieval, grouping and prediction; the audit summary still
 > carries `conditional_cost` for inspection.

@@ -376,8 +376,12 @@ def scoped_host_observations(actions, records, *, anchor, anchor_id, end, cutoff
     rejected, conflicted = [], set()
     if anchor is None:
         return {}, {}, {}, ["decision anchor unknown"]
-    if candidate_window and end is None:
-        return {}, {}, {}, ["candidate implementation end is not established"]
+    # A candidate window normally ends at the next real planning start or a
+    # recorded termination. When neither exists yet, a TRUSTED complete host
+    # span whose declared end event is a termination may still establish it
+    # (exactly as for the archived task-end scope); the per-report checks
+    # below reject any span that does not cover this anchor, so this cannot
+    # borrow a neighbouring candidate's boundary.
     for info, ref in candidates:
         info = with_output_token_dimension(info)
         identity = info.get("scope_identity") or {}

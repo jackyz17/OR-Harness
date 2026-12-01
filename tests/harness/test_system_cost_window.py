@@ -20,11 +20,11 @@ class TestVersionIsolation(unittest.TestCase):
     def test_cost_error_groups_do_not_mix_v1_and_v2(self):
         predictions = {}
         evaluations = []
-        for index, (contract, version, actual) in enumerate((('wm-c-predict/4', 'wm-c-window/1', 1000), ('wm-c-predict/5', 'wm-c-window/2', 100))):
+        for index, (contract, version, actual) in enumerate((('wm-c-predict/4', 'wm-c-window/1', 1000), ('wm-c-predict/6', 'wm-c-window/3', 100))):
             p = synthetic_prediction(str(index), {'output_tokens': 100})
             p.cost.prediction_contract = contract
             predictions[p.prediction_id] = p
-            fact = {'observation_rule_version': version, 'values': {'output_tokens': actual}, 'conditions': {'scope': 'remaining_to_task_end', 'window_coverage': 'complete'}, 'window': {'anchor': index, 'end': 10}, 'execution_ids': ['ex' + str(index)], 'source_refs': ['ex' + str(index)]}
+            fact = {'observation_rule_version': version, 'values': {'output_tokens': actual}, 'conditions': {'scope': 'remaining_to_candidate_end', 'window_coverage': 'complete'}, 'window': {'anchor': index, 'end': 10}, 'execution_ids': ['ex' + str(index)], 'source_refs': ['ex' + str(index)]}
             e = StrategyPredictionEvaluation(prediction_id=p.prediction_id, task_id='t' + str(index), episode_id='e' + str(index), scope='attempt', model_identity='same', benefit={'metric': p.benefit.metric, 'unit': 'probability', 'observation_rule_version': p.benefit.observation_rule_version}, cost={'observed_fact': fact, 'per_dim': {'output_tokens': {'actual': actual, 'predicted': 100, 'abs_error': actual - 100, 'signed_error': actual - 100, 'log_error': math.log(actual / 100), 'log_ratio': math.log(actual / 100)}}})
             evaluations.append(e)
         derived = {'window': [], 'evaluations': evaluations, 'by_id': {e.evaluation_id: (e, None) for e in evaluations}}
@@ -141,7 +141,7 @@ class TestNewWindowPublicFlow(CCase):
     def finish_new(self, p, *, action='finish_task'):
         decision = self.h.actions.get(p.trace.model_info['decision_action_id'])
         end = time.time()
-        self.h.report_action(action, self.task, 'ep1', started_at=end, ended_at=end, host_usage={'schema': 'or-host-usage/1', 'host': 'test-host', 'model': 'executor-model/v1', 'scope': 'remaining_to_task_end', 'report_id': 'new-window', 'tokens': {'prompt_tokens': 200, 'completion_tokens': 100}, 'measured': ['llm_tokens'], 'window': {'started_at': decision.ended_at, 'ended_at': end, 'anchor_action_id': decision.action_id, 'complete': True, 'end_event': 'finish_task'}})
+        self.h.report_action(action, self.task, 'ep1', started_at=end, ended_at=end, host_usage={'schema': 'or-host-usage/1', 'host': 'test-host', 'model': 'executor-model/v1', 'scope': 'remaining_to_candidate_end', 'report_id': 'new-window', 'tokens': {'prompt_tokens': 200, 'completion_tokens': 100}, 'measured': ['llm_tokens'], 'window': {'started_at': decision.ended_at, 'ended_at': end, 'anchor_action_id': decision.action_id, 'complete': True, 'end_event': 'finish_task'}})
         return self.h.close_episode(self.task['task_id'], 'ep1', min_calibration_samples=1)['evaluations'][0]['cost']
 
     def test_new_anchor_with_no_later_wm_counts_host_tokens(self):
@@ -149,11 +149,15 @@ class TestNewWindowPublicFlow(CCase):
         cost = self.finish_new(p)
         self.assertEqual(cost['per_dim']['output_tokens']['actual'], 100)
 
-    def test_later_plan_next_counts_its_completion_tokens(self):
+    def test_later_plan_next_is_outside_the_candidate_window(self):
         p = self.initial()
         self.predict_c(cost={'output_tokens': 50})
+        # The next planning call STARTS the next candidate window, so its own
+        # completion tokens are not part of this candidate's cost.
         cost = self.finish_new(p)
-        self.assertEqual(cost['per_dim']['output_tokens']['actual'], 107)
+        self.assertNotIn('output_tokens', cost.get('per_dim') or {})
+        self.assertTrue(any('no complete matching' in reason
+                            for reason in cost['observed_fact']['boundary_exclusions']))
 
     def test_later_standalone_world_model_call_is_also_system_cost(self):
         p = self.initial()

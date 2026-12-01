@@ -21,6 +21,7 @@ from or_harness.core import schema
 from or_harness.core.schema import CostVector, PREDICTED_COST_DIMENSIONS
 from or_harness.strategy.embedding_index import LocalHashEmbeddingBackend
 from or_harness.world_model.contracts import (
+    COST_CANDIDATE_SCOPE,
     COST_PREDICTION_CONTRACT_VERSION,
     COST_SYSTEM_WINDOW_VERSION,
     FAITHFUL_G_METRIC,
@@ -77,7 +78,7 @@ def synthetic_prediction(name="a", costs=None, *, hplus=1):
             baseline=BaselineStatement(kind="declared", value=0.0)),
         cost=ExpectedCost(
             expected=CostVector.from_dict({**costs, "measured": list(costs)}),
-            measured=list(costs), scope="remaining_to_task_end",
+            measured=list(costs), scope=COST_CANDIDATE_SCOPE,
             prediction_contract=COST_PREDICTION_CONTRACT_VERSION),
         risk=RiskStatement(events=[
             RiskEvent(event=event, probability=probability)
@@ -336,7 +337,7 @@ class TestSyntheticCAggregation(unittest.TestCase):
             self.assertEqual(prediction.to_dict(), saved)
 
     def test_audit_values_reproduce_c_and_u_before_final_rounding(self):
-        scales = {d: {"peak": p, "scope": "remaining_to_task_end",
+        scales = {d: {"peak": p, "scope": COST_CANDIDATE_SCOPE,
                       "source": "synthetic_explicit_scale", "reference": "synthetic:peaks"}
                   for d, p in PEAKS.items()}
         prediction = synthetic_prediction()

@@ -35,13 +35,14 @@ class CCase(GCase):
             {"action_type": "execute_strategy", "strategy_id": "S04", "solver":"highs", "method": method}, episode)
 
     def finish_c(self, prediction, *, tools=8, tokens=300, rounds=2, terminal="completed",
-                 counters=False, calls=None, model="executor-model/v1", duplicate_record=None):
+                 counters=False, calls=None, model="executor-model/v1", duplicate_record=None,
+                 scope="remaining_to_candidate_end"):
         end = time.time()
         decision_id = prediction.trace.model_info.get("decision_action_id")
         decision = self.h.actions.get(decision_id) if decision_id else None
         anchor = prediction_anchor(self.h, prediction)
         report = {"schema": "or-host-usage/1", "host": "test-host", "model": model,
-            "scope": "remaining_to_task_end", "report_id": "report-" + prediction.prediction_id,
+            "scope": scope, "report_id": "report-" + prediction.prediction_id,
             "window": {"started_at": anchor, "ended_at": end,
                        "anchor_action_id": decision_id,
                        "complete": True, "end_event": "finish_task"},
