@@ -86,7 +86,7 @@ The executor records available latency and solver runtime. Pass whole-attempt ho
 
 Reports can include window, counter or call evidence for [C observations](episode_closeout.md#c-observations). A wider scope is stored alongside attempt costs. Submit later reports through `amend-cost --usage-file`.
 
-For current C, read the planning decision action's `ended_at` and use it as `window.started_at`, with that decision ID in `anchor_action_id`. Report the solving Agent's own completions and tool invocations; Harness adds subsequent WM usage once. A wider timed ledger can be sliced at the same boundary. Archived predictions retain their original window.
+For current C (`remaining_to_candidate_end`, `wm-c-window/3`), submit one complete timed ledger spanning the earliest real planning completion to task termination; retain the actual session(s), call IDs, times and per-dimension coverage. Harness slices it at each planning `ended_at` and the next real plan-next `started_at` (or actual task termination). Report Agent completions and tool invocations, not WM completions; Harness adds independent in-window WM usage once. A candidate-specific numeric report needs the exact candidate scope and both boundaries. Incomplete/incorrect transcript coverage is unknown, not zero. Archived forecasts retain their original windows.
 
 ## Cost corrections
 
@@ -170,6 +170,7 @@ Read episode usage or save limits with `--declare`. Tokens, tool calls, solver r
 the task/episode, including failures and changes of strategy or solver.
 Three attempts record 0/1/1 and consume 2 retries. The corresponding
 current world-model `retries` predicts started corrective/retry rounds from
-its own decision through task termination (`wm-retry-corrective-rounds/1`).
+its own candidate implementation window (`wm-retry-corrective-rounds/1`, scoped by `wm-c-window/3`).
 It needs separate coverage and must not be backfilled as a formal increment.
 See [implementation and correction reports](#implementation-and-correction-reports).
+

@@ -312,13 +312,15 @@ PREDICTION_SCOPES = ("attempt", "strategy_window")
 #: task, covering later modelling, coding, tool calls, solving, checking,
 #: repair and retries. Comparing a remaining-cost prediction against a
 #: single attempt (or the reverse) is a unit error and is refused.
-COST_SCOPE_KINDS = ("remaining_to_task_end", "attempt", "strategy_window")
+COST_CANDIDATE_SCOPE = "remaining_to_candidate_end"
+COST_SCOPE_KINDS = (COST_CANDIDATE_SCOPE, "remaining_to_task_end", "attempt", "strategy_window")
 
 #: Contract marker on a wm-so/1 ``ExpectedCost`` produced under the
 #: four-dimensional remaining-task C contract. ``None`` on old records means
 #: "read as historical", never "convert to the new contract".
-COST_PREDICTION_CONTRACT_VERSION = "wm-c-predict/5"
-COST_SYSTEM_WINDOW_VERSION = "wm-c-window/2"
+COST_PREDICTION_CONTRACT_VERSION = "wm-c-predict/6"
+COST_REMAINING_SYSTEM_WINDOW_VERSION = "wm-c-window/2"
+COST_SYSTEM_WINDOW_VERSION = "wm-c-window/3"
 # Raw attempt increments and remaining predicted counts are different facts.
 RETRIES_INCREMENT_VERSION = "or-retry-increment/1"
 RETRIES_FORMAL_VERSION = "wm-retry-additional-attempts/1"
@@ -1586,7 +1588,9 @@ class ExpectedCost:
     ``scope`` names WHICH span the predicted values cover, so the close-out
     can observe the SAME span instead of defaulting to a single attempt:
 
-    - ``"remaining_to_task_end"`` (the build's default, r13): the cost from
+    - ``"remaining_to_candidate_end"``: the active candidate implementation window,
+      from planning completion to the next real planning start or task termination.
+    - ``"remaining_to_task_end"`` (historical): the cost from
       THIS decision's anchor to the END of the task, covering the later
       modelling, coding, tool calls, solving, checking, repair and retries.
       The observation is the SAME remaining span, not the first attempt.
@@ -1600,10 +1604,10 @@ class ExpectedCost:
 
     expected: Optional[CostVector] = None
     measured: List[str] = field(default_factory=list)
-    scope: str = "remaining_to_task_end"
+    scope: str = COST_CANDIDATE_SCOPE
     notes: List[str] = field(default_factory=list)
-    #: ``wm-c-predict/5`` when this cost was produced by the active
-    #: four-dimensional remaining-task contract. ``None`` = an archived
+    #: ``wm-c-predict/6`` when this cost was produced by the active
+    #: four-dimensional candidate-window contract. ``None`` = an archived
     #: prediction written before that contract; its values stay READABLE but
     #: never enter new U/C calibration or normalization.
     prediction_contract: Optional[str] = None
@@ -2327,7 +2331,9 @@ def validate_strategy_outcome(prediction: StrategyOutcomePrediction
     cost = prediction.cost
     if cost is not None and cost.expected is not None:
         active_contract = cost.prediction_contract in (
-            COST_PREDICTION_CONTRACT_VERSION, "wm-c-predict/4")
+            COST_PREDICTION_CONTRACT_VERSION, "wm-c-predict/5", "wm-c-predict/4")
+        if cost.prediction_contract == COST_PREDICTION_CONTRACT_VERSION and cost.scope != COST_CANDIDATE_SCOPE:
+            problems.append("current C prediction must declare the candidate implementation scope")
         if active_contract:
             # The NEW contract prices ONLY the four remaining-task targets.
             # A legacy observation dimension in a new prediction is a

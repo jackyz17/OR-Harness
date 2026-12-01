@@ -563,8 +563,9 @@ def score_strategy_outcome_predictions(
         if dim not in PREDICTED_COST_DIMENSIONS:
             return None
         # Every active dimension is defined over the SAME remaining window.
-        return ("remaining_to_task_end"
-                if prediction.cost.scope == "remaining_to_task_end" else None)
+        from or_harness.world_model.contracts import COST_CANDIDATE_SCOPE
+        return (COST_CANDIDATE_SCOPE
+                if prediction.cost.scope == COST_CANDIDATE_SCOPE else None)
 
     participants = [p for p in predictions if benefit_reason(p) is None]
     declared_dims = {p.prediction_id: cost_dims(p) for p in predictions}

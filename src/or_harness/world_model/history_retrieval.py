@@ -20,7 +20,7 @@ retrieval base:
    the pool is not filled by near-identical attempts at one task;
 4. attach the facts the signals need — the recorded execution (status,
    method, failures, R technical-event labels) and, when the execution is
-   part of a CLOSED episode, the paired evaluation (G label, remaining-task
+   part of a CLOSED episode, the paired evaluation (G label, candidate-window
    cost values, R event labels, recorded attribution);
 5. G/C/R each perform a LIGHT rerank over that shared pool with their own
    relevance rule, capped at 10 cases.
@@ -544,7 +544,7 @@ def _diversify(rows: Sequence[Dict[str, Any]], *,
 def _pair_bound_execution_id(pair: Dict[str, Any]) -> Optional[str]:
     """The ONE execution a pair's G/R observation is attributed to.
 
-    A remaining-task evaluation can cover several executions (a window), but
+    A candidate-window evaluation can cover several executions (a window), but
     the G label and the R labels belong to the BOUND attempt — the execution
     the prediction was bound to. The close-out records it under
     ``execution_conditions.execution_id`` (and in the implementation
@@ -562,9 +562,9 @@ def _pair_bound_execution_id(pair: Dict[str, Any]) -> Optional[str]:
 
 
 def _pair_cost_carrier_id(pair: Dict[str, Any]) -> Optional[str]:
-    """The ONE execution that carries a remaining-task COST reference.
+    """The ONE execution that carries a candidate-window COST reference.
 
-    The cost window observation covers the whole remaining task, so it is a
+    The cost window observation covers one candidate implementation, so it is a
     single reference, not one per execution in the window. It is attached to
     the bound execution when that execution is part of the window, else to
     the window's first recorded execution (order is the close-out's window
@@ -700,7 +700,7 @@ def _evaluation_fact(pair: Dict[str, Any]) -> Dict[str, Any]:
             "source_refs": list(cost.get("source_refs") or [])[:4],
         }
     measured = pair.get("cost_measured") or {}
-    if measured:
+    if measured and cost.get("observation_rule_version") == COST_SYSTEM_WINDOW_VERSION:
         fact["cost_predicted_actual"] = {
             dim: {"predicted": _number(entry.get("predicted")),
                   "actual": _number(entry.get("actual"))}
@@ -908,7 +908,8 @@ def _cost_values_from_pair(pair: Dict[str, Any]) -> Dict[str, Any]:
     rule; a legacy retry count is not re-read as the new target.
     """
     fact = pair.get("cost_observed_fact") or {}
-    if fact.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
+    if (fact.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION
+            or (fact.get("conditions") or {}).get("scope") != "remaining_to_candidate_end"):
         return {}
     conditions = fact.get("conditions") or {}
     merged: Dict[str, Optional[float]] = {}
@@ -931,7 +932,7 @@ def _cost_values_from_pair(pair: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    """The four-dimensional remaining-task cost distribution and error.
+    """The four-dimensional candidate-window cost distribution and error.
 
     Both layers come from the SAME valid pairs: actual values from the
     completed observation window, predicted-vs-actual only where BOTH sides
@@ -950,7 +951,9 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     tasks, episodes = set(), set()
     n_pairs = 0
     for pair in pairs:
-        if (pair.get("cost_observed_fact") or {}).get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
+        fact = pair.get("cost_observed_fact") or {}
+        if (fact.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION
+                or (fact.get("conditions") or {}).get("scope") != "remaining_to_candidate_end"):
             continue
         values = _cost_values_from_pair(pair)
         if not values and not pair.get("cost_measured"):
@@ -1030,14 +1033,14 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     return _compact_global({
         "version": "wm-c-global/1",
         "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
-        "scope": ("remaining_to_task_end observations from the closed "
+        "scope": ("remaining_to_candidate_end observations from the closed "
                   "calibration window; pre-decision only"),
         "n_pairs_with_cost_fact": n_pairs,
         "n_distinct_tasks": len(tasks),
         "n_distinct_episodes": len(episodes),
         "dimensions": dimensions,
         "observation_basis": (
-            "actual = the complete observed remaining-to-task-end window; a "
+            "actual = the complete observed candidate-window-end window; a "
             "dimension without a complete ledger observation is counted as "
             "incomplete and stays missing (never zero). Legacy retry-rule "
             "observations are not counted as retries."),
@@ -1544,7 +1547,7 @@ def _row_task_excerpt(row: Dict[str, Any], *, chars: int = 110) -> str:
 
 
 def _scope_name(context: Any) -> str:
-    return "remaining_to_task_end"
+    return "remaining_to_candidate_end"
 
 
 def _current_cost_conditions(context: Any, candidate: Any) -> Dict[str, Any]:
@@ -1595,8 +1598,8 @@ def _cost_grade(case: Dict[str, Any], current: Dict[str, Any],
     """``(grade, unknowns, differences)`` for one cost case — NO phase.
 
     The ONLY hard exclusion is the measurement window: a case whose coverage
-    is incomplete or whose scope is not the SAME remaining task is
-    ``unavailable`` — its number cannot be compared to a remaining-task
+    is incomplete or whose scope is not the SAME candidate window is
+    ``unavailable`` — its number cannot be compared to a candidate-window
     forecast at all.
 
     Every OTHER difference is a comparability deduction, not an exclusion:
@@ -1873,7 +1876,7 @@ def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         "missing_dimensions": missing,
         "scope": cost.get("scope"),
         "window_coverage": cost.get("window_coverage"),
-        # A remaining-task cost window is ONE reference. `covers_execution_ids`
+        # A candidate-window cost window is ONE reference. `covers_execution_ids`
         # says which executions it spans; it is not repeated as one case per
         # execution.
         "covers_execution_ids": list(
@@ -1911,10 +1914,10 @@ def select_c_history_evidence(
         history: Optional[Dict[str, Any]], *,
         context: Any, candidate: Any,
         limit: Optional[int] = None) -> Dict[str, Any]:
-    """C local cases: comparable remaining-task costs over the shared pool.
+    """C local cases: comparable candidate-window costs over the shared pool.
 
     The ONE hard constraint is the measurement scope: an attempt-scope or
-    inner-solver runtime is never passed off as a remaining-task cost. There
+    inner-solver runtime is never passed off as a candidate-window cost. There
     is NO phase classification: the candidate's current work/artifacts are
     ordinary context, and similarity + family/structure/solver consistency
     decide strict vs weak reference.
@@ -1993,13 +1996,13 @@ def select_c_history_evidence(
         "n_cases_included": len(cases),
         "n_cases_omitted": max(0, len(ranked) - len(cases)),
         "unavailable_reason": (
-            "no historical execution carries a complete remaining-to-task "
+            "no historical execution carries a complete candidate-window "
             "observation comparable to this decision"
             if not ranked else None),
     }
     block = {
         "version": "wm-c-history/1",
-        "observation_rule_version": "wm-c-window/2",
+        "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
         "current_conditions": {
             "scope": current.get("scope"),
             "family": current.get("family"),
@@ -2043,7 +2046,7 @@ def select_c_history_evidence(
     if not cases:
         block["missing"].append(
             "cost_evidence: no historical execution carries a complete "
-            "remaining-task cost observation for this decision")
+            "candidate-window cost observation for this decision")
     return block
 
 
@@ -2283,7 +2286,7 @@ def decision_cost_scales(context: Any, candidates: Sequence[Any],
     """Shared positive scales for soft-saturation U normalization.
 
     Explicit overrides win. Otherwise use the median of measured, completed
-    pre-decision remaining-task history, with a per-dimension cold-start
+    pre-decision candidate-window history, with a per-dimension cold-start
     fallback and floor. The existing global C block supplies this history;
     candidate forecasts never determine the shared scale.
     """
@@ -2323,14 +2326,14 @@ def decision_cost_scales(context: Any, candidates: Sequence[Any],
             # Retain the existing peak transport key for consumers/audits;
             # its value is now a soft-saturation reference, not a cap.
             "peak": scale,
-            "scope": "remaining_to_task_end",
+            "scope": "remaining_to_candidate_end",
             "source": ("pre_decision_measured_history" if supported
                        else "cold_start_default"),
-            "observation_rule_version": "wm-c-window/2",
+            "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
             "as_of": created_at,
             "n": entry.get("n"),
             "source_refs": list(entry.get("source_refs") or [])[:6] if supported else [],
-            "statistic": ("p50 of the global pre-decision remaining-task distribution"
+            "statistic": ("p50 of the global pre-decision candidate-window distribution"
                           if supported else "cold-start default"),
             "scale_floor": floors[dimension],
         }

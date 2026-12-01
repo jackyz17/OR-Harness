@@ -896,7 +896,9 @@ def provider_feedback_pair(row, *, for_publication=False):
     row = copy.deepcopy(row) if preserve_core else compact_feedback_pair(row)
     # Read old pairs as historical material, not numeric feedback for a
     # differently defined current target. The stored pair is untouched.
-    from or_harness.world_model.contracts import R_OBSERVATION_VERSION, RETRIES_FUTURE_VERSION
+    from or_harness.world_model.contracts import (
+        R_OBSERVATION_VERSION, RETRIES_FUTURE_VERSION, COST_SYSTEM_WINDOW_VERSION, COST_CANDIDATE_SCOPE,
+    )
     impl = row.get("implementation_observation") or {}
     impl_rule = impl.get("observation_rule_version") or next((e.get("observation_rule_version")
         for e in row.get("risk_actual") or [] if e.get("event") == "implementation_failure"), None)
@@ -918,6 +920,12 @@ def provider_feedback_pair(row, *, for_publication=False):
                     event.pop(key, None)
                 event["label_basis"] = "historical_formal"
     fact = row.get("cost_observed_fact") or {}
+    if not for_publication and (fact.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION
+            or (fact.get("conditions") or {}).get("scope") != COST_CANDIDATE_SCOPE):
+        for key in list(row):
+            if key.startswith("cost_"):
+                row.pop(key, None)
+        fact = {}
     rule = (fact.get("dimension_observation_rule_versions") or {}).get("retries") or (fact.get("conditions") or {}).get("retry_observation_rule_version")
     if not for_publication and rule != RETRIES_FUTURE_VERSION:
         for key in ("cost_measured", "cost_predicted", "cost_actual", "cost_log_ratio", "cost_observed_unpredicted"):

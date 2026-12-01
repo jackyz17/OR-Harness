@@ -504,7 +504,7 @@ def host_report_dimensions(report: Mapping[str, Any]
             if before is not None and after is not None and after >= before:
                 original_tokens = report.get("tokens") if isinstance(report.get("tokens"), Mapping) else report
                 original = _as_count(report.get(key) if key == "tool_calls" else original_tokens.get(key))
-                if report.get("scope") == "remaining_to_task_end" and original is not None \
+                if report.get("scope") in ("remaining_to_task_end", "remaining_to_candidate_end") and original is not None \
                         and not math.isclose(original, after - before, rel_tol=1e-9, abs_tol=1e-6):
                     affected = ({"tool_calls"} if key == "tool_calls" else
                                 {"host_rounds"} if key == "calls" else
@@ -548,7 +548,7 @@ def host_report_dimensions(report: Mapping[str, Any]
     lower_bound = _as_count(report.get("tool_calls_lower_bound"))
     if tool_calls is not None and lower_bound is not None \
             and tool_calls < lower_bound:
-        if report.get("scope") == "remaining_to_task_end":
+        if report.get("scope") in ("remaining_to_task_end", "remaining_to_candidate_end"):
             dimension_conflicts["tool_calls"] = "total is below the report's own tool_calls_lower_bound"
         else:
             raise ValueError(

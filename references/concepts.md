@@ -70,7 +70,7 @@ The solver status describes the model it solved. The original-task check examine
 
 Record the raw cost dimensions.
 
-**Observation dimensions:** `llm_tokens, output_tokens, tool_calls, solver_runtime_s, retries, latency_s, remaining_latency_s`. **Active C prediction dimensions:** `remaining_latency_s, output_tokens, tool_calls, retries` — all over the decision-to-task-end window. `latency_s` (one sandbox attempt), `solver_runtime_s` (the solver's inner runtime) and `llm_tokens` (input plus output) remain execution observations only.
+**Observation dimensions:** `llm_tokens, output_tokens, tool_calls, solver_runtime_s, retries, latency_s, remaining_latency_s`. **Active C prediction dimensions:** `remaining_latency_s, output_tokens, tool_calls, retries` — all over the candidate implementation window, from planning completion to the next real planning start or task termination. `latency_s` (one sandbox attempt), `solver_runtime_s` (the solver's inner runtime) and `llm_tokens` (input plus output) remain execution observations only.
 
 An execution's `retries` is its own 0/1 increment in the task/episode chain;
 three attempts record 0/1/1 and total 2. A remaining-cost forecast predicts
@@ -90,3 +90,4 @@ Compare costs over matching scopes. Include failed attempts, checks, repairs, an
 Facts from an attempt can guide later decisions within the same episode. Later planning uses the available calibration and learning receipts with the rule versions in its new context. [Episode close-out](episode_closeout.md) · [Learning receipts](induction.md#read-publication-completion-and-learning-separately)
 
 When extending or narrowing a rule, test its premises, preservation of the original task result, or measured effects as appropriate. Later independent use can strengthen its scope. The evidence window bounds raw execution history. Keep each published rule's scope with its supporting record.
+

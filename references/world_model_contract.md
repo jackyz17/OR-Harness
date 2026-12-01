@@ -60,7 +60,7 @@ keeps these local references and their targets together; stored rules are unchan
 | Request block | What the model can use |
 |---|---|
 | `strategy_outcome_calibration.conditional_g` | Attributable passes, failures and unknowns on comparable tasks. Match the observation rule, metric, scope and known structure and execution settings |
-| `cost_evidence` | LOCAL similar executions with comparable remaining-task cost (four dimensions, missing dimensions named) plus the GLOBAL four-dimensional pre-decision distribution and prediction-vs-actual error |
+| `cost_evidence` | LOCAL similar executions with comparable candidate-window cost (four dimensions, missing dimensions named) plus the GLOBAL four-dimensional pre-decision distribution and prediction-vs-actual error |
 | `implementation_r_evidence` | LOCAL technical cases selected by embedding similarity and reranked by solver interface/method similarity, each with versioned selected-window implementation facts and bound-formal-attempt timeout/environment facts, plus the separate GLOBAL event base rates and this model's per-event Brier performance |
 | `prediction_execution_pairs` | Prior predictions paired with performed methods, checks, measured results, failures and comparability notes |
 | `history_retrieval` | The frozen retrieval record: embedding backend, per-view similarity floors, the query views, admission/pool counts and degradation (when local history is unavailable) |
@@ -136,9 +136,9 @@ Other registered benefit kinds include `solution_quality` (normalized quality), 
 
 ### C and R
 
-C's current window (`wm-c-predict/5`, `wm-c-window/2`) runs from shared planning completion to task termination. The current planning call is sunk; later Harness calls are included. Compare forecasts with matching actual dimensions and time scopes. Use `trace.call_cost` for the measured spend of making the forecast itself. See [C observations](episode_closeout.md#c-observations) for supported host reports and cost coverage.
+C's current window (`wm-c-predict/6`, `wm-c-window/3`) runs from shared planning completion to the next real planning start or task termination. Current and next planning calls are excluded; independent in-window WM calls are included. Compare forecasts with matching actual dimensions and time scopes. Use `trace.call_cost` for the measured spend of making the forecast itself. See [C observations](episode_closeout.md#c-observations) for supported host reports and cost coverage.
 
-The token forecast is `cost.output_tokens`: solving-Agent and later WM tokens generated
+The token forecast is `cost.output_tokens`: solving-Agent and independent in-window WM tokens generated
 during the remaining modelling, coding, self-checks and expected rework. The
 task text and its length are known inputs. Missing output is unknown, not zero.
 The host's trustworthy complete Agent `completion_tokens` and Harness WM receipts
@@ -178,9 +178,9 @@ Formal R.timeout still asks whether the bound attempt was interrupted;
 `runtime_eligible=false` on a pre-runtime rejection prevents using its zero label
 as evidence that an algorithm ran without timing out. See [diagnostics](host_operations.md#submission-and-runtime-diagnostics).
 
-For C, `cost.retries` under `remaining_to_task_end` predicts additional
+For C, `cost.retries` under `remaining_to_candidate_end` predicts additional
 corrective/retry rounds actually started from this prediction's decision anchor
-through task termination, including later strategy rework. Initial coding,
+through the current candidate window, excluding subsequent independent candidates. Initial coding,
 probes and multiple edits within one round do not add rounds. Continuous formal
 failure → local repair → resubmission counts once. The convention is
 `wm-retry-corrective-rounds/1`; complete host coverage is required for a numeric
@@ -325,3 +325,4 @@ orx contract --payload prediction.json
 ```
 
 Read `status` and `prediction_made` to see whether the payload contains a prediction. A constructed contract reports `contract_only`. See [field definitions and stored payloads](world_model_contract.md).
+

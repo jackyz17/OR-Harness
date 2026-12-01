@@ -326,7 +326,9 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
             "evidence_refs": sorted({r for f in facts for r in f.get("evidence_refs") or []})}
 
 
-def corrective_rounds(actions, records, *, anchor, end):
+def corrective_rounds(actions, records, *, anchor, end, candidate_window=False):
+    def before_end(value):
+        return end is None or (value < end if candidate_window else value <= end)
     # The actual round start, not the report delivery time, defines this
     # window. A late sourced report can complete an earlier closed span.
     facts = collect_facts(actions, records)
@@ -341,7 +343,7 @@ def corrective_rounds(actions, records, *, anchor, end):
             continue
         for correction in fact.get("corrections") or []:
             start = timestamp(correction.get("started_at"))
-            if start is not None and anchor is not None and start >= anchor and (end is None or start <= end):
+            if start is not None and anchor is not None and start >= anchor and before_end(start):
                 if fact.get("confirmed") is not True:
                     gaps.append("correction has an unconfirmed defect/trigger: " + fact["event_id"])
                     continue
@@ -363,7 +365,7 @@ def corrective_rounds(actions, records, *, anchor, end):
     for action in actions:
         if (action.action_type == "execute_strategy" and action.source != "hypothetical"
                 and anchor is not None and action.started_at >= anchor
-                and (end is None or action.started_at <= end)
+                and before_end(action.started_at)
                 and (action.outcome or {}).get("phase") != "association"
                 and (not action.linked_execution_id or action.linked_execution_id not in by_id)):
             gaps.append("formal action has no recoverable receipt: " + action.action_id)
@@ -371,7 +373,7 @@ def corrective_rounds(actions, records, *, anchor, end):
                        and a.linked_execution_id in by_id and a.source != "hypothetical"
                        and (a.outcome or {}).get("phase") != "association"
                        and by_id[a.linked_execution_id].source == "executed"
-                       and (end is None or a.started_at <= end)), key=lambda a: (a.started_at, a.action_id))
+                       and before_end(a.started_at)), key=lambda a: (a.started_at, a.action_id))
     unique, seen = [], set()
     for action in attempts:
         if action.linked_execution_id not in seen:
@@ -390,6 +392,11 @@ def corrective_rounds(actions, records, *, anchor, end):
             and (a.outcome or {}).get("state") == "failed"]
         failed = bool(record.failures) or (record.quality or {}).get("status") in ("error", "timeout") or bool(acceptance_failures)
         if not failed or anchor is None or current.started_at < anchor:
+            continue
+        if candidate_window and previous.started_at < anchor:
+            # A previous candidate failing does not make the next candidate's
+            # initial implementation a retry. Explicit started correction facts
+            # within this window are still counted above.
             continue
         owners = [(f, c) for f, c in repairs if isinstance(c.get("retry_action_id"), str)
                   and targets.get(c["retry_action_id"]) == current.linked_execution_id]

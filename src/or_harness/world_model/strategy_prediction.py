@@ -288,29 +288,30 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "and do not present a narrow probability range as if it bounded one "
     "run. Reporting an interval without a kind leaves the semantics "
     "unstated, and the framework will say so.\n"
-    "- cost: object of the FOUR active remaining-task resource dimensions "
+    "- cost: object of the FOUR active candidate-window resource dimensions "
     "you have evidence for, each a non-negative number: "
     "{remaining_latency_s, output_tokens, tool_calls, retries}. Include ONLY "
     "dimensions you actually predict; an omitted dimension is unknown, never "
     "zero. output_tokens may also be null for unknown; put its reason in "
     "unsupported_fields, outside cost.\n"
-    "  COST SCOPE: all candidates share completion of THIS planning "
-    "decision as the anchor and real task termination as the end. Predict "
-    "the whole system's FUTURE resources to finish the task, not one attempt. "
-    "Exclude this decision's own retrieval, context, prediction and scoring "
-    "costs (sunk); include later Harness planning and rework, but not "
-    "post-task induction or calibration publication.\n"
-    "    * `remaining_latency_s` is wall-clock time after this decision "
-    "completes through task termination, including later Agent work, "
-    "solving, checks, repairs and future Harness calls;\n"
-    "    * `output_tokens` counts future generated tokens of the solving "
-    "Agent AND later world-model calls. Exclude this decision's own "
-    "generation and all input tokens. Raw usage/budget `llm_tokens` means "
-    "input plus output and must not substitute for output_tokens;\n"
-    "    * `tool_calls` counts tool invocations initiated by the solving "
-    "Agent in the same window, including future plan-next invocations once "
-    "each, not their internal functions or model calls;\n"    "    * `retries` is the expected count of additional corrective/retry rounds STARTED "
-    "from this decision anchor until task termination, including later strategy changes. "
+    "  COST SCOPE: all candidates share completion of THIS planning decision "
+    "as the anchor. Predict ONLY the implementation of THIS candidate, "
+    "through its necessary checks, repair, completion or abandonment, stopping "
+    "at the next planning decision's start or actual task termination. "
+    "Do not predict future independent candidates or their planning costs. "
+    "Exclude the current planning call and post-task induction/publication.\n"
+    "    * `remaining_latency_s` is the wall-clock span of this candidate "
+    "implementation, including modelling, solving, checks, repairs and "
+    "failure analysis before the next plan;\n"
+    "    * `output_tokens` counts generated tokens of the solving Agent and "
+    "any independent WM calls within this implementation window. Exclude "
+    "all current/next plan-next generation and input tokens. Raw usage/budget "
+    "`llm_tokens` is input plus output, not output_tokens;\n"
+    "    * `tool_calls` counts solving-Agent tool invocations started within "
+    "this implementation window. Exclude the current and next plan-next; "
+    "do not count their internal functions or model calls;\n"
+    "    * `retries` is the expected count of distinct corrective/retry rounds "
+    "STARTED within THIS candidate implementation, not later independent candidates. "
     "Initial implementation is not a retry. Count actual substantive repair/reimplementation "
     "after a defect, failed execute or failed acceptance, including environment/framework "
     "rework. Do not count ordinary API probes, planned algorithm substeps, successful "
@@ -323,12 +324,12 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "solver-specific preset. Formal execution retry limits remain separate.\n"
     "  DO NOT predict `latency_s` or `solver_runtime_s`: they are "
     "EXECUTION OBSERVATIONS (one attempt's sandbox wall-clock and the "
-    "solver's inner runtime), not remaining-task costs. They are never "
+    "solver's inner runtime), not candidate-window costs. They are never "
     "renamed into `remaining_latency_s`, never added to it, and a new "
     "prediction containing either is rejected as a contract error. Historical "
     "observations of them remain visible only as execution diagnostics. "
-    "Do not mix scopes. When a number does NOT measure the whole remaining "
-    "task, state which scope it measures in `unsupported_fields` — NEVER add "
+    "Do not mix scopes. When a number does NOT measure the whole candidate implementation "
+    "window, state which scope it measures in `unsupported_fields` — NEVER add "
     "a justification inside `cost`. The `cost` object must contain ONLY the "
     "four numeric dimension keys listed above: a key such as `basis` or "
     "`notes` is NOT a dimension and invalidates the WHOLE prediction.\n"
@@ -515,7 +516,7 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "  * global cost residuals are audit diagnostics, never multipliers "
     "or instructions to raise/lower C. Use the `cost_evidence` block: its "
     "`cases` are LOCAL similar historical executions whose reported cost "
-    "covers the SAME remaining task (never one sandbox attempt), each with "
+    "covers the SAME candidate implementation scope (never just one sandbox attempt), each with "
     "whatever of the four dimensions was actually observed and a "
     "`missing_dimensions` list; its `global_cost` block gives the pre-decision "
     "n/p50/p90 per dimension plus prediction-vs-actual error direction and "
@@ -637,10 +638,10 @@ BENEFIT_CONVENTION: Dict[str, Any] = {
 
 #: The COST span every candidate predicts under by default: from the
 #: decision's anchor to the END of the task (see ``COST_SCOPE_CONVENTION``).
-COST_SCOPE_DEFAULT = "remaining_to_task_end"
+COST_SCOPE_DEFAULT = "remaining_to_candidate_end"
 
 #: The SHARED cost scope every candidate of one decision predicts under.
-#: ONE anchor (the decision point) and ONE end (the end of the task), so a
+#: ONE anchor (planning completion) and one candidate-window end rule, so a
 #: candidate cannot silently measure a different span from its peers. C has
 #: exactly FOUR active prediction targets, all covering that remaining span:
 #: remaining latency, generated output tokens, tool calls and future retries.
@@ -650,28 +651,25 @@ COST_SCOPE_DEFAULT = "remaining_to_task_end"
 COST_SCOPE_CONVENTION: Dict[str, Any] = {
     "anchor": "decision_completion",
     "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
-    "end": "end_of_task",
+    "end": "next_plan_start_or_task_termination",
     "prediction_dimensions": list(PREDICTED_COST_DIMENSIONS),
     "primary_dimension": "remaining_latency_s",
     "token_dimension": "output_tokens",
     "remaining_latency_definition": (
-        "wall-clock from decision completion to task termination, including "
-        "later modelling, solving, repair and future Harness calls; current "
-        "planning and post-task publication are excluded"),
-    "token_definition": ("host completion tokens plus subsequent world-model "
-                         "completion tokens, excluding this decision and all input tokens"),
-    "tool_calls_definition": ("solving-Agent tool invocations started after "
-                              "decision completion; later plan-next counts once, "
-                              "not internal functions or model calls"),
+        "wall-clock from planning completion to the next real plan-next start "
+        "or task termination, including current implementation, checks and repairs"),
+    "token_definition": ("host completion tokens plus independent WM completions "
+                         "within this candidate window; exclude planning and input tokens"),
+    "tool_calls_definition": ("solving-Agent tool invocations started within the "
+                              "candidate implementation window; exclude planning boundaries"),
     "retries_convention": {
         "observation_rule_version": RETRIES_FUTURE_VERSION,
-        "baseline": "this prediction decision anchor; normal initial implementation is excluded",
-        "definition": "expected distinct corrective/retry rounds started from decision anchor through task termination, including later strategy rework",
+        "baseline": "this planning completion; initial implementation is excluded",
+        "definition": "expected distinct corrective rounds started within the current candidate window",
         "unit": "expected count; non-negative fractions and zero are valid",
     },
-    "covers": ("the later modelling, coding, tool calls, solving, checking, "
-               "repair and retries until the task ends"),
-    "shared_by": "every candidate of one decision (same anchor, same end)",
+    "covers": "current candidate modelling, coding, solving, checking, repair and failure analysis",
+    "shared_by": "all candidates share the decision anchor and the same end-boundary rule",
     "observation_only_dimensions": {
         "latency_s": ("ONE attempt's sandbox wall-clock; an execution "
                       "observation, NOT a prediction target and never "
@@ -1135,7 +1133,7 @@ def parse_strategy_outcome_payload(
                         "dimension, not an active C prediction target; "
                         "predict only "
                         f"{list(PREDICTED_COST_DIMENSIONS)} "
-                        "(C covers the remaining task, never one sandbox "
+                        "(C covers this candidate implementation, never just one sandbox "
                         "attempt or the solver's inner runtime)")
                 else:
                     problems.append(f"unknown cost dimension {dim!r}")
@@ -1161,10 +1159,10 @@ def parse_strategy_outcome_payload(
                     scope=COST_SCOPE_DEFAULT,
                     prediction_contract=COST_PREDICTION_CONTRACT_VERSION,
                     notes=["predicted by the model under the active "
-                           "four-dimensional remaining-task C contract; the "
+                           "four-dimensional candidate-window C contract; the "
                            "measured mask marks PREDICTED dimensions, not "
                            "observed ones. scope=" + COST_SCOPE_DEFAULT +
-                           " (decision anchor -> end of task): the close-out "
+                           " (planning completion -> next planning start or task termination): the close-out "
                            "observes the SAME span, not one attempt"])
         elif not problems:
             unsupported["cost"] = ("no recognized cost dimension was "

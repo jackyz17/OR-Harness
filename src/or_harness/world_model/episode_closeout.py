@@ -973,7 +973,10 @@ def _declared_cost_scope(prediction: Any) -> str:
     """
     cost = getattr(prediction, "cost", None)
     scope = str(getattr(cost, "scope", "") or "")
-    return scope or "remaining_to_task_end"
+    if scope:
+        return scope
+    from or_harness.world_model.cost_signal import uses_candidate_cost_window
+    return "remaining_to_candidate_end" if uses_candidate_cost_window(prediction) else "remaining_to_task_end"
 
 
 def _decision_anchor(harness, prediction,
@@ -1005,7 +1008,11 @@ def _decision_anchor(harness, prediction,
     if uses_system_cost_window(prediction):
         decision = harness.actions.get(str(decision_id)) if decision_id else None
         if (decision is not None and decision.ended_at is not None
-                and decision.status != "running"):
+                and decision.status != "running" and decision.source != "hypothetical"
+                and decision.action_type == "select_strategy"
+                and (decision.params or {}).get("kind") == "plan_next"
+                and str(decision.task_id) == str(prediction.candidate.task_id)
+                and str(decision.episode_id or "") == str(prediction.candidate.episode_id or "")):
             return float(decision.ended_at), "decision_action_completion"
         return None, "missing_decision_completion"
     if decision_id:
@@ -1039,6 +1046,29 @@ def _cost_scope_records(harness, prediction, action, bound_records,
     itself is decided by completeness in the evaluation layer, so an
     unobservable span never fabricates a number.
     """
+    if cost_scope == "remaining_to_candidate_end":
+        anchor, _ = _decision_anchor(harness, prediction, action)
+        cutoff = _closeout_created_at(harness, candidate.task_id, candidate.episode_id)
+        end, _ = _candidate_cost_end(harness, prediction, anchor, cutoff)
+        if anchor is None or end is None:
+            return [], "candidate implementation window boundary is unknown"
+        decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
+        kept = []
+        for record in _episode_executions(harness, candidate.task_id, candidate.episode_id):
+            receipt = _action_for_execution(harness, record)
+            if receipt is None or receipt.started_at is None or receipt.ended_at is None:
+                continue
+            owner = (receipt.params or {}).get("decision_action_id")
+            if owner is not None and owner != decision_id:
+                continue
+            choice_id = (receipt.params or {}).get("decision_choice_action_id")
+            if choice_id:
+                choice = harness.actions.get(choice_id)
+                if choice is None or choice.parent_action_id != decision_id:
+                    continue
+            if anchor <= receipt.started_at < end and receipt.ended_at <= end:
+                kept.append(record)
+        return kept, "candidate implementation window: planning completion to next planning start or task termination"
     if cost_scope == "attempt":
         return list(bound_records), (
             "cost scope 'attempt': the bound action's own execution only")
@@ -1205,6 +1235,35 @@ def _task_end_boundary(harness, task_id: str, episode_id: Optional[str],
     return None, "no_end_boundary"
 
 
+def _candidate_cost_end(harness, prediction, anchor, cutoff):
+    """The first real next planning start, or the real task termination.
+
+    Do not use a choice receipt, strategy_id, last execution end or closeout
+    time as a substitute. A started failed/running next plan ends the old
+    implementation just as a completed plan does.
+    """
+    if anchor is None:
+        return None, "missing_decision_completion"
+    candidate = prediction.candidate
+    decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
+    task_end, basis = _task_end_boundary(
+        harness, candidate.task_id, candidate.episode_id, anchor, cutoff)
+    if basis != "finish_task":
+        task_end = None
+    starts = [float(a.started_at) for a in harness.actions.query(task_id=candidate.task_id)
+              if str(a.episode_id or "") == str(candidate.episode_id or "")
+              and a.source != "hypothetical" and a.action_type == "select_strategy"
+              and (a.params or {}).get("kind") == "plan_next"
+              and a.action_id != decision_id and a.started_at is not None
+              and a.started_at >= anchor
+              and (cutoff is None or a.started_at <= cutoff)]
+    if starts and (task_end is None or min(starts) <= task_end):
+        return min(starts), "next_plan_start"
+    if task_end is not None:
+        return task_end, "finish_task"
+    return None, "candidate_end_unknown"
+
+
 def _observe_remaining_latency(summary, harness, prediction, anchor_action,
                                cost_records, cost_scope,
                                *, episode_id: Optional[str] = None,
@@ -1222,12 +1281,16 @@ def _observe_remaining_latency(summary, harness, prediction, anchor_action,
     ``attempt``/``strategy_window`` cost does not claim the remaining span,
     so no ``remaining_latency_s`` is invented for it.
     """
-    if cost_scope != "remaining_to_task_end":
+    if cost_scope not in ("remaining_to_task_end", "remaining_to_candidate_end"):
         return
     anchor, anchor_basis = _decision_anchor(harness, prediction, anchor_action)
-    end, end_basis = _task_end_boundary(
-        harness, prediction.candidate.task_id, episode_id,
-        anchor, closeout_created_at)
+    candidate_window = cost_scope == "remaining_to_candidate_end"
+    if candidate_window:
+        end, end_basis = _candidate_cost_end(harness, prediction, anchor, closeout_created_at)
+    else:
+        end, end_basis = _task_end_boundary(
+            harness, prediction.candidate.task_id, episode_id,
+            anchor, closeout_created_at)
     # An EXPLICITLY MEASURED ``remaining_latency_s`` on the records is the
     # operator's own measurement of the whole span; it takes precedence over
     # the timestamp-derived span, which is a FALLBACK used only when no
@@ -1271,12 +1334,12 @@ def _observe_remaining_latency(summary, harness, prediction, anchor_action,
         }
         return
     span = max(0.0, float(end) - float(anchor))
-    complete = end_basis == "finish_task"
+    complete = end_basis in ("finish_task", "next_plan_start")
     summary.cost["remaining_latency_s"] = {
         "total": None,
         "comparable": {
             "value": round(span, 6),
-            "basis": (f"measured from the decision anchor to the task end "
+            "basis": (f"measured from the decision anchor to the declared window end "
                       f"({end_basis}): a single real remaining span, never "
                       "a sum"),
             "is_sum": False},
@@ -1286,7 +1349,8 @@ def _observe_remaining_latency(summary, harness, prediction, anchor_action,
         "eligibility": "evaluable",
         # A boundary that is not an explicit task-termination event is a
         # LOWER BOUND: the span may be longer. Reported, never dressed up.
-        "boundary_is_task_end": complete,
+        "boundary_is_task_end": end_basis == "finish_task",
+        "boundary_is_candidate_end": candidate_window and complete,
         "observed_from": {"source": "action timestamps",
                           "anchor_basis": anchor_basis,
                           "end_basis": end_basis},
@@ -1403,8 +1467,92 @@ def _annotate_budget_comparability(harness, prediction, summary) -> None:
         }
 
 
+def _observe_declared_cost(summary, harness, prediction, action, records, *, closed_through=None):
+    """Observe the prediction's declared cost scope, independent of G/R."""
+    candidate = prediction.candidate
+    cost_scope = _declared_cost_scope(prediction)
+    cost_records, scope_note = _cost_scope_records(
+        harness, prediction, action, records, candidate, cost_scope)
+    in_scope_costs = [r.cost for r in cost_records]
+    summary.cost = _aggregate_costs(in_scope_costs, cost_records)
+    summary.cost["scope"] = cost_scope
+    summary.cost["scope_note"] = scope_note
+    summary.cost_records = [r.execution_id for r in cost_records]
+    # The declared wall-clock span is measured from real action boundaries. This is the observation the primary
+    # latency dimension needs: without it a model could predict ten minutes
+    # as thirty seconds and never see an error. It is a SINGLE span, never
+    # a sum; the end is an explicit task-termination event when one exists
+    # (else a flagged lower bound), and it is left UNKNOWN (with a reason)
+    # when a real boundary is missing — the framework never downgrades to
+    # the script-execution cost, and never treats "the close-out ran" as the
+    # task end.
+    closeout_created_at = _closeout_created_at(harness, candidate.task_id,
+                                               candidate.episode_id)
+    if closeout_created_at is None:
+        closeout_created_at = closed_through
+    _observe_remaining_latency(summary, harness, prediction, action,
+                               cost_records, cost_scope,
+                               episode_id=candidate.episode_id,
+                               closeout_created_at=closeout_created_at)
+    from or_harness.world_model.cost_signal import observe_cost_window
+    from or_harness.world_model.cost_signal import retries_convention
+    from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION
+    anchor, _ = _decision_anchor(harness, prediction, action)
+    if cost_scope == "remaining_to_candidate_end":
+        end, end_basis = _candidate_cost_end(harness, prediction, anchor, closeout_created_at)
+    else:
+        end, end_basis = _task_end_boundary(harness, candidate.task_id,
+            candidate.episode_id, anchor, closeout_created_at)
+    cost_actions = [a for a in harness.actions.query(task_id=candidate.task_id)
+                    if str(a.episode_id or "") == str(candidate.episode_id or "")]
+    retry_records = []
+    for execution_id in {a.linked_execution_id for a in cost_actions if a.linked_execution_id}:
+        record = harness.bank.get_pending(execution_id) or harness.bank.get(execution_id)
+        if record is not None and record.source == 'executed':
+            retry_records.append(record)
+    observe_cost_window(summary, prediction, cost_actions, cost_records,
+        anchor=anchor, anchor_id=(prediction.trace.model_info or {}).get("decision_action_id"),
+        end=end, end_basis=end_basis, cutoff=closeout_created_at,
+        bound_action=action, terminated_at=(end if end_basis in ('finish_task', 'next_plan_start') else
+            None if retries_convention(prediction) == RETRIES_FUTURE_VERSION else closeout_created_at or closed_through),
+        retry_records=retry_records,
+        wm_predictions=harness.strategy_predictions.query(task_id=candidate.task_id,
+            episode_id=candidate.episode_id, exact_episode=True))
+    return closeout_created_at
+
+
+def _selected_implementation_without_execution(harness, prediction, *, cutoff=None):
+    """A real selected, actually implemented candidate may have C without G.
+
+    A choice alone is not implementation evidence. Use the existing sourced
+    implementation window; do not synthesize an execution or a risk label.
+    """
+    from or_harness.world_model.cost_signal import uses_candidate_cost_window
+    from or_harness.world_model.implementation_facts import (
+        episode_actions, episode_execution_records, implementation_window,
+    )
+    if not uses_candidate_cost_window(prediction):
+        return None
+    candidate = prediction.candidate
+    actions = episode_actions(harness, candidate.task_id, candidate.episode_id)
+    records = episode_execution_records(harness, actions)
+    fact = implementation_window(prediction, actions, records, cutoff=cutoff)
+    if not fact.get("implemented") or not fact.get("selection_action_id"):
+        return None
+    choice = next((a for a in actions if a.action_id == fact["selection_action_id"]), None)
+    if choice is None or choice.status != "completed":
+        return None
+    decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
+    decision = next((a for a in actions if a.action_id == decision_id), None)
+    if (decision is None or decision.source == "hypothetical"
+            or choice.parent_action_id != decision_id
+            or (decision.outcome or {}).get("selected_prediction_id") != prediction.prediction_id):
+        return None
+    return choice
+
+
 def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealOutcomeSummary:
-    """Build the real-outcome summary of ONE bound prediction.
+    """Build the real-outcome summary of ONE bound or implemented selected prediction.
 
     ``prediction`` is a :class:`~or_harness.world_model.contracts
     .StrategyOutcomePrediction` that has been bound to a real action
@@ -1450,6 +1598,20 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
         }
     summary.notes.extend(summary.attribution.get("notes") or [])
     if action_id is None:
+        cutoff = _closeout_created_at(harness, candidate.task_id, candidate.episode_id)
+        if cutoff is None:
+            cutoff = closed_through
+        selection = _selected_implementation_without_execution(harness, prediction, cutoff=cutoff)
+        if selection is not None:
+            summary.action_id = selection.action_id
+            summary.scope_status = "completed"
+            _observe_declared_cost(summary, harness, prediction, selection, [],
+                                   closed_through=cutoff)
+            summary.cost.setdefault("window", {})["selection_action_id"] = selection.action_id
+            summary.eligibility["benefit"] = {
+                "eligibility": "unobserved", "reason": "no bound executable result"}
+            summary.notes.append("actual selected implementation; cost only, no fabricated execution or G/R outcome")
+            return summary
         summary.eligibility["scope"] = {
             "eligibility": "missing",
             "reason": "the prediction was never bound to a real action: "
@@ -1780,63 +1942,8 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
             "reason": "the prediction carried no benefit to observe against",
         }
 
-    # -- cost observations ------------------------------------------------
-    # The observation span follows the prediction's DECLARED cost scope, so
-    # a predicted span is compared against the SAME real span:
-    #
-    # - ``remaining_to_task_end`` (the default): the cost from the
-    #   prediction's anchor to the END of the episode. A predicted total of
-    #   300 tokens is compared against the WHOLE remaining spend (the failed
-    #   first attempt PLUS the repaired retry), never the first attempt
-    #   alone. Overlapping ranges are never summed: cumulative dimensions
-    #   sum the in-episode executions ONCE each, and a wall-clock span uses
-    #   a single explicit measurement.
-    # - ``attempt``: the bound action's own execution.
-    # - ``strategy_window``: the declared selection round's window.
-    cost_scope = _declared_cost_scope(prediction)
-    cost_records, scope_note = _cost_scope_records(
-        harness, prediction, action, records, candidate, cost_scope)
-    in_scope_costs = [r.cost for r in cost_records]
-    summary.cost = _aggregate_costs(in_scope_costs, cost_records)
-    summary.cost["scope"] = cost_scope
-    summary.cost["scope_note"] = scope_note
-    summary.cost_records = [r.execution_id for r in cost_records]
-    # The REMAINING wall-clock span (anchor -> REAL task end), MEASURED from
-    # real timestamps when they exist. This is the observation the primary
-    # latency dimension needs: without it a model could predict ten minutes
-    # as thirty seconds and never see an error. It is a SINGLE span, never
-    # a sum; the end is an explicit task-termination event when one exists
-    # (else a flagged lower bound), and it is left UNKNOWN (with a reason)
-    # when a real boundary is missing — the framework never downgrades to
-    # the script-execution cost, and never treats "the close-out ran" as the
-    # task end.
-    closeout_created_at = _closeout_created_at(harness, candidate.task_id,
-                                               candidate.episode_id)
-    _observe_remaining_latency(summary, harness, prediction, action,
-                               cost_records, cost_scope,
-                               episode_id=candidate.episode_id,
-                               closeout_created_at=closeout_created_at)
-    from or_harness.world_model.cost_signal import observe_cost_window
-    from or_harness.world_model.cost_signal import retries_convention
-    from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION
-    anchor, _ = _decision_anchor(harness, prediction, action)
-    end, end_basis = _task_end_boundary(harness, candidate.task_id,
-        candidate.episode_id, anchor, closeout_created_at)
-    cost_actions = [a for a in harness.actions.query(task_id=candidate.task_id)
-                    if str(a.episode_id or "") == str(candidate.episode_id or "")]
-    retry_records = []
-    for execution_id in {a.linked_execution_id for a in cost_actions if a.linked_execution_id}:
-        record = harness.bank.get_pending(execution_id) or harness.bank.get(execution_id)
-        if record is not None:
-            retry_records.append(record)
-    observe_cost_window(summary, prediction, cost_actions, cost_records,
-        anchor=anchor, anchor_id=(prediction.trace.model_info or {}).get("decision_action_id"),
-        end=end, end_basis=end_basis, cutoff=closeout_created_at,
-        bound_action=action, terminated_at=(end if end_basis=='finish_task' else
-            None if retries_convention(prediction) == RETRIES_FUTURE_VERSION else closeout_created_at or closed_through),
-        retry_records=retry_records,
-        wm_predictions=harness.strategy_predictions.query(task_id=candidate.task_id,
-            episode_id=candidate.episode_id, exact_episode=True))
+    closeout_created_at = _observe_declared_cost(summary, harness, prediction, action, records,
+                                                 closed_through=closed_through)
     # Auxiliary overhead: the OTHER actions of the same episode (model /
     # verify / select_strategy / other executions) — real spend, reported,
     # never folded into the predicted scope's comparison.
@@ -3458,7 +3565,9 @@ def close_episode(harness, task_id: str, episode_id: Optional[str], *,
     evaluations: List[StrategyPredictionEvaluation] = []
     for prediction in harness.strategy_predictions.query(
             task_id=task_id, episode_id=episode_id,exact_episode=True):
-        if not prediction.trace.model_info.get("bound_action_id"):
+        if (not prediction.trace.model_info.get("bound_action_id")
+                and _selected_implementation_without_execution(
+                    harness, prediction, cutoff=closeout.created_at) is None):
             continue
         summary = summarize_real_outcome(harness, prediction, closed_through=closeout.created_at)
         evaluation = evaluate_strategy_prediction(prediction, summary)
@@ -4229,8 +4338,9 @@ def build_calibration_summary(harness, *,
                 group["benefit_signed_errors"].append(
                     float(benefit["signed_error"]))
         cost = evaluation.cost or {}
-        current_cost = ((cost.get("observed_fact") or {}).get("observation_rule_version")
-                        == COST_OBSERVATION_VERSION)
+        fact = cost.get("observed_fact") or {}
+        current_cost = (fact.get("observation_rule_version") == COST_OBSERVATION_VERSION
+                        and (fact.get("conditions") or {}).get("scope") == "remaining_to_candidate_end")
         for dim, entry in ((cost.get("per_dim") or {}) if current_cost else {}).items():
             group["cost_episodes"].setdefault(dim, set()).add(episode_key)
             if entry.get("abs_error") is not None:
@@ -4844,7 +4954,8 @@ def _live_evaluation(harness, stored: StrategyPredictionEvaluation
         # The prediction itself is gone (archived, or from a build that
         # stored no prediction): the stored evaluation stands as history.
         return stored, None
-    if not prediction.trace.model_info.get("bound_action_id"):
+    if (not prediction.trace.model_info.get("bound_action_id")
+            and not ((stored.cost or {}).get("observed_fact") or {}).get("window", {}).get("selection_action_id")):
         return stored, None
     # A WINDOW-EVICTED fact is not a correction. When the raw executions a
     # stored evaluation compared have left the Evidence Bank through the
@@ -6398,10 +6509,13 @@ def _paired_feedback_row(evaluation, prediction) -> Optional[Dict[str, Any]]:
         return None
     info = prediction.trace.model_info or {}
     bound_action_id = info.get("bound_action_id")
-    if not bound_action_id:
-        return None
     benefit = evaluation.benefit or {}
     cost = evaluation.cost or {}
+    if not bound_action_id:
+        fact = cost.get("observed_fact") or {}
+        bound_action_id = (fact.get("window") or {}).get("selection_action_id")
+        if not bound_action_id or not fact.get("values"):
+            return None
     row: Dict[str, Any] = {
         "evaluation_id": evaluation.evaluation_id,
         "prediction_id": evaluation.prediction_id,
