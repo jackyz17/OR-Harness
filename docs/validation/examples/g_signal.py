@@ -1,6 +1,6 @@
 """Isolated executable G demonstration; no remote provider or solver package.
 
-PYTHONPATH=src python references/examples/g_signal.py > /tmp/g-request.json
+PYTHONPATH=src python docs/validation/examples/g_signal.py > /tmp/g-request.json
 The JSON is an excerpt of a request actually delivered to the stub provider.
 """
 

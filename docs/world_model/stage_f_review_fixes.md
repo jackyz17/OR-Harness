@@ -192,7 +192,7 @@ work:
 | Check | Result |
 |---|---|
 | `test_stage_f_selfcheck_induction` | **38 / 38 OK** |
-| `references/examples/_check_docs.py` | OK (flags, symbols, links, result keys) |
+| `docs/validation/examples/_check_docs.py` | OK (flags, symbols, links, result keys) |
 
 Unchanged suites were not run. Known pre-existing failures from the previous
 round are unchanged by this round (no production code path changed):

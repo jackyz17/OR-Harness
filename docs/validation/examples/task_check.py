@@ -34,7 +34,7 @@ This fixture proves the PROCESS is correct. It does NOT prove the model
 represents the task (only a declared check does that, and only within its
 declared scope).
 
-    PYTHONPATH=src python3 references/examples/task_check.py
+    PYTHONPATH=src python3 docs/validation/examples/task_check.py
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402

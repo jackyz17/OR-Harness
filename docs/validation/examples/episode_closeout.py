@@ -33,7 +33,7 @@ This fixture proves the PROCESS is correct. It does NOT prove the
 prediction model is accurate, and it does NOT prove the harness's
 capability improved: one closed episode is one sample.
 
-    PYTHONPATH=src python3 references/examples/episode_closeout.py
+    PYTHONPATH=src python3 docs/validation/examples/episode_closeout.py
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402

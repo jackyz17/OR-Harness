@@ -2,7 +2,7 @@
 
 Run from the repo root:
 
-    PYTHONPATH=src python3 references/examples/_check_docs.py
+    PYTHONPATH=src python3 docs/validation/examples/_check_docs.py
 
 It fails (non-zero exit) when a documented flag does not exist in the real
 parser, or when a documented import is not importable. This is the guard
@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.cli import build_parser  # noqa: E402
@@ -23,29 +23,29 @@ from or_harness.cli import build_parser  # noqa: E402
 #: development history and must only name commands that really exist.
 AGENT_FACING_DOCS = [
     "SKILL.md", "README.md", "README_zh.md",
-    "references/commands.md", "references/concepts.md",
+    "references/commands.md", "docs/concepts.md",
     "references/induction.md", "references/modeling.md",
     "references/self_check.md",
     "references/world_model_contract.md",
     "references/strategy_outcome.md",
-    "references/episode_closeout.md", "references/snapshot_lifecycle.md",
+    "references/episode_closeout.md", "docs/world_model/snapshot_lifecycle.md",
 ]
 
 #: Runnable examples the docs may point at. They are scripts, not prose, so
 #: they are checked for EXISTENCE and (by the test suite) for running clean.
 DOCUMENTED_EXAMPLES = [
-    "references/examples/no_catalog.py",
-    "references/examples/task_check.py",
-    "references/examples/episode_closeout.py",
-    "references/examples/strategy_outcome.py",
-    "references/examples/prediction_context.py",
-    "references/examples/contract_roundtrip.py",
-    "references/examples/method_evidence.py",
-    "references/examples/linkage_attribution.py",
-    "references/examples/usage_accounting.py",
-    "references/examples/capability_gain.py",
-    "references/examples/capability_followup.py",
-    "references/examples/end_to_end.py", "references/examples/unified_solving.py",
+    "docs/validation/examples/no_catalog.py",
+    "docs/validation/examples/task_check.py",
+    "docs/validation/examples/episode_closeout.py",
+    "docs/validation/examples/strategy_outcome.py",
+    "docs/validation/examples/prediction_context.py",
+    "docs/validation/examples/contract_roundtrip.py",
+    "docs/validation/examples/method_evidence.py",
+    "docs/validation/examples/linkage_attribution.py",
+    "docs/validation/examples/usage_accounting.py",
+    "docs/validation/examples/capability_gain.py",
+    "docs/validation/examples/capability_followup.py",
+    "docs/validation/examples/end_to_end.py", "docs/validation/examples/unified_solving.py",
     "docs/validation/run_review_eight_demo.py",
 ]
 

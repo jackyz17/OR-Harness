@@ -28,7 +28,7 @@ It uses an explicit fixed predictor, no live service/network/API key, and the
 deterministic offline hashing backend. Its manual-library audit is separate
 from the normal frozen H+ workflow in unified_solving.py.
 
-    PYTHONPATH=src python3 references/examples/method_evidence.py
+    PYTHONPATH=src python3 docs/validation/examples/method_evidence.py
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402

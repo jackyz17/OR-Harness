@@ -1,7 +1,7 @@
 """Real CLI workflow with an explicitly scripted, local world-model provider.
 
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode single
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode multi
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode single
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode multi
 
 Each run uses a new isolated home, scores before execution, checks the original
 integer task, records the attempt and settles its frozen H+ job. The second task
@@ -20,7 +20,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 METHOD = {"name": "lower endpoint enumeration", "steps": [
     "Enumerate nonnegative integer Y; fixed Y has 2Y+130 <= X <= 641-Y.",

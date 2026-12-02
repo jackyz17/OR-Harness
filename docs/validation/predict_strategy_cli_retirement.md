@@ -49,7 +49,7 @@ PYTHONPATH=src:tests/harness python3 -m unittest -q \
   test_documented_result_keys test_end_to_end_cli test_candidate_normalization \
   test_command_surface test_snapshot_lifecycle
 PYTHONPATH=src:tests/harness python3 -m unittest discover -s tests/harness -q
-PYTHONPATH=src python3 references/examples/_check_docs.py
+PYTHONPATH=src python3 docs/validation/examples/_check_docs.py
 python3 -m compileall -q src tests/harness references/examples
 ```
 
@@ -75,8 +75,8 @@ python3 -m compileall -q src tests/harness references/examples
 
 - `SKILL.md`、`README.md`、`README_zh.md`
 - `references/commands.md`、`references/strategy_outcome.md`
-- `references/prediction_context.md`、`references/snapshot_lifecycle.md`
-- `references/examples/linkage_attribution.py`（示例说明）
-- `references/examples/_check_docs.py`、`references/examples/_result_keys.py`
+- `references/prediction_context.md`、`docs/world_model/snapshot_lifecycle.md`
+- `docs/validation/examples/linkage_attribution.py`（示例说明）
+- `docs/validation/examples/_check_docs.py`、`docs/validation/examples/_result_keys.py`
 - `docs/validation/hplus_binary.md`、`docs/validation/unified_solving.md`（操作指引）
 - 本报告 `docs/validation/predict_strategy_cli_retirement.md`

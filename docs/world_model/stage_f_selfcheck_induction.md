@@ -155,7 +155,7 @@ Key additions:
   `insufficient_evidence`, including what each receipt looks like and why a
   no-write result is a completed review.
 
-`SKILL.md` §5, `references/concepts.md`,
+`SKILL.md` §5, `docs/concepts.md`,
 `references/world_model_contract.md` and `references/episode_closeout.md` were
 aligned with the same standard; the receipt/feedback semantics are unchanged.
 
@@ -192,10 +192,10 @@ Modified:
 - `references/induction.md` — increment definition and non-triggers, cold-start
   nuance, review decisions, hypothesis/result separation, durable knowledge
   boundary, verification-claim matching, worked flows.
-- `references/concepts.md`, `references/world_model_contract.md`,
+- `docs/concepts.md`, `references/world_model_contract.md`,
   `references/episode_closeout.md` — aligned H+ definition, review outcome and
   self-check/verification wording.
-- `README.md`, `README_zh.md`, `references/examples/_check_docs.py` — reference
+- `README.md`, `README_zh.md`, `docs/validation/examples/_check_docs.py` — reference
   map and agent-facing doc list include `self_check.md`.
 - `tests/harness/test_history_feedback_budget.py` — the end-to-end
   history-first fixture budget moved from 26,000 to 28,000 tokens (the system
@@ -229,7 +229,7 @@ Targeted regression run from the repo root with
 | `test_numbered_entries` + `test_r_technical` + `test_documented_result_keys` + `test_command_surface` | 175 ran; 171 OK, 4 pre-existing failures/errors on the clean base `c387cae` (verified in a separate worktree) |
 | `test_prediction_context` | 105 / 105 OK |
 | `test_strategy_outcome` + `test_stage_e_history_retrieval` | 108 / 108 OK |
-| `references/examples/_check_docs.py` | OK (flags, symbols, links, result keys; includes `self_check.md`) |
+| `docs/validation/examples/_check_docs.py` | OK (flags, symbols, links, result keys; includes `self_check.md`) |
 | `test_world_model_contract.TestDocumentationMatchesCode` | 2 / 2 OK |
 | `python -m py_compile` on the edited module | OK |
 

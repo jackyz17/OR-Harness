@@ -2,7 +2,7 @@
 
 审查基线：`main@00e19df6b8c68ea4eae5ac3c877334421aad430c`。
 验收日期：2026-11-12。结构化结果见 [induction_memory_v2.json](induction_memory_v2.json)，
-可重跑的完整示例见 [versioned_induction.py](../../references/examples/versioned_induction.py)。
+可重跑的完整示例见 [versioned_induction.py](examples/versioned_induction.py)。
 
 ## 工作树和实测来源
 
@@ -42,7 +42,7 @@ orx inspect --bank strategic --entry 1 --rule-version candidate
 可直接重跑的验收不需要手填证据 ID：
 
 ```bash
-PYTHONPATH=src python references/examples/versioned_induction.py \
+PYTHONPATH=src python docs/validation/examples/versioned_induction.py \
   --home /tmp/or-induction-new-empty-home --mass \
   --report /tmp/or-induction-report.json
 ```
@@ -155,3 +155,31 @@ PYTHONPATH=src:tests/harness python -m unittest discover -s tests/harness
 说明及示例：`SKILL.md`、`README.md`；
 `references/{commands,concepts,episode_closeout,induction,prediction_context,world_model_contract}.md`；
 `references/examples/{no_catalog,versioned_induction}.py`；本报告与对应 JSON。
+
+
+## Advanced induction compatibility interface
+
+### Legacy advanced interface
+
+`--relation` and `--review` remain accepted for compatibility and advanced
+operations that the compact interface deliberately does not expose, such as
+merge and explicit assertion audits. Do not combine them with `--submission`
+in one call.
+
+```bash
+orx induce --induction-id J \
+  --relation '{"when":"...","do":"...","expect":"...","evidence":["EX"],
+               "publication":{"state":"candidate","reason":"..."}}' \
+  --review '{"outcome":"new_rule",
+             "comparison":{"sufficient":true,"substantive":true,
+                           "basis":"derivation","source":"...",
+                           "assessment":"...","evidence_refs":["EX"]}}'
+```
+
+The legacy spelling uses `review.outcome` instead of `result`, separate
+`relation.evidence` and `comparison.evidence_refs`, and explicit
+`sufficient`/`substantive` booleans. Those are exactly the fields the compact
+interface translates; use one interface consistently. For merge use
+`operation:"merge"` with `merge_entry_ids` and `merge_reason`; for assertion
+audits use `--verify` or an embedded `check`. Existing-entry use and utility
+judgements still use `--attribute-effect` (no compact equivalent).

@@ -152,3 +152,56 @@ finally:
 - C/R 辅助未证明提升，默认关闭；Wilson 的相关样本限制仍在。
 - 顺序 attempt 有继承、剩余工作等混杂因素，视图不建立因果归因；缺前序、身份、已发布事实或存活证据时会缺席。
 - 原 main 中的既有测试失败尚未修复，明细随报告交付；正式实验应由研发侧评估后决定启动。
+
+
+## Planning protocol and optional material configuration reference
+
+`plan-next` freezes one shared context, selects G/C/R history for each candidate,
+and makes one joint provider call, including when only one is proposed. The
+response echoes framework candidate IDs and full identity digests; order is
+irrelevant. Missing, duplicate, unknown or mismatched identities invalidate the
+whole response. Each candidate retains its own prediction ID, score and H+.
+Stable utility ties preserve proposal order; proposal order can still influence
+the model's forecasts and must be tested experimentally.
+
+Shared background is sent once. Candidate `prediction_context` blocks overlay
+candidate-specific evidence and calibration. Request-local `history_ref` values
+resolve into `shared_history`; equality requires the same signal and full fact
+content, including observation windows. References are pruned with their last
+use and never enter the evidence bank. `trace.model_info.request_size` reports
+selection/delivery counts, deduplication, trimming and output reservation.
+
+`OR_HARNESS_WM_PREDICTION_MODE=independent` retains separate calls for controlled
+ablation. Default `joint` has no automatic retry. Setting
+`OR_HARNESS_WM_INDEPENDENT_FALLBACK=1` permits one explicitly audited independent
+decision after joint failure, only when the remaining call budget covers the
+complete candidate set. Time/declared-budget gates still apply; incomplete
+fallbacks authorize no execution. Failed calls remain charged. Normal runs
+execute one prediction mode only.
+
+One `wm_call_id` links joint candidate records. Only
+`call_cost_owner_prediction_id` carries the full real usage/cost receipt; other
+records do not allocate tokens. The decision ledger charges that receipt once.
+Missing usage remains unknown. Current planning spend stays outside candidate C.
+
+`OR_HARNESS_WM_NUMERICAL_ANCHORS=1` independently enables experimental C/R
+auxiliary material (default off, in either prediction mode). C reports
+descriptive means of distinct, complete displayed candidate windows, separated
+by comparability. These means are work anchors rather than automatic forecasts;
+budget trimming recomputes them. R adds nominal 95% Wilson intervals to existing
+published known-label counts. Unknown labels stay excluded, existing support
+warnings remain, and correlated windows can make nominal precision optimistic.
+Intervals concern the historical event probability, not one execution or a
+guaranteed candidate range. Final point predictions and U are unchanged.
+
+`OR_HARNESS_WM_ATTEMPT_CHANGES=1` separately enables request-only sequential
+attempt views (default off). `OR_HARNESS_WM_MAX_ATTEMPT_CHANGES` defaults to 3.
+Sources must be frozen published observation rows, in the same live closed
+episode and task version, with adjacent completed real actions and retained
+execution evidence. Current-task facts continue through solving state.
+Existing explicit correction links retain their original implementation view.
+The extra view reports supported changes and subsequent observations, leaving
+cause and inherited work unknown. It establishes no controlled solver effect
+or intrinsic cost advantage. Its compact groups share the existing history
+budget and are sent once in joint mode; no view body or adjacency link is
+stored, and evidence expiry is never delayed.

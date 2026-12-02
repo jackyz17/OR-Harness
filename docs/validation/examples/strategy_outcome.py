@@ -17,7 +17,7 @@ offline hashing backend is injected). It demonstrates, in order:
    payload — each honest and distinguishable;
 5. the explicit-CIR context reuse path end to end.
 
-    PYTHONPATH=src python3 references/examples/strategy_outcome.py
+    PYTHONPATH=src python3 docs/validation/examples/strategy_outcome.py
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402

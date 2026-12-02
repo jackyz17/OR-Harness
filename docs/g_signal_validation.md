@@ -28,7 +28,7 @@
 
 ## 实际 provider 请求片段
 
-运行 `PYTHONPATH=src python references/examples/g_signal.py`：在临时库里走正常 predict → execute → record → check-task → close-episode，三次尝试分别产生 0、1、未知。以下从实际交给替身 provider 的下一次请求摘取字段，原值保留；长证据引用与完整反馈见 [g_signal_provider_request.json](g_signal_provider_request.json)。示例数值用于验证通路，不代表模型预测质量。
+运行 `PYTHONPATH=src python docs/validation/examples/g_signal.py`：在临时库里走正常 predict → execute → record → check-task → close-episode，三次尝试分别产生 0、1、未知。以下从实际交给替身 provider 的下一次请求摘取字段，原值保留；长证据引用与完整反馈见 [g_signal_provider_request.json](g_signal_provider_request.json)。示例数值用于验证通路，不代表模型预测质量。
 
 ```json
 {
@@ -88,7 +88,7 @@
 - 完整回归：`PYTHONPATH=src:tests/harness python -m unittest discover -s tests/harness`，**1730/1730 通过**（126.976 秒），日志 `/tmp/g-all-current.log`。
 - 新 G 回归：`test_strategy_outcome.TestFaithfulGContract`、`test_wm_calibration_loop.TestFaithfulGObservations`、`test_calibration_v2.TestConditionalGFeedback`，**20/20 通过**（5.332 秒），日志 `/tmp/g-20-final.log`。
 - G 及发布性能专项：上述相关案例和 `test_r22_publish_performance`，**29/29 通过**；完整回归也覆盖这些检查。
-- 文档检查：`python references/examples/_check_docs.py` 通过；改动文档链接逐一检查通过。
+- 文档检查：`python docs/validation/examples/_check_docs.py` 通过；改动文档链接逐一检查通过。
 - `python -m compileall -q src tests/harness references/examples` 通过；新隔离示例正常退出并生成实际 provider 请求片段。
 
 HTTP 替身只监听本机；检查、求解和示例均使用临时工作区/隔离库。项目数据目录未参与验证。
@@ -147,7 +147,38 @@ HTTP 替身只监听本机；检查、求解和示例均使用临时工作区/�
 - [references/episode_closeout.md](../references/episode_closeout.md)
 - [references/strategy_outcome.md](../references/strategy_outcome.md)
 - [references/commands.md](../references/commands.md)
-- [references/examples/g_signal.py](../references/examples/g_signal.py)
+- [docs/validation/examples/g_signal.py](validation/examples/g_signal.py)
 - [SKILL.md](../SKILL.md)
 - [docs/g_signal_provider_request.json](../docs/g_signal_provider_request.json)
 - [docs/g_signal_validation.md](../docs/g_signal_validation.md)
+
+
+## Final check revisions and runner integration
+
+### Final check revisions and external runners
+
+Each `check-task` call creates a new revision. G assessment is bound to that revision's action and signature; it is not automatically inherited. If facts, acceptance basis or evidence really change, submit the matching assessment with the new check or leave G Unknown. Do not add a plain recheck after a valid attributed check on unchanged evidence.
+
+The framework's `execute` and `record` do not call `check_task_result` or `close_episode` for the agent. The repository's `experiments.hplus.run_comparison` is a synthetic callback runner: its `attempt` callback must finish checks and any sourced G attribution before returning; the runner then records and closes. It is not the external build6 Stage 2/3 Runner.
+
+An external Runner must let the solving agent finish the final attributed check before automatic record/closeout, avoid a cleanup recheck that replaces that revision, and retain the returned execution/check action IDs and `g_assessment_ref` for audit. Inspect the first stored Evaluation before any rebuild when auditing normal G generation. Unknown may close normally. Keep live rederivation for genuinely late evidence, reference-conflict resolutions and historical corrections, not as the standard submission order. No extra model call, automatic attribution inheritance or closeout gate is needed.
+
+
+## Calibration statistics and support thresholds
+
+## 5. The experience calibration summary
+
+```bash
+orx calibration [--min-samples N] [--rebuild]
+```
+
+Calibration uses the newest closed task-episodes (default 50, `OR_CALIBRATION_WINDOW`). `groups` are keyed by predicting model identity, benefit metric, unit, scope, and observation-rule version. If comparing different call settings for the same model identity, give the arms distinct model identities or separate `--home` directories.
+
+| Summary fields | How to read them |
+|---|---|
+| `n_samples`, `n_distinct_episodes`, `correlated_predictions` | Paired samples, independent task-episodes, and repeated comparisons of the same observation. |
+| `mean_benefit_abs_error`, `mean_benefit_signed_error` | Magnitude and direction (`actual - predicted`). Positive signed error means underprediction. |
+| `mean_cost_log_error`, `mean_cost_log_ratio` | Absolute and signed log ratio by dimension. Positive log ratio means underprediction. |
+| `interval_coverage`, `mean_interval_width` | Coverage and width by interval kind. |
+| `mean_brier_by_event`, `n_brier_samples_by_event` | Error and paired sample count per event and applicable rule. |
+| `mean_predicted_probability`, `scored_occurrence_rate` | Predicted and observed rates over the same scored pairs. |

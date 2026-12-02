@@ -129,3 +129,23 @@ Runner 继续负责任务级硬停止、session write lock、会话生命周期/
 - `references/episode_closeout.md`
 - `docs/validation/build63_executor.md`
 - `docs/validation/build63_regression.json`
+
+
+## Isolation deployment requirements from the runtime reference
+
+Linux user/mount/network namespaces, `unshare` and `libseccomp.so.2` are required.
+Inputs and runtime files are read-only mounts; the remaining jail is read-only
+except `result.json`, bounded `scratch/` and log descriptors. Python auditing
+adds path diagnostics, while mounts/chroot and syscall filters also constrain
+native readers, aliases and third-party libraries. Runtime library directories,
+the current process's maps/executable link and CPU metadata are exposed for
+numerical runtimes; host `/proc`, fd directories, credentials and cwd are not.
+Network, process launches, namespace changes and cross-process access are
+blocked. CPU/address-space/file limits and whole-process-group timeout cleanup
+remain active. Missing isolation fails closed; there is no AST-only fallback.
+The host kernel and installed runtime are trusted. This is not a VM or metadata
+secrecy guarantee, and concurrent host filesystem mutation is outside this
+boundary. Run under a dedicated account/container for hostile multi-tenant use.
+Keep task files, submission workspaces and Harness memory outside runtime
+library directories; detected overlaps are rejected before launch. The Runner
+must also keep other tasks' materials and secrets out of trusted distributions.

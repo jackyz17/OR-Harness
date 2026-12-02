@@ -8,7 +8,7 @@ followed them read ``None``.
 
 This module is the bridge between the two checks:
 
-* ``references/examples/_check_docs.py`` (static) asserts that every
+* ``docs/validation/examples/_check_docs.py`` (static) asserts that every
   ``result.<key>`` the agent-facing docs mention is DECLARED here — so an
   invented key fails immediately, at the doc edit;
 * ``tests/harness/test_documented_result_keys.py`` (runtime) runs each

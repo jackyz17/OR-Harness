@@ -179,3 +179,33 @@ PYTHONPATH=src:tests/harness python -m unittest discover -s tests/harness
 仍需仓库外承担的是实际 agent 的求解实现、必要语义审阅和归纳推理，以及宿主用量
 上报。可验证的交接条件是正信号待办 ID、真实方法/检查来源、对应回执和已提交版本。
 缺少这些事实时保持未知；框架不会代替 agent 推导规则，也不会据次数或预测值认定收益。
+
+
+## Prediction-time baseline retention
+
+H+ freezes its decision, hypothesis, applicability, verification conditions and
+prediction/context identity before execution. It does not retain the whole
+world-model context as `hplus_input`. Prospective positive reviews and nohplus /
+random controls retain a compact prediction-time baseline with existing rule/body
+references; frozen/manual and ordinary H+=0 paths keep their signal without an
+unused full input. In particular, nohplus H+=0 still needs its frozen baseline.
+Unexecuted/skipped new inputs are released when no recorded consumer needs them.
+Pending jobs and valid completed learning receipts retain their actual baseline
+dependencies. A missing control baseline is reported unavailable, never replaced
+with current knowledge. Older full-input references remain readable without
+automatic migration.
+
+
+## Experiment modes and legacy review operations
+
+Ordinary prediction homes enable H+ by default. To set it explicitly, use global `--induction-mode hplus` or `OR_INDUCTION_MODE=hplus`. Settle required reviews before freezing the library. Use separate homes for [H+, NoH+ and random controls](hplus_binary.md) and follow the [fixed-memory test procedure](../world_model/snapshot_lifecycle.md#fixed-memory-testing-with-per-question-copies).
+
+## Legacy CLI review details
+
+The legacy advanced form
+`orx induce [--induction-id J] [--review JSON_OR_FILE] [--relation JSON] [--strategy S] [--note TEXT] [--verify JSON] [--attribute-effect JSON]`
+remains accepted for compatibility (merge, assertion audits and existing-entry
+utility management) but cannot be mixed with `--submission` in one call.
+Assertions in `--verify` take precedence over assertions embedded in
+`--relation`; `--attribute-effect` records a sourced judgment about an adopted
+rule. See [version use and utility](../../references/induction.md#existing-entry-use-and-utility).

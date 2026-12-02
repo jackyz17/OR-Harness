@@ -1,6 +1,6 @@
 # Host operations and execution diagnostics
 
-For runners, integrations and exceptional recovery. Ordinary solving uses [commands.md](commands.md); load the relevant section only when reporting or diagnosing these facts.
+For runners, integrations and exceptional recovery. Ordinary solving uses [commands.md](../../references/commands.md); load the relevant section only when reporting or diagnosing these facts.
 
 ## Submission and runtime diagnostics
 
@@ -56,7 +56,7 @@ Use `--from-staged EX` to save the original attempt, including its check and rec
 
 Read `recorded`, `prediction_checks[]`, `cost_completeness`, `cost_feedback` and `index_sync`. Quality feedback uses the versions declared adopted. An entry's declared prediction supports a hit/miss. A recorded observation without a prediction has `hit=null`. Attach available usage and save attempts with incomplete costs. Use `amend-cost` for a late report. Use `index_sync` and `unrecorded_staged_executions[]` to find follow-up work.
 
-**Host stop** Use `--session` once the host confirms termination or cancellation. Keep the host's stated reason. Attach `--attempted-execution EX` when a staged attempt exists. A running action with no execution fact is recorded as interrupted. With no attempt, the command records `finish_task` for close-out. See [host stops and interrupted runs](strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).
+**Host stop** Use `--session` once the host confirms termination or cancellation. Keep the host's stated reason. Attach `--attempted-execution EX` when a staged attempt exists. A running action with no execution fact is recorded as interrupted. With no attempt, the command records `finish_task` for close-out. See [host stops and interrupted runs](../../references/strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).
 
 ### Usage reports and overrides
 
@@ -84,7 +84,7 @@ The executor records available latency and solver runtime. Pass whole-attempt ho
 
 `--usage-host openclaw` looks for `<home>/host_usage/openclaw-usage.<execution_id>.json`, then `openclaw-usage.json`. `generic` uses `host-usage.json`. `OR_HOST_USAGE_FILE` is the fallback. Missing reports leave the affected measurements unknown.
 
-Reports can include window, counter or call evidence for [C observations](episode_closeout.md#c-observations). A wider scope is stored alongside attempt costs. Submit later reports through `amend-cost --usage-file`.
+Reports can include window, counter or call evidence for [C observations](../../references/episode_closeout.md#c-observations). A wider scope is stored alongside attempt costs. Submit later reports through `amend-cost --usage-file`.
 
 For current C (`remaining_to_candidate_end`, `wm-c-window/3`), submit one complete timed ledger spanning the earliest real planning completion to task termination; retain the actual session(s), call IDs, times and per-dimension coverage. Harness slices it at each planning `ended_at` and the next real plan-next `started_at` (or actual task termination). Report Agent completions and tool invocations, not WM completions; Harness adds independent in-window WM usage once. A candidate-specific numeric report needs the exact candidate scope and both boundaries. A sliced ledger must declare `call_details_complete`; an undeclared ledger keeps only lower bounds. When no next planning start or termination action exists, a trusted complete span whose end event is a real termination may establish the boundary; conflicting termination evidence stays unknown. Incomplete/incorrect transcript coverage is unknown, not zero. Archived forecasts retain their original windows.
 
@@ -158,7 +158,7 @@ Example `finish_task` outcome (use the same actual terminal time as the finish a
  "complete":true,"observer":"runner-session-42","evidence_refs":["host-log:42/correction-span"]}}
 ```
 
-In Python, set `started_at` / `ended_at` on `report_action` when supplying measured action boundaries. Use `complete: false` when coverage is incomplete. See [observation and deduplication rules](episode_closeout.md#implementation-observation-and-correction-counting) for evaluation. Formal execution quotas use their own attempt increments.
+In Python, set `started_at` / `ended_at` on `report_action` when supplying measured action boundaries. Use `complete: false` when coverage is incomplete. See [observation and deduplication rules](../../references/episode_closeout.md#implementation-observation-and-correction-counting) for evaluation. Formal execution quotas use their own attempt increments.
 
 For the last candidate, complete implementation coverage may retain `candidate_complete: false` and reach the real `finish_task.ended_at`; the framework uses that termination to close R. Set `candidate_complete: true` only for evidenced earlier technical completion. Report the actual terminal timestamps and stable prediction/selection references, rather than the later closeout time. No new Runner command or extra check is required.
 
@@ -176,3 +176,14 @@ its own candidate implementation window (`wm-retry-corrective-rounds/1`, scoped 
 It needs separate coverage and must not be backfilled as a formal increment.
 See [implementation and correction reports](#implementation-and-correction-reports).
 
+
+
+## Interrupted-session recording internals
+
+This archives the REAL termination, in one of three honest shapes, never fabricating a solve result:
+
+1. an already-STAGED attempt (named with `--attempted-execution`) is ANNOTATED (`session_interrupted`) and, when the host supplied the real cost (`--override`), that cost is BACKFILLED onto the staged fact as its measured receipt — its observed result is not rewritten. Without the receipt a stopped attempt's real spend is invisible to the budget ledger, so supply it: the numbers are the host's measurement, never fabricated and never split from a session total;
+2. a `running` execute action with no staged fact (a kill that landed BEFORE staging) is ended as an honest interruption (`status="failed"`, `outcome.interrupted=true`, result marked `unobservable`) — the cost incurred is kept;
+3. NO execute attempt at all (the session spent its budget editing code / calling the world model) is recorded as a non-execution `finish_task` action — no `execute_strategy` is invented.
+
+In every case the reason is the HOST's stated cause, verbatim, and an episode-termination mark is written so a later `execute`/`plan-next` refuses new work for the task. Re-recording the SAME stop is IDEMPOTENT (nothing is written twice).

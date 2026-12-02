@@ -1,6 +1,6 @@
 # OR-Harness concepts
 
-OR-Harness uses task structure, execution evidence, and strategy predictions to guide solving and learning. See the [command reference](commands.md), [modeling guide](modeling.md), [world-model contract](world_model_contract.md), and [induction guide](induction.md).
+OR-Harness uses task structure, execution evidence, and strategy predictions to guide solving and learning. See the [command reference](../references/commands.md), [modeling guide](../references/modeling.md), [world-model contract](../references/world_model_contract.md), and [induction guide](../references/induction.md).
 
 [Research goal](#1-research-goal-and-core-variables) · [Problem structure](#2-understand-structure-before-selecting-a-strategy) · [Memory and retrieval](#3-learn-from-executions-and-retrieve-for-reuse) · [World model](#4-predict-consequences-to-support-decisions) · [Quality, cost, and risk](#5-preserve-quality-cost-and-risk-as-distinct-evidence) · [Offline evolution](#6-separate-online-solving-from-offline-evolution)
 
@@ -36,7 +36,7 @@ Structural classes and coupling cells group observations for conditional estimat
 | **Execution Evidence** | Actual methods, attempt chains, outputs, checks, failures, and measured costs | Examine how a previous attempt worked, failed, or was repaired |
 | **Strategic Knowledge** | Reusable **when / do / expect** rule, with optional machine-checkable structural predicates and recorded verification | Read **when** and decide whether to adopt; a retrieval hit or a machine-compatible cell is not adoption |
 
-Keep the proposed method with its prediction and the performed method with the execution receipt and artifacts. A new rule version records **when / do / expect**. The agent uses evidence to decide what to record, whether to revise an existing rule, and whether to keep a candidate or publish it within a supported scope. A sound derivation or a small executable check can support a scoped rule during cold start. Adoption links a specific version to an execution. [Induction and rule use](induction.md)
+Keep the proposed method with its prediction and the performed method with the execution receipt and artifacts. A new rule version records **when / do / expect**. The agent uses evidence to decide what to record, whether to revise an existing rule, and whether to keep a candidate or publish it within a supported scope. A sound derivation or a small executable check can support a scoped rule during cold start. Adoption links a specific version to an execution. [Induction and rule use](../references/induction.md)
 
 ### Retrieval and cold start
 
@@ -48,9 +48,9 @@ When relevant memory is sparse, propose a method from the task itself. The resul
 
 **`(P, H, candidate strategy) → (G, C, R, H+)`**
 
-A candidate describes the proposed method and its execution conditions, including the solver and settings. **Q** describes quality on the original task. **G** is the benefit forecast used by `plan-next` to score a proposal. By default it estimates the probability of original-task acceptance given faithful execution. **C** forecasts resources over a declared scope. **R** forecasts the probability of technical implementation failure in one attempt. Utility uses G, normalized C, and R on a comparable basis. [Scored selection](strategy_outcome.md)
+A candidate describes the proposed method and its execution conditions, including the solver and settings. **Q** describes quality on the original task. **G** is the benefit forecast used by `plan-next` to score a proposal. By default it estimates the probability of original-task acceptance given faithful execution. **C** forecasts resources over a declared scope. **R** forecasts the probability of technical implementation failure in one attempt. Utility uses G, normalized C, and R on a comparable basis. [Scored selection](../references/strategy_outcome.md)
 
-**H+** is the pre-execution learning decision relative to the rule library available at prediction time. Its hypothesis names a concrete reusable method or boundary the execution could reveal — not the task's difficulty, and not a standard translation of the statement into variables, an objective and constraints. During H+ building, a bound execution with `H+=1` schedules one review at close-out; the review may still conclude that no increment was gained. An executed `H+=0` skips that review. [H+ review dispatch](induction.md#when-to-start-induction)
+**H+** is the pre-execution learning decision relative to the rule library available at prediction time. Its hypothesis names a concrete reusable method or boundary the execution could reveal — not the task's difficulty, and not a standard translation of the statement into variables, an objective and constraints. During H+ building, a bound execution with `H+=1` schedules one review at close-out; the review may still conclude that no increment was gained. An executed `H+=0` skips that review. [H+ review dispatch](../references/induction.md#when-to-start-induction)
 
 ### Prediction and observation
 
@@ -87,7 +87,7 @@ Compare costs over matching scopes. Include failed attempts, checks, repairs, an
 | **Episode close-out** | `close-episode` evaluates eligible bound forecasts against the completed trajectory, publishes calibration, and returns any required H+ review IDs. |
 | **Offline induction** | Take the returned reviews and compare execution evidence. Record reusable findings, revise rules, or submit a conclusion about the evidence. |
 
-Facts from an attempt can guide later decisions within the same episode. Later planning uses the available calibration and learning receipts with the rule versions in its new context. [Episode close-out](episode_closeout.md) · [Learning receipts](induction.md#read-publication-completion-and-learning-separately)
+Facts from an attempt can guide later decisions within the same episode. Later planning uses the available calibration and learning receipts with the rule versions in its new context. [Episode close-out](../references/episode_closeout.md) · [Learning receipts](../references/induction.md#read-publication-completion-and-learning-separately)
 
 When extending or narrowing a rule, test its premises, preservation of the original task result, or measured effects as appropriate. Later independent use can strengthen its scope. The evidence window bounds raw execution history. Keep each published rule's scope with its supporting record.
 

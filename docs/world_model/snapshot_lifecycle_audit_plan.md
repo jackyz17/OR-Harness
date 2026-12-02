@@ -174,7 +174,7 @@
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python -m unittest discover -s tests/harness -q
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python references/examples/_check_docs.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python docs/validation/examples/_check_docs.py
 ```
 
 正式实施时依次提交 A1 → A2/A3 → B → C → D；A2 与 A3 作为依赖闭环验收后才视为“停止长期快照”完成。每步记录固定夹具行数、payload 字节、写入增量与实际请求体积；完整快照回收与物理空间回收分别列账。

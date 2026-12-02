@@ -54,7 +54,7 @@ Knowledge 的适用性语义与读取路径；不改 G/C/R 定义、H+/U、归�
 - `src/or_harness/world_model/maintenance.py`：归纳材料透传分层适用性字段。
 - `src/or_harness/strategy/rule_versions.py`：修订省略 predicates 时保留 prior。
 - 文档：`references/world_model_contract.md`、`references/induction.md`、
-  `references/concepts.md`、`src/or_harness/world_model/state.py`。
+  `docs/concepts.md`、`src/or_harness/world_model/state.py`。
 - 测试：`tests/harness/test_applicability_semantics.py`（新）及受语义变更影响
   的既有断言更新。
 

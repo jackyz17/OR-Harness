@@ -1,6 +1,6 @@
 # Self-check detail and examples
 
-The runtime flow is in [SKILL.md §3b](../SKILL.md#3b-self-check-the-answer-then-decide-to-repair-re-solve-or-commit). This reference expands the judgement behind it: the two layers, the model-versus-task distinction, failed-check handling, H+ verification conditions, and worked examples. The command contract (`check-task`, `--verification`, `hplus_verification`) is in [commands.md §5](commands.md#5-execute-and-check).
+Use [SKILL.md §3b](../SKILL.md#3b-self-check-the-answer-then-decide-to-repair-re-solve-or-commit) for the lifecycle. This reference gives check criteria, failure decisions and complementary cases. The command contract (`check-task`, `--verification`, `hplus_verification`) is in [commands.md §5](commands.md#5-execute-and-check).
 
 ## The two layers
 
@@ -30,8 +30,7 @@ actual cost in the existing verify action/host usage report. A new method or a
 substantially revised answer requires a fresh plan-next and execute. LP
 relaxations, reduction searches, solver comparisons and real-instance code
 trials that produce the original answer are part of the formal strategy, even
-when an intermediate calculation is called a check. The Runner audits host
-terminal activity; the framework does not monitor that terminal.
+when an intermediate calculation is called a check. Keep original-instance solving inside the bound formal attempt.
 
 ## Verify the model, not only the solver
 
@@ -58,8 +57,7 @@ gaps, circular evidence or Agent-supplied insufficient checks yield G=0; locatin
 the exact failure cause is not required. Record that cause as unknown when
 needed. Missing key external evidence or a defective task/reference standard
 remains Unknown; declare the distinction through `g_attribution.evidence_status`.
-Verification sufficiency depends on the original requirements and evidence,
-not the number of scripts, checks or solvers. Keep the minimum sufficient check.
+Judge sufficiency from original requirements and evidence, not the number of scripts, checks or solvers.
 
 Never mark the self-check complete or passed when a verification script raised or an assertion failed without handling it. A failed verification is evidence about the model, the implementation, the task reading or the script; decide which, and act on that decision.
 

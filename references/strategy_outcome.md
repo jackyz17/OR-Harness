@@ -5,59 +5,10 @@ Use this page for scored candidate selection, utility, and execution binding. Fo
 - Default plan protocol: `wm-so-joint/1`; independent protocol: `wm-so/1`
 - APIs: `ORHarness.predict_strategy_outcome` and `bind_strategy_outcome`
 - [Prediction inputs and output fields](world_model_contract.md)
-- Runnable examples: [scored CLI](examples/unified_solving.py), [Python forecasts](examples/strategy_outcome.py), and [binding attribution](examples/linkage_attribution.py)
 
 ## 1. Plan and select
 
-`plan-next` freezes one shared context, selects G/C/R history for each candidate,
-and makes one joint provider call, including when only one is proposed. The
-response echoes framework candidate IDs and full identity digests; order is
-irrelevant. Missing, duplicate, unknown or mismatched identities invalidate the
-whole response. Each candidate retains its own prediction ID, score and H+.
-Stable utility ties preserve proposal order; proposal order can still influence
-the model's forecasts and must be tested experimentally.
-
-Shared background is sent once. Candidate `prediction_context` blocks overlay
-candidate-specific evidence and calibration. Request-local `history_ref` values
-resolve into `shared_history`; equality requires the same signal and full fact
-content, including observation windows. References are pruned with their last
-use and never enter the evidence bank. `trace.model_info.request_size` reports
-selection/delivery counts, deduplication, trimming and output reservation.
-
-`OR_HARNESS_WM_PREDICTION_MODE=independent` retains separate calls for controlled
-ablation. Default `joint` has no automatic retry. Setting
-`OR_HARNESS_WM_INDEPENDENT_FALLBACK=1` permits one explicitly audited independent
-decision after joint failure, only when the remaining call budget covers the
-complete candidate set. Time/declared-budget gates still apply; incomplete
-fallbacks authorize no execution. Failed calls remain charged. Normal runs
-execute one prediction mode only.
-
-One `wm_call_id` links joint candidate records. Only
-`call_cost_owner_prediction_id` carries the full real usage/cost receipt; other
-records do not allocate tokens. The decision ledger charges that receipt once.
-Missing usage remains unknown. Current planning spend stays outside candidate C.
-
-`OR_HARNESS_WM_NUMERICAL_ANCHORS=1` independently enables experimental C/R
-auxiliary material (default off, in either prediction mode). C reports
-descriptive means of distinct, complete displayed candidate windows, separated
-by comparability. These means are work anchors rather than automatic forecasts;
-budget trimming recomputes them. R adds nominal 95% Wilson intervals to existing
-published known-label counts. Unknown labels stay excluded, existing support
-warnings remain, and correlated windows can make nominal precision optimistic.
-Intervals concern the historical event probability, not one execution or a
-guaranteed candidate range. Final point predictions and U are unchanged.
-
-`OR_HARNESS_WM_ATTEMPT_CHANGES=1` separately enables request-only sequential
-attempt views (default off). `OR_HARNESS_WM_MAX_ATTEMPT_CHANGES` defaults to 3.
-Sources must be frozen published observation rows, in the same live closed
-episode and task version, with adjacent completed real actions and retained
-execution evidence. Current-task facts continue through solving state.
-Existing explicit correction links retain their original implementation view.
-The extra view reports supported changes and subsequent observations, leaving
-cause and inherited work unknown. It establishes no controlled solver effect
-or intrinsic cost advantage. Its compact groups share the existing history
-budget and are sent once in joint mode; no view body or adjacency link is
-stored, and evidence expiry is never delayed.
+`plan-next` freezes one shared input, jointly forecasts G/C/R/H+ for the proposed methods and selects by U. Each candidate keeps its own prediction ID, score and H+. Stable score ties preserve proposal order. Planning spend is separate from the subsequent candidate window. The host owns prediction-mode and experimental configuration.
 
 Read `result.selected_prediction_id`, `result.selected_score`, and the candidates' `prediction_status`, `execution_allowed`, `execution_refusal_reason`, and `score`. If no candidate is selected, use `result.plan.status`, `truncation_reason`, and the refusal details to adjust the proposal or configuration.
 
@@ -191,154 +142,14 @@ are renormalized over the retained set; raw values and omissions stay auditable.
 
 ### C resource weights and explicit overrides
 
-The active default is `DEFAULT_PREDICTED_COST_WEIGHTS` in `core/schema.py`.
-These are **provisional engineering resource preferences**, not weights fitted
-to execution data and not an experimentally optimal configuration. Remaining
-time and generated tokens receive the largest shares; tool calls retain an
-independent charge, and retries retain a smaller share because their resource
-use can also appear in the other dimensions.
+Defaults are resource preferences, not fitted probabilities: `remaining_latency_s=1`, `output_tokens=1`, `tool_calls=0.5`, `retries=0.5`. Positive weights are normalized over common valid dimensions. No common C dimensions means C is omitted, not zero. Read `scoring_basis` for scales, participating dimensions and omissions.
 
-| Dimension | Previous raw weight | Current raw weight | Current share with all four valid |
-|---|---:|---:|---:|
-| `remaining_latency_s` | 0.1 | 1.0 | 1/3 |
-| `output_tokens` | 1.0 | 1.0 | 1/3 |
-| `tool_calls` | 0.2 | 0.5 | 1/6 |
-| `retries` | 2.0 | 0.5 | 1/6 |
-
-For the common valid dimension set D, `w_d = raw_weight_d / sum(raw_weight_j
-for j in D)` and `C = sum(w_d * normalized_d for d in D)`. C stays in [0,1].
-Removing an unknown, invalid, differently scoped, unscaled or nonpositively
-weighted dimension removes it for every ranked candidate and renormalizes the
-remaining positive weights. No common valid dimensions means `C = null` and
-the C term is omitted from U. Six-decimal output rounding can
-produce ties; componentwise lower costs cannot produce a higher C on the same
-valid dimensions, scales and nonnegative weights.
-
-Precedence is an explicit `PlanLimits.cost_weights` / `plan_next(limits=...)`
-map, then `ORHarness(cost_weights=...)` / global CLI `--cost-weights`, then the
-four-dimensional default. Direct `score_strategy_outcome_predictions` calls
-use the same default when `PlanLimits.cost_weights is None`. An explicit map
-**replaces** the default: unspecified dimensions get no positive weight, a
-zero disables that dimension, and an explicit `{}` disables C. No output-token
-weight is silently added to a supplied map. These settings change only C's
-contribution to U; alpha/beta/gamma and H+ keep their existing meanings.
-
-Before an experiment, check the actual launch script and Python configuration
-for old explicit overrides. Remove the override (or use `cost_weights=None`)
-to use the current default; `{}` disables C and is not a request for defaults.
-For example, `--cost-weights llm_tokens=1,retries=2` still gives retries all of
-the positive active weight when retries has valid predictions and a scale.
-It does not activate the new four-dimensional preference. A map containing
-only `llm_tokens`, `solver_runtime_s` or `latency_s` gives no active C weight.
-
-Such legacy keys now produce a **nonblocking**
-`scoring_basis.cost_weight_diagnostic` and a note, also shown once in the CLI
-summary. It names ignored legacy keys, positive active **configured**
-dimensions and active dimensions without a positive configured weight. It
-does not migrate, merge, reject or replace the supplied map. Intentional
-active-only partial maps and explicit empty maps keep their existing behavior.
-
-For example, switch between the default and the previous preference using the
-existing CLI option (put global options before `plan-next`):
+An explicit `plan_next(limits={"cost_weights": ...})` overrides Harness/global CLI `--cost-weights`, which overrides defaults. An explicit map replaces defaults: omitted or zero-weight dimensions are disabled; `{}` disables C. A legacy `llm_tokens` weight does not supply `output_tokens`; ignored keys appear in `cost_weight_diagnostic` without changing the supplied map. Use only declared task preferences or host-authorized overrides.
 
 ```bash
 orx --cost-weights remaining_latency_s=1,output_tokens=1,tool_calls=0.5,retries=0.5 \
   plan-next --task task.json --episode E --candidates candidates.json
-orx --cost-weights remaining_latency_s=0.1,output_tokens=1,tool_calls=0.2,retries=2 \
-  plan-next --task task.json --episode E --candidates candidates.json
 ```
-
-Legacy `DEFAULT_COST_WEIGHTS`, `CostVector.scalarize()` and the selector's
-legacy cost-reporting defaults are unchanged. The active planner inherits
-`ORHarness.cost_weights` independently of `Selector.cost_weights`. Historical
-prediction/observation formats and measurements are unchanged; no old records
-are rewritten by changing a preference.
-
-### Scoring audit and synthetic arithmetic checks
-
-Each `candidates[].score` and `selected_score` carries the following audit.
-The CLI nests candidates under `result.plan`; the Python plan returns them
-directly. `selected_prediction_id` and `execution_allowed` identify the chosen
-candidate, while `execution_refusal_reason` explains the others.
-
-| Field in a score | Meaning |
-|---|---|
-| `cost_reported.values` | Raw declared active C predictions; absent/invalid dimensions remain unknown |
-| `scoring_basis.cost_dimensions` | Common valid dimensions actually charged |
-| `scoring_basis.cost_normalized_values` | Per-dimension soft-saturation values, at full calculation precision; omitted dimensions have no value |
-| `scoring_basis.cost_scales`, `cost_scale_sources` | Soft reference scales and their explicit, historical or cold-start provenance |
-| `scoring_basis.cost_weights` | Positive weights renormalized over the charged dimensions |
-| `scoring_basis.omitted_cost_dimensions`, `incomparable` | Reasons that reported dimensions or whole terms could not be used |
-| `scoring_basis.cost_weight_diagnostic`, `notes` | Nonblocking migration warning when legacy weight keys are present; configured dimensions are distinct from charged dimensions |
-| `cost_normalized` | Aggregated C, rounded to six decimals; null when unavailable |
-| `benefit_value`, `risk_effective`, `scoring_basis.utility_weights`, `utility` | G, R, alpha/beta/gamma and final U |
-
-Recompute C from the full-precision normalized values and weights. Recompute U
-from that **unrounded** C and the reported G/R and external coefficients,
-omitting unavailable terms; round C and U separately to six decimals at the
-end. No new persistent log or database schema is needed.
-
-For each decision in the experiment report, retain `selected_prediction_id`,
-the actual `plan.limits.cost_weights` and each candidate's existing score
-audit. Record the effective `cost_dimensions`, `omitted_cost_dimensions`,
-`cost_weights`, `cost_scale_sources` and whether `terms` contains C. A retained
-scale with `source=pre_decision_measured_history` uses the supported frozen P50
-and floor; `source=explicit_plan_limits` uses an explicit scale;
-`source=cold_start_default` uses the defaults above. Inspect sources per
-dimension, since one decision can mix them.
-
-Empty or insufficient history now permits C through cold-start scales, provided
-the candidates supplied common valid predictions and positive weights. This
-does not impute missing predictions or observations. With no common usable
-dimensions, `cost_dimensions=[]`, `cost_normalized=null` and C remains absent
-from `terms`. Direct scorer calls without a context require supplied scales;
-`plan_next` obtains them through `decision_cost_scales` before final scoring.
-
-The following are **synthetic fixtures only**, from
-`tests/harness/test_c_aggregation_weights.py`. Fixed scales in the dimension
-order above are `(99, 9999, 15, 3)`; G=0.8, R=0.2 and alpha=beta=gamma=1.
-These deliberately constructed resource combinations test arithmetic, not
-whether any real solving workflow has these costs.
-
-| Synthetic candidate | Raw four-dimensional costs | Normalized costs | Previous C | Current C | Previous U | Current U |
-|---|---|---|---:|---:|---:|---:|
-| A | `(99, 9999, 15, 0)` | `(0.5, 0.5, 0.5, 0)` | 0.196970 | 0.416667 | 0.403030 | 0.183333 |
-| B | `(0, 0, 0, 3)` | `(0, 0, 0, 0.5)` | 0.303030 | 0.083333 | 0.296970 | 0.516667 |
-
-The previous preference selects A; the current preference selects B. Neither
-dominates the other in all dimensions. With beta=0 both have U=0.6 under
-either preference, and the existing stable tie rule applies. Missing retries
-on one candidate removes retries for both and gives the current remaining
-weights `(0.4, 0.4, 0.2)`; no scale is derived from these predictions.
-Tests also cover per-dimension monotonicity, dominance,
-explicit empty/partial/zero overrides, single/multiple candidate agreement,
-audit recomputation and unchanged legacy reads.
-
-Real data must still validate resource preferences, sensitivity of selection
-to weights/scales and overlap among retries, time, tokens and tool calls. The
-synthetic checks establish no success-rate or measured resource advantage;
-the separate experiment environment performs the real-data and eight-task
-acceptance work.
-
-`result.selected_prediction_id` and `result.selected_score` are nullable.
-`result.plan.candidates[]` includes each original P, score, frozen candidate
-reference, `execution_allowed` and refusal reason. The completed selection action
-stores the same audit. `execute` checks ownership, task content, candidate,
-method, solver, config, finite U, selection and unused consumption. Bare strategy
-arguments, independent predictions, manual `choose-next --chosen`, or later
-`bind-strategy` cannot grant permission. `choose-next --rejected` remains useful
-for recording a declined plan; compatibility acceptance may reference only the
-winner and is reused at actual adoption.
-
-Runnable CLI checks with an explicit local substitute provider:
-
-```bash
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode single
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode multi
-```
-
-These verify one-call-per-candidate wiring, U, actual adoption and H+ receipts.
-Predictor discrimination still requires comparable attributable real executions.
 
 ## 4. Budgets, stops, and archiving an interrupted run
 
@@ -353,8 +164,7 @@ forecasts expose it under `cost.expected.output_tokens` and declare it in
 complete same-window host report with 10,000 `prompt_tokens` and 400
 `completion_tokens` supplies 400 Agent output tokens; C adds measured independent in-window WM completions once. With no later WM generation, `output_tokens=400`, while raw usage and
 the `llm_tokens` budget still count 10,400. Reasoning tokens already included
-in completion are counted once. The first decision includes later retries;
-a retry starts a new window at its own decision anchor. Complete timestamped
+in completion are counted once. Repairs inside the current candidate window are included. A new planning start ends that window; a later independent candidate and its retries are excluded. Complete timestamped
 call ledgers are sliced at those anchors and deduplicated by call ID; same-window
 counter deltas can also establish output. Missing completion counts, partial
 attempt totals or unclear boundaries leave output unknown. A raw total alone
@@ -389,8 +199,7 @@ Formal execution increments/quotas still use their original 0/1 accounting and
 do not count local repair events. Archived `wm-retry-additional-attempts/1`
 forecasts keep their original formal-attempt definition without mixing with new
 corrective counts. Other C dimensions/normalization/weights stay unchanged.
-See [host reports](host_operations.md#implementation-and-correction-reports). Absolute and
-signed errors accept zeros; log errors require positive values on both sides.
+The host supplies corrective-round coverage; a formal attempt count cannot replace it. See [C observations](episode_closeout.md#c-observations).
 
 **Four honest states** (`orx budget` prints `result.status`):
 
@@ -420,13 +229,7 @@ orx record --session --task T --episode E \
     [--attempted-execution EX_ID] [--override llm_tokens=...,tool_calls=...]
 ```
 
-This archives the REAL termination, in one of three honest shapes, never fabricating a solve result:
-
-1. an already-STAGED attempt (named with `--attempted-execution`) is ANNOTATED (`session_interrupted`) and, when the host supplied the real cost (`--override`), that cost is BACKFILLED onto the staged fact as its measured receipt — its observed result is not rewritten. Without the receipt a stopped attempt's real spend is invisible to the budget ledger, so supply it: the numbers are the host's measurement, never fabricated and never split from a session total;
-2. a `running` execute action with no staged fact (a kill that landed BEFORE staging) is ended as an honest interruption (`status="failed"`, `outcome.interrupted=true`, result marked `unobservable`) — the cost incurred is kept;
-3. NO execute attempt at all (the session spent its budget editing code / calling the world model) is recorded as a non-execution `finish_task` action — no `execute_strategy` is invented.
-
-In every case the reason is the HOST's stated cause, verbatim, and an episode-termination mark is written so a later `execute`/`plan-next` refuses new work for the task. Re-recording the SAME stop is IDEMPOTENT (nothing is written twice).
+Keep any staged EX, actual measured spend and the host's reason. The command ends interrupted actions or records task termination when no attempt exists; it never fabricates a solve. Repeating the same stop is idempotent.
 
 **Finishing is never gated.** `record`, `check-task`, `record --session`, archiving and `close-episode` do NOT go through the solve gate — the host's finish path must complete even after a stop. After the stop is recorded the interrupted action is no longer `running`, so `close-episode --terminal budget_exhausted` evaluates instead of returning `pending`. The stop does not rewrite observed quality/cost and does not turn a benefit into 0: what could be observed is kept, what could not is marked interrupted/unknown.
 
@@ -439,7 +242,6 @@ The host enforces its session caps. For the OpenClaw deployment, these are 100 t
 ```bash
 # the ordinary flow: the association is established BEFORE the run
 orx execute --task t.json --prediction PREDICTION_ID --code ws/solve.py --workspace ws
-# Historical binding inspection is described under compatibility below.
 ```
 
 **The association is established before the execution, and the observation is added after it.** `execute --prediction` reads the FROZEN candidate, checks it, and takes the strategy/solver/episode FROM it — the caller does not re-type what the prediction already fixed: the**problem identity** must match (a changed task/data/CIR is a different problem; writing the `model` after predicting is NOT a change), the prediction's status must be usable, and a prediction already claimed by another attempt is refused (one attempt per selected prediction). A path error, a contradictory explicit argument or a claimed prediction is reported BEFORE anything runs, so no execution evidence or solver spend is produced; the action and its link are persisted before the sandbox starts, so an interrupted execution still shows which attempt the prediction was testing. What the run then adds is the RESULT and the OBSERVED configuration — never a re-interpretation of the candidate.
@@ -450,9 +252,7 @@ The action's `execution_config` contains what the executor observed and any scri
 
 ## 6. Compatibility
 
-Historical prediction records retain their original scope and metrics. See [historical records](snapshot_lifecycle.md#read-historical-records). `HttpChatProvider` selects the independent or joint prompt by its explicit request protocol. Joint comparison traces also retain the prompt's content hash.
-
-Current executions require a saved `wm-u-decision/1` selection. An interrupted adopted attempt retains its failure evidence and consumes the prediction. Repair by planning again.
+Read historical forecasts with their own metric, rule and scope; they do not authorize a current execution. Normal solving uses the selected prediction and current `execute --prediction` binding.
 
 ## Optional CLI selection confirmation and historical binding
 
@@ -470,4 +270,3 @@ the prediction or change execution authorization.
 ### `orx bind-strategy --prediction ID --action ACTION_ID`
 
 Recover the association between a saved prediction and an action already run. Compare their identities and observed configuration. Read `binding_mismatch` for a known mismatch and `binding_unknown` for missing evidence. [Close-out](episode_closeout.md) determines eligibility by signal. Execution permission comes from `plan-next`.
-

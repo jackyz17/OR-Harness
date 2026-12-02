@@ -24,7 +24,7 @@
 - 定向兼容性：202/202 通过（`/tmp/g-fix-directed-2.log`），覆盖世界模型、校准、task-check、旧快照等价性及发布性能。
 - 最终 G 端到端专项：28/28 通过（`/tmp/g-fix-final-e2e.log`），含新增 12 项复现和既有归因/统计测试。
 - 当前完整源码全量：`PYTHONPATH=src:tests/harness python -m unittest discover -s tests/harness`，**1742/1742 通过，128.014 秒**（`/tmp/g-fix-full-current.log`）。
-- `python references/examples/_check_docs.py`、改动文档链接、`compileall` 与正常执行的新请求示例检查通过。
+- `python docs/validation/examples/_check_docs.py`、改动文档链接、`compileall` 与正常执行的新请求示例检查通过。
 
 所有回归以替身 provider、临时执行工作区和隔离库运行；HTTP 测试只监听本机。
 
@@ -37,8 +37,8 @@
 ```bash
 PYTHONPATH=src:tests/harness python -m unittest tests.harness.test_wm_calibration_loop.TestGReviewReproductions
 PYTHONPATH=src:tests/harness python -m unittest discover -s tests/harness
-python references/examples/_check_docs.py
-PYTHONPATH=src python references/examples/g_signal.py
+python docs/validation/examples/_check_docs.py
+PYTHONPATH=src python docs/validation/examples/g_signal.py
 ```
 
 临时库、检查回执及合成任务是本轮全部验证资料。归因仍要求有来源的方法忠实度和原题覆盖审计；缺证据保持未知，不从 checker 名称或预测数值补标签。

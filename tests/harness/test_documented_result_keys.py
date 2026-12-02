@@ -37,7 +37,7 @@ from or_harness.strategy.embedding_index import (  # noqa: E402
 from or_harness.world_model.provider import WorldModelProvider  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]
-                       / "references" / "examples"))
+                       / "docs" / "validation" / "examples"))
 from _result_keys import DOCUMENTED_RESULT_KEYS  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]

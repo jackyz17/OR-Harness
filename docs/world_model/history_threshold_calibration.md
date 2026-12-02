@@ -527,3 +527,57 @@ labelled `task_similar` when the candidate-method view does not also reach its
 floor. An index built before the auxiliary vector existed falls back to the
 full document (recorded as `problem_view_channel: legacy_full_document`); run
 `orx rebuild-index --layer execution` to use the task-text channel.
+
+
+## Embedding deployment and threshold configuration
+
+### Embedding configuration
+
+| Variable | Value |
+|---|---|
+| `OR_EMBEDDING_BASE_URL` | OpenAI-compatible embedding endpoint |
+| `OR_EMBEDDING_MODEL` | Embedding model |
+| `OR_EMBEDDING_API_KEY` | Embedding credential |
+| `OR_EMBEDDING_BACKEND` | `auto`, `none` or `local-hashing` |
+
+`auto` needs the URL, model and key. Use `local-hashing` with its own index for offline tests.
+
+Historical-retrieval thresholds are selected from the **actual backend**,
+including when it is wrapped by `EmbeddingIndex`. Model identity is not
+inferred from vector width. Local hashing retains its existing profile:
+problem 0.62, candidate method 0.60, conditions 0.30, method relevance 0.62.
+An uncalibrated remote model, including `GLM-Embedding-3`, uses the existing
+`openai-compatible` provisional profile: 0.45, 0.45, 0.40, 0.45 respectively,
+with `threshold_verified=false`. These numbers are not GLM calibration.
+
+An unknown injected or missing backend never inherits verified hashing
+thresholds. Its configuration explicitly reports an unverified generic
+provisional fallback, its actual model id (or null when unavailable),
+`backend_source` and `threshold_diagnostics`. A missing backend or unusable
+index continues to report degraded local retrieval and retains global
+statistics; no keyword substitute is introduced.
+
+| Independent threshold override | Configuration field |
+|---|---|
+| `OR_HARNESS_HISTORY_THRESHOLD` | `similarity_thresholds.problem` |
+| `OR_HARNESS_HISTORY_METHOD_THRESHOLD` | `similarity_thresholds.candidate_method` |
+| `OR_HARNESS_HISTORY_CONDITIONS_THRESHOLD` | `similarity_thresholds.conditions` |
+| `OR_HARNESS_HISTORY_METHOD_RELEVANCE_THRESHOLD` | `method_similarity_threshold` |
+
+`threshold_sources` records all four sources: `profile:<name>`, an explicit
+`fallback:<name>`, or `env:<variable>`. Manual overrides are independent and
+are not calibration evidence: even one override, or an override equal to a
+default, makes the effective configuration unverified. Zero is preserved.
+Non-finite or malformed overrides are ignored with a diagnostic and also
+cannot certify verification. `threshold_basis` identifies the actual model,
+profile and verification limits. Pool limits, per-view admission, reranking
+and task-diversification behavior are unchanged.
+
+Real-model calibration is a separate experiment. Supply the exact model and
+version, embedding preprocessing/document-builder version, production-shaped
+problem/method/conditions queries, independently labelled relevant and
+irrelevant historical executions (including paraphrased cross-task positives),
+per-view cosine scores and sample counts, and held-out precision/recall and
+admission results. Record method relevance separately from admission. Synthetic
+vectors and a matching embedding dimension cannot establish a real model's
+score distribution or a verified threshold.

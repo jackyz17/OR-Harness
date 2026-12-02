@@ -47,8 +47,8 @@ Actual adoption uses `execute --used-entry-ids ENTRY@VERSION`. Optional utility 
 These use isolated memory homes, scripted predictions and real Python integer solves:
 
 ```bash
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode single
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode multi
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode single
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode multi
 PYTHONPATH=src python3 docs/validation/run_review_eight_demo.py
 ```
 
@@ -65,17 +65,17 @@ The first two exercise normal CLI planning, execution, checking, recording, clos
 | Acceptance scope, terminal states, calibration and H+ dispatch | [episode_closeout.md](references/episode_closeout.md) |
 | H+ review dispatch, submissions, learning receipts, and rule management | [induction.md](references/induction.md) |
 | Prediction inputs, output fields and request audit | [world_model_contract.md](references/world_model_contract.md) |
-| Input lifetime, historical records and memory maintenance | [snapshot_lifecycle.md](references/snapshot_lifecycle.md) |
-| Design concepts | [concepts.md](references/concepts.md) |
+| Input lifetime, historical records and memory maintenance | [snapshot_lifecycle.md](docs/world_model/snapshot_lifecycle.md) |
+| Design concepts | [concepts.md](docs/concepts.md) |
 
 ## Development and experiments
 
 ```bash
-PYTHONPATH=src python3 references/examples/_check_docs.py
+PYTHONPATH=src python3 docs/validation/examples/_check_docs.py
 PYTHONPATH=src:tests/harness python3 -m unittest discover -s tests/harness -q
 ```
 
-See [H+ experiment modes](references/induction.md#learning-feedback-and-experiment-modes) and [fixed-memory testing](references/snapshot_lifecycle.md#fixed-memory-testing-with-per-question-copies) for the available experiment paths.
+See [H+ experiment modes](docs/validation/hplus_binary.md) and [fixed-memory testing](docs/world_model/snapshot_lifecycle.md#fixed-memory-testing-with-per-question-copies) for the available experiment paths.
 
 ## License
 

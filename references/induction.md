@@ -8,7 +8,6 @@ Compare recorded executions to extract a method, test its scope, and submit the 
 
 - [When to start induction](#when-to-start-induction)
   - [What counts as a knowledge increment](#what-counts-as-a-knowledge-increment)
-  - [Predict H+ at cold start](#predict-h-at-cold-start)
 - [Take a required review](#take-a-required-review)
   - [Review decisions](#review-decisions)
   - [Keep the hypothesis outcome separate from the learning result](#keep-the-hypothesis-outcome-separate-from-the-learning-result)
@@ -19,7 +18,7 @@ Compare recorded executions to extract a method, test its scope, and submit the 
 - [Complete review submissions](#complete-review-submissions)
 - [Existing-entry use and utility](#existing-entry-use-and-utility)
 - [Scoped checks, costs and corrections](#scoped-checks-costs-and-corrections)
-- [Learning feedback and experiment modes](#learning-feedback-and-experiment-modes)
+- [Learning feedback](#learning-feedback)
 
 ## When to start induction
 
@@ -27,87 +26,15 @@ Compare recorded executions to extract a method, test its scope, and submit the 
 
 ### What counts as a knowledge increment
 
-H+ is not a judgement that the task is difficult, that the candidate will succeed, that a trick can be summarised, or that the task uses new variables or constraints. It asks one question:
+An increment changes a concrete future decision beyond the same visible published strategic knowledge. Compare the same Agent with that baseline against the Agent additionally receiving the proposed rule. Identify what improves task understanding, modelling, solving, implementation or verification, under conditions the future Agent can recognize.
 
-> Imagine a future task with similar structure or operational requirements but different instance details. Starting from the same visible published strategic knowledge, could an Agent additionally receiving a reusable rule distilled from this candidate's execution make a concrete decision better than one receiving only the existing knowledge? Can this run provide reasonable evidence for that rule, given the current Harness strategy library?
+Abstract a **when / do / expect** mechanism, not instance values or a replay of execution steps. Stable resource roles, domain/units interpretation, safe reductions, monotonicity, dominance, valid bounds, optimality certificates, applicability boundaries and reproducible API repairs can transfer. A textbook method can add useful missing guidance; novelty to OR research or pretrained knowledge is irrelevant.
 
-H+ anticipates the opportunity for [generalizing from cases](#generalize-the-method-from-cases); offline review carries out that generalization. For each candidate, use this order:
+Routine literal translation is necessary work, not automatically an increment: writing the requested objective, capacity constraints, stated integer domains or time index, calling a solver and checking its output do not alone add knowledge. A consequential semantic interpretation can be reusable when original requirements or a discriminating case support it—for example, one-time versus per-unit fees or a resource limit's time basis.
 
-1. **Generalize first.** Imagine a future task with similar mathematical or operational roles. Start with the current Harness's visible published strategic knowledge. Compare the decisions of an Agent equipped with that knowledge against those of the same Agent additionally given the potential rule. Existing rules provide scoped guidance, not proof of mastery of the entire method or domain. Identify a concrete improvement in understanding, modelling, solving, implementation or verification, not a new method for its own sake. Align the roles across relevant cases.
-2. **State the hypothesis.** Abstract a When/Do/Expect mechanism: what the future Agent could do differently, under what recognizable conditions, and why it could matter. For example, a tight activation bound derived from resource limits can avoid a weak formulation, or a distinction between one-time and per-unit charges can avoid a wrong objective. These are examples, not automatic positives.
-3. **Check the actual knowledge gap.** Compare with visible published When/Do/Expect rules, not with the model's pretrained knowledge or novelty to OR research. Identify a concrete improvement, a wider applicability scope, a correction, or stronger supporting evidence beyond existing knowledge. Missing retrieval is not proof of global absence. Earlier execution facts and H+ predictions are not saved strategy knowledge; supported review feedback can inform the hypothesis.
-4. **Check evidence and decide.** Use 1 for a concrete reusable improvement or meaningful new evidence that this candidate can reasonably investigate. Use 0 if no such improvement or feasible evidence exists, or a published rule fully covers it and this run offers no meaningful new evidence. For 0, name the decision considered and explain the missing mechanism/evidence or cite the covering rule and scope.
+Compare existing rules by their actual **When**, **Do** and **Expect**, including version and scope. Similar execution records, successful methods, matching names/cells or embedding hits are material, not completed knowledge. Missing retrieval does not prove global absence. Partial rule coverage can leave a new condition, correction, boundary or guarantee; a knowledge gap alone does not establish a useful rule.
 
-A shared understanding or verification step can support the same hypothesis independently for multiple candidates if each can test it; a previous positive or negative forecast does not settle that hypothesis. No prior execution or advance proof is required.
-
-A positive signal predicts an opportunity worth review, not a guarantee of publishable knowledge. Keep `claim` to a concise learning hypothesis, ground it in the frozen input and current knowledge through `basis`, and use `verification_conditions` for a minimum feasible check. It need not prove the mechanism, cross-task transfer, multi-task validation or eventual publication in advance. Formal knowledge validation and publication standards remain the offline review's responsibility.
-
-Distinguish a method's familiarity in operations research, its coverage in the current strategy library, and its usefulness to a future agent. Textbook practice, a standard OR technique, a generally known algorithm or a conventional solver/verification method is background, not a reason by itself for H+=0. Specific applicability conditions, operating mechanisms, boundaries or implementation experience can still offer learning value.
-
-Literal translation of an unambiguous statement into a model is necessary solving work, not a knowledge increment by itself. A transferable method of interpreting ambiguous or consequential business semantics is eligible: for example, infer a variable's domain from divisibility and purchasing granularity, distinguish a one-time activation charge from a per-unit cost, or align a resource limit's time basis with the decision index. Ground the interpretation in original task inputs, and verify it against original requirements or a discriminating case, not a hidden reference answer. Likewise, a known API failure and its reproducible repair can be a learning opportunity even in ordinary coding. These routine operations do not justify H+=1 on their own:
-
-- writing a profit-maximisation objective because the task asks for maximum profit;
-- writing a capacity constraint because the task gives a capacity;
-- declaring variables integer because the task requires integers;
-- adding a time index because the task has periods;
-- building an ordinary LP/MILP model and calling a solver successfully;
-- running a routine constraint or result check on the model just built.
-
-A positive signal is possible for a transferable problem-understanding or modelling mechanism or structural reduction, a classical method's structural applicability, a solving-strategy combination with a specific purpose, a reusable API or implementation mechanism, a transferable check or optimality-verification method, a rule's scope extension/correction/counterexample, or meaningful independent validation of an existing weakly supported mechanism. The test is whether evidence from this candidate's reasonable process could improve a future decision, not whether the method is new to the domain.
-
-Checks and diagnostics need not be the main solver step to offer learning value. For example, with few facilities and a transportation LP remaining after fixing openings, affordable opening-subset enumeration plus transportation LPs can independently check a facility-location MILP optimum and offer a reusable verification strategy. This is eligible only when reasonably foreseeable for the current candidate. Do not borrow another candidate's H+, automatically combine unselected candidates' learning value, or use later execution facts to revise the frozen forecast.
-
-For H+=1, `claim` states a concise potential reusable mechanism and the future decision it could change. `basis` explains the concrete future decision improvement over not receiving the rule with the same existing strategic knowledge on both sides, task-structural grounds, current knowledge coverage and, when relevant history contributes, the shared mathematical or operational relationship. `verification_conditions` names the minimum feasible check that could support, refine or challenge that same mechanism in THIS run. A complete re-solve is not the default, and a later large experiment cannot substitute for evidence from this run; but an affordable small-scale full enumeration, an original-versus-reduced-method comparison, or a targeted reproduction can verify the mechanism. A 1 requests a review; it does not guarantee a rule or a publication.
-
-For H+=0, `basis` gives the candidate-specific decision considered and why it offers no concrete reusable mechanism or feasible evidence, or the published coverage and absence of new evidence; `claim` is omitted. A covered 0 requires the actual visible published rule's **When** (conditions, mathematical structure and prerequisites), **Do** (core mathematical or operational mechanism) and **Expect** (effect, guarantee or verification purpose) to cover the hypothesis's substantive content, with no meaningful new evidence from this run. Cite the rule ID/version and compare these three aspects. Partial coverage may leave new conditions, reductions, guarantees, implementation details or failure boundaries to learn; missing coverage alone is still insufficient for H+=1.
-
-Execution Evidence is induction material, not completed induction; Strategic Knowledge records the transferable mechanism actually abstracted and saved. Only currently visible **published strategy rules** can establish existing-knowledge coverage. Repeated successes, familiar solvers, similar objectives/terms, structural cells and embedding hits cannot substitute for one. When several executions support a concrete transferable mechanism but no corresponding rule exists, they support the opportunity for review instead of negating it. Do not justify H+=0 solely with "existing execution evidence already covers the method", "historical successful executions" or "existing solver capability". Keep these execution cases visible; if no learning mechanism exists, explain that lack of value rather than claiming instance records are strategy knowledge.
-
-A bounded integer-enumeration rule does not automatically cover continuous-LP vertex optimality, an LP-relaxation integrality certificate or monotonicity-based variable reduction: their premises and mathematical arguments differ, even when they all involve optimisation or checking.
-
-### Predict H+ at cold start
-
-An empty library or missing historical reviews neither supplies a positive hypothesis nor prevents one grounded in the task, candidate and reasonably obtainable evidence. Use H+=0 if no concrete reasonable hypothesis can be identified; a method's being generally known is not itself that reason. Look for current-library gaps, corrections or meaningful independent evidence rather than demanding domain novelty.
-
-Compare the proposed increment with published strategy rules that apply to the candidate in the frozen prediction input. Similar executions, matching structural cells and structural recommendations help find material and checks; they do not establish rule coverage by themselves. A structural recommendation requires confirmed or partial machine support; a rule whose predicates are empty or unmeasured is not offered there and remains discoverable through text retrieval. The **when** paragraph is the ONE semantic applicability statement: the framework checks only deterministic structural conditions (`predicates`, optional; empty means no machine-checkable condition, never unconditional applicability) and never decides whether `when` holds. A different `family` label alone is not a contradiction — a shared mathematical mechanism may transfer. When a recommendation contains a published rule, read its `when`/`do`/`expect` and decide applicability; a retrieval hit is not adoption. For an already-covered 0, cite its visible ID, version and applicable conditions in `basis`.
-
-For example, take a small finite task whose full enumeration fits this run's budget. With no published applicable rule, the candidate enumerates Y and selects the lower endpoint of each finite integer X interval because the minimization objective increases with X. Its `capability_gain` can be:
-
-```json
-{
-  "decision": 1,
-  "claim": "For fixed Y and a minimization objective increasing in X, selecting the lower feasible integer endpoint can replace full X enumeration.",
-  "basis": ["The original task has finite integer bounds; the candidate uses lower-endpoint enumeration and the strategy-rule view is empty."],
-  "verification_conditions": [{
-    "condition": "Check monotonicity and that the chosen feasible endpoints preserve the fixed-Y optimum; reuse an existing comparison if available.",
-    "check_basis": "The original constraints and objective, the endpoint derivation and the captured implementation; an affordable finite comparison may supplement these."
-  }]
-}
-```
-
-For a covered control, suppose the frozen input actually shows published rule `12@3`, including its finite-interval premises, endpoint choice by objective direction and fallback for nonmonotone objectives. If the candidate repeats that method under those conditions, return 0 and omit `claim`:
-
-```json
-{
-  "decision": 0,
-  "basis": ["Published rule 12@3 already covers finite integer X intervals at fixed Y, lower-endpoint selection for this increasing minimization objective and full-enumeration fallback when monotonicity fails; this run adds no scope finding or meaningful independent evidence."]
-}
-```
-
-Use only rule IDs and versions actually present in the input; the control ID above is illustrative. If no concrete reusable increment with a check feasible during this run can be identified, return 0 with that specific reason and omit `claim`. Missing review history alone is not that reason. A 1 schedules a factual review; the review decides whether anything was learned and whether a rule can be published.
-
-For a bare modelling translation, suppose the task states a capacity limit and the candidate simply writes a linear capacity constraint. No specific transferable mechanism, boundary or operational finding beyond that translation has been identified. Return 0:
-
-```json
-{
-  "decision": 0,
-  "basis": ["The candidate translates a stated capacity limit into a linear constraint. That is required solving work, not a reusable increment, and no concrete mechanism or method boundary that this run could establish was identified."]
-}
-```
-
-When a condition is checked, add an item to the `hplus_verification` list in the `check-task --check` JSON. Supply the original `prediction_id`, the zero-based `condition_index`, `state:"checked"`, a `source`, and locatable `evidence_refs` such as `artifacts.submitted_script` and `task_check.checks`. Use `finding` to record what the check showed. An omitted state or missing support leaves the condition unknown. Use `not_checked` or `unavailable` honestly when the run could not complete the condition; never mark it checked to close the review, and never run a large complete re-solve merely to make it show as checked — an affordable small-scale check that verifies the mechanism is allowed.
-
-During H+ building, close-out schedules one required review per bound executed positive prediction, including failed attempts and incomplete verification. Missing or invalid decisions schedule as 0 with their own diagnostics. Executed H+ = 0 attempts remain available as comparisons.
+The frozen H+ signal schedules a review rather than promising publication. Assess its original hypothesis against actual evidence first. The review may legitimately conclude `already_covered`, `no_new_knowledge` or `insufficient_evidence`. Generalize only the supported mechanism and keep unsupported causes or transfer claims unknown. See [generalizing from cases](#generalize-the-method-from-cases).
 
 ## Take a required review
 
@@ -311,30 +238,7 @@ submission returns the same receipt; a conflicting payload is refused. After
 submission, read `result.induction_receipt` and use `induction-status` to
 confirm completion.
 
-### Legacy advanced interface
-
-`--relation` and `--review` remain accepted for compatibility and advanced
-operations that the compact interface deliberately does not expose, such as
-merge and explicit assertion audits. Do not combine them with `--submission`
-in one call.
-
-```bash
-orx induce --induction-id J \
-  --relation '{"when":"...","do":"...","expect":"...","evidence":["EX"],
-               "publication":{"state":"candidate","reason":"..."}}' \
-  --review '{"outcome":"new_rule",
-             "comparison":{"sufficient":true,"substantive":true,
-                           "basis":"derivation","source":"...",
-                           "assessment":"...","evidence_refs":["EX"]}}'
-```
-
-The legacy spelling uses `review.outcome` instead of `result`, separate
-`relation.evidence` and `comparison.evidence_refs`, and explicit
-`sufficient`/`substantive` booleans. Those are exactly the fields the compact
-interface translates; use one interface consistently. For merge use
-`operation:"merge"` with `merge_entry_ids` and `merge_reason`; for assertion
-audits use `--verify` or an embedded `check`. Existing-entry use and utility
-judgements still use `--attribute-effect` (no compact equivalent).
+The compact submission is the normal review interface. Existing-entry utility uses the separate effect judgement below. Do not mix `--submission` with legacy `--relation`/`--review` in one call.
 
 ## Read material and choose comparisons
 
@@ -541,75 +445,7 @@ evidence is insufficient for either a rule or a no-increment conclusion.
 
 ### Worked review flows
 
-The three outcomes below use the same review protocol and differ only in what
-the evidence supports. EX and J are real IDs; SOURCE_FACT_REF and
-BASELINE_SNAPSHOT_REF come from `result.induction_gate`.
-
-**new_rule — a specific mechanism survived review.** The frozen claim proposed
-that capacity shared between a training phase and a production phase is easy to
-deduct in only one phase. The run's base check, the attached script and the
-comparison with the failed one-phase attempt isolate the step. Read the
-material, then submit:
-
-```bash
-orx induce --induction-id J \
-  --submission '{
-    "result":"new_rule",
-    "rule":{
-      "when":"A model has a training phase and a production phase that share one resource capacity, and the task states the resource is unavailable in both phases.",
-      "do":"Deduct that resource capacity from every phase in which it is unavailable, not only the production phase. Recompute resource usage in both phases and keep the same phase scope in the check.",
-      "expect":"Preserves the stated availability constraint across the whole horizon."
-    },
-    "basis":{"kind":"derivation","refs":["EX","SOURCE_FACT_REF"],
-             "analysis":"The captured one-phase and two-phase runs differ only in the capacity deduction; the two-phase version preserves the stated availability constraint and the objective."},
-    "hypothesis_outcome":"supported",
-    "publication":{"state":"published","reason":"The derivation and the recorded comparison support this scope."}
-  }'
-```
-
-Read `result.induction_receipt`: `outcome=new_rule`, the written version and
-`verification[].state` for each condition. A condition that was not actually
-checked stays `unknown` even when the rule is accepted.
-
-**no_new_knowledge — the hypothesis dissolved.** The frozen claim suggested that
-a standard capacity constraint might hide a modelling trap. The execution shows
-the statement gave the limit directly, the code wrote `sum(q) <= cap`, and the
-recorded check matched the task. There is no reusable increment. Submit:
-
-```bash
-orx induce --induction-id J \
-  --submission '{
-    "result":"no_new_knowledge",
-    "hypothesis_outcome":"refuted",
-    "deviation_reason":"The capacity limit was stated directly; no boundary or mechanism was tested.",
-    "basis":{"kind":"recorded_checks","refs":["EX","task_check.checks"],
-             "analysis":"The recorded check only confirms the stated capacity limit; it provides no specific reusable mechanism, scope correction or independent verification finding."}
-  }'
-```
-
-Receipt: `outcome=no_increment`, learning label 0 when the no-increment
-conclusion is supported, and no rule. `hypothesis_outcome` still records
-`refuted`; the hypothesis outcome and the learning result are separate fields.
-
-**insufficient_evidence — the condition was not completed.** The frozen claim
-asked whether a two-solver comparison would expose a numerical boundary, but
-the second solver was unavailable in the sandbox and the run kept only one
-solver's result. The self-check committed what it could; the H+ condition is
-not checked. Submit:
-
-```bash
-orx induce --induction-id J \
-  --submission '{"result":"insufficient_evidence",
-    "hypothesis_outcome":"unknown",
-    "deviation_reason":"The second solver was unavailable; no independent boundary check exists in this execution."}'
-```
-
-Receipt: `outcome=insufficient_material`, learning label unknown, no rule, and
-the verification item stays `unknown`. This is a COMPLETED review, not a failed
-one; it must not be reported as a verified hypothesis. If a run produces both a
-refuted original claim and an unrelated supported finding, record the refuted
-outcome and submit the supported finding as its own `new_rule` with its own
-basis.
+Use the complete submissions above and in [Minimal submissions](#minimal-submissions): read J's frozen claim and baseline → inspect actual and contrasting facts → compare existing rule scope → choose the supported result → optionally preview → submit with the same J → inspect receipt and pending status. For an unsupported hypothesis and a separately supported incidental mechanism, retain an honest `hypothesis_outcome` and explain the different finding in `basis.analysis`.
 
 ### Read publication, completion and learning separately
 
@@ -625,17 +461,7 @@ A `wm-hplus-review/2` receipt supports label 1 for an actual new version with a 
 
 Read material for J before submitting. If `index_sync.state` is `deferred`, retry the identical submission to resume indexing with the saved receipt. A completed J accepts only the same submission on retry.
 
-H+ freezes its decision, hypothesis, applicability, verification conditions and
-prediction/context identity before execution. It does not retain the whole
-world-model context as `hplus_input`. Prospective positive reviews and nohplus /
-random controls retain a compact prediction-time baseline with existing rule/body
-references; frozen/manual and ordinary H+=0 paths keep their signal without an
-unused full input. In particular, nohplus H+=0 still needs its frozen baseline.
-Unexecuted/skipped new inputs are released when no recorded consumer needs them.
-Pending jobs and valid completed learning receipts retain their actual baseline
-dependencies. A missing control baseline is reported unavailable, never replaced
-with current knowledge. Older full-input references remain readable without
-automatic migration.
+The prediction-time baseline stays frozen. If it is unavailable, report that gap; never substitute current knowledge to settle a historical claim.
 
 ## Existing-entry use and utility
 
@@ -720,20 +546,10 @@ Use task checks and derivations that cover the actual effect claimed. For cost c
 
 Keep failed attempts as contrasts. Use `exclude-execution` and `restore-execution` to correct evidence validity. Later checks can supply missing support. A learning label can return to unknown if its supporting facts are withdrawn.
 
-## Learning feedback and experiment modes
+## Learning feedback
 
-Later `plan-next` calls in the same memory home select applicable receipts recorded before the decision cutoff. Read [prediction input audit](world_model_contract.md#4-inspect-a-prediction-and-its-input) to see which feedback reached the provider.
+Later decisions use applicable settled receipts available at their cutoff. Inspect delivered feedback via [prediction input audit](world_model_contract.md#4-inspect-a-prediction-and-its-input).
 
 Use a supported covered/no-increment conclusion as negative feedback only for a specifically comparable mechanism and its premises. Insufficient evidence, unfinished or unobserved induction, and execution failures that prevent verification leave the hypothesis unknown. Empty feedback does not imply no learning opportunity; none of these unknowns justifies globally tightening H+.
 
-Ordinary prediction homes enable H+ by default. To set it explicitly, use global `--induction-mode hplus` or `OR_INDUCTION_MODE=hplus`. Settle required reviews before freezing the library. Use separate homes for [H+, NoH+ and random controls](../docs/validation/hplus_binary.md) and follow the [fixed-memory test procedure](snapshot_lifecycle.md#fixed-memory-testing-with-per-question-copies).
-
-## Legacy CLI review details
-
-The legacy advanced form
-`orx induce [--induction-id J] [--review JSON_OR_FILE] [--relation JSON] [--strategy S] [--note TEXT] [--verify JSON] [--attribute-effect JSON]`
-remains accepted for compatibility (merge, assertion audits and existing-entry
-utility management) but cannot be mixed with `--submission` in one call.
-Assertions in `--verify` take precedence over assertions embedded in
-`--relation`; `--attribute-effect` records a sourced judgment about an adopted
-rule. See [version use and utility](induction.md#existing-entry-use-and-utility).
+Complete all scheduled reviews in the same memory home before starting the next task. The host owns experiment modes and deployment configuration.

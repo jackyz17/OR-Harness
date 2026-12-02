@@ -18,7 +18,7 @@ Routine solving: `profile` → `recall` → `plan-next` → `execute` → `check
 | Report or recover | `action`, `amend-cost`, `choose-next`, `bind-strategy` |
 | Maintain the store | `exclude-execution`, `restore-execution`, `retire`, `rebuild-index`, `archive-calibration`, `enforce-window` |
 
-Detailed host reporting and recovery: [host_operations.md](host_operations.md). Store and fixed-memory operations: [snapshot_lifecycle.md](snapshot_lifecycle.md).
+Use [record and cost](#6-record-facts-and-cost) for observed usage, [execution diagnostics](#submission-and-runtime-diagnostics) for failed submissions, and [context expiry](world_model_contract.md#context-reuse-and-expiry) for released inputs. Host integration and maintenance are host responsibilities.
 
 ## 2. IDs and shared rules
 
@@ -56,11 +56,11 @@ Find related execution evidence and strategic knowledge. `--top` caps returned h
 
 Check a rule's premises and `rule.view_version` before adoption. `structural_match` is `applies|conflicts|unknown`; similarity is cosine similarity. Empty or unknown predicates are not structural matches. Semantic-only rules require vector retrieval. Adapt `method.actual` rather than merely `method.planned`; cite the cases with `--adapted-from`. Use `inspect_hint` for missing details.
 
-If retrieval is degraded, read `degraded.reason` and `recall_budget.omitted_without_machine_support`. Restore the backend/index when needed; do not treat withheld rules as structural matches. See [retrieval modes and configuration](world_model_contract.md#recall-and-embedding-configuration).
+If retrieval is degraded, read `degraded.reason` and `recall_budget.omitted_without_machine_support`. Report backend/index problems to the host; do not treat withheld rules as structural matches or rebuild the official index during solving. See [retrieval modes and configuration](world_model_contract.md#recall-and-embedding-configuration).
 
 ### Embedding configuration
 
-See [embedding backend setup and thresholds](world_model_contract.md#embedding-configuration). No per-task configuration change is needed for ordinary recall.
+See [retrieval diagnostics and host configuration](world_model_contract.md#embedding-configuration). No per-task configuration change is needed for ordinary recall.
 
 ### `orx context --task t.json [--episode ep1] [--top 3] [--cir cir.json] [--math JSON] [--include-unverified] [--no-persist]`
 
@@ -89,9 +89,9 @@ Use `strategy_id` for a recorded method. Without one, the method receives a `can
 
 ### `orx [--world-model URL::MODEL] plan-next --task t.json [--episode E] --candidates specs.json [--cost-scales JSON_OR_FILE] [--horizon 1] [--max-calls N] [--time-budget S]`
 
-Predict G/C/R/H+ once per candidate using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`.
+Jointly predict G/C/R/H+ for all candidates in one call using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`.
 
-Decision completion establishes the implementation observation anchor. Write the selected method's code, then execute using P. No separate selection call is required. A new formal attempt requires a fresh decision in the same episode.
+If `selected_prediction_id` is null, read `plan.status`, `truncation_reason`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`; resolve that cause before planning again. Decision completion establishes the implementation observation anchor. Write the selected method's code, then execute using P. No separate selection call is required. A new formal attempt requires a fresh decision in the same episode.
 
 `--cost-scales` declares resource scales. `--execution-context runner.json` overrides `OR_EXECUTION_CONTEXT`; a legacy phase does not enter C. See [scoring](strategy_outcome.md#3-score-one-or-more-candidates).
 
@@ -136,7 +136,21 @@ For file tasks declare only public files in `task.input_resources` and read them
 
 #### Submission and runtime diagnostics
 
-Read `execution.execution_features.technical_outcome` for failure stage, cause, `process_started`, `executed`, `result_received` and `runtime_eligible`. Distinguish precondition refusal, submission rejection, environment failure, implementation failure and formal timeout. Solver time-limit results are not automatically Harness timeouts. See [technical receipt table](host_operations.md#submission-and-runtime-diagnostics).
+Read `execution.execution_features.technical_outcome` for failure stage, cause, `process_started`, `executed`, `result_received` and `runtime_eligible`. Distinguish precondition refusal, submission rejection, environment failure, implementation failure and formal timeout. Solver time-limit results are not automatically Harness timeouts.
+
+| Case | `failure_stage` | `process_started` / `executed` | Risk evidence |
+|---|---|---|---|
+| Syntax or documented script-contract rejection | `submission` | false / false | implementation failure |
+| Missing, changed or invalid input | `submission` | false / false | cause Unknown |
+| Process cannot launch | `launch` | false / false | environment failure |
+| Required isolation setup fails | `sandbox_setup` | true / false | environment failure |
+| Python/API exception or missing dependency | `runtime` | true / true | code error → implementation; dependency/license unavailable → environment |
+| Invalid delivered JSON/protocol | `result` | true / true | implementation failure |
+| Harness interrupts script | `runtime`, status `timeout` | true / true | formal timeout; code cause remains Unknown without evidence |
+| Harness deadline interrupts isolation setup | `sandbox_setup`, status `timeout` | true / false | formal timeout; algorithm runtime unobserved |
+| Solver's own time limit returns readable result | no failure stage | true / true | no Harness timeout |
+
+A pre-runtime rejection retains its action, reason and spent cost, but `runtime_eligible=false` supplies no evidence of algorithm runtime. A real failed bound attempt must be checked/recorded; repair needs a new plan. An exit-2 precondition refusal before an action begins is not a spent attempt.
 
 ### `orx check-task <execution_id> [--check JSON] [--verification JSON_OR_FILE] [--episode ep1]`
 
@@ -184,31 +198,51 @@ Save the original attempt with its check and receipts, including failures. `--me
 
 Read `recorded`, `prediction_checks[]`, `cost_completeness`, `cost_feedback`, `index_sync` and `unrecorded_staged_executions[]`. Only declared adoptions support entry prediction checks; an observation without an entry prediction has `hit=null`.
 
-For imports, discarding staged items, overrides and host-confirmed termination (`record --session`), see [record and host usage](host_operations.md#record-and-host-usage). Do not fabricate an execution for a host stop.
+`--execution JSON_OR_FILE` imports an actual record; `--discard-staged EX` discards a pending item. `--method`, `--method-actual` and `--used-entry-ids` fill missing declarations, without overwriting captured run facts.
+
+After a host-confirmed stop, preserve its reason and any staged EX; do not fabricate a solve:
+
+```bash
+orx record --session --task T --episode E --reason "HOST_REASON" --cancelled --attempted-execution EX
+```
+
+Omit `--attempted-execution` when none exists. This is a termination receipt, not permission to restart. See [budget and stop recovery](strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).
 
 ### Usage reports and overrides
 
-Attach actual usage for the corresponding scope with `--usage-file` or `--usage-host`. Missing measurements stay unknown. Token totals are prompt plus completion; reasoning and cached tokens are breakdowns. See [usage reports and overrides](host_operations.md#usage-reports-and-overrides).
+Attach actual usage with `--usage-file JSON_OR_PATH` or `--usage-host HOST`; keep the supplied scope. Missing measurements stay unknown. The executor records available wall time and solver runtime; host measurements cover Agent work. Bare overrides are estimates; `--override-source agent_observed|provider_usage` states observed provenance. Use `--force` only for an authorized correction of an existing framework measurement.
+
+```json
+{"schema":"or-host-usage/1","host":"generic","model":"HOST_MODEL",
+ "scope":{"task_id":"T","episode_id":"E","attempt_id":"EX"},
+ "tokens":{"prompt_tokens":700,"completion_tokens":300},
+ "tool_calls":9,"measured":["prompt_tokens","completion_tokens","tool_calls"],
+ "provenance":{"llm_tokens":"provider_usage","tool_calls":"agent_observed"}}
+```
+
+Use this shape for actual whole-attempt usage, replacing values with measurements. Prompt plus completion is the raw token total; reasoning/cache are breakdowns, not additions. Partial token evidence remains a lower bound. An attempt total does not establish a complete candidate window. The configured host reports timed candidate coverage; Harness slices current C at planning completion and next planning start/task end, adds independent in-window WM completions once and keeps missing/partial dimensions Unknown. Do not invent host coverage or include WM usage in the Agent total. Archived reports retain their declared scopes.
+
+`OR_HOST_USAGE_FILE` supplies a configured fallback. `--usage-host openclaw` resolves the host's per-execution or session report; `generic` resolves its generic report. Save a real attempt even with incomplete cost, and use `amend-cost` for a later actual report.
 
 ### `orx amend-cost <execution_id> [--override llm_tokens=1840,tool_calls=9] [--usage-file JSON|PATH] [--usage-host HOST] [--usage-source host] [--mode replace|increment] [--source agent_observed|agent_estimate|provider_usage] [--force]`
 
-Update a recorded cost with matching scope and provenance. Default `replace`; `increment` adds an observed amount. Read `cost`, `cost_measured`, `still_missing` and `usage` if supplied. See [cost corrections](host_operations.md#cost-corrections).
+Update a recorded cost with matching scope and provenance. Default `replace`; `increment` adds an observed amount. Read `cost`, `cost_measured`, `still_missing` and `usage` if supplied.
 
 ### `orx snapshot --task t.json [--episode ep1]`
 
-Inspect progress and budget; save a compact condition receipt. For reusable prediction inputs use `context`. See [snapshot lifecycle](snapshot_lifecycle.md).
+Inspect progress and budget; save a compact condition receipt. For reusable prediction inputs use `context`. See [context reuse and expiry](world_model_contract.md#context-reuse-and-expiry).
 
 ### `orx action --report TYPE --task t.json [--episode ep1] [--params JSON] [--outcome JSON] [--cost JSON] | --amend-cost ACTION_ID --cost JSON`
 
-Report actual external actions (`model|select_strategy|verify|finish_task`) with task JSON, not bare task ID. `--params`, `--outcome`, `--cost` are JSON objects/files. An action report does not submit G attribution. See [host action reports](host_operations.md#action-reports).
+Report actual external actions (`model|select_strategy|verify|finish_task`) with task JSON, not bare task ID. `--params`, `--outcome`, `--cost` are JSON objects/files. An action report does not submit G attribution. Read the returned action ID, status and outcome; retain real evidence references and actual cost. A `verify` report cannot replace `check-task`.
 
 ### Implementation and correction reports
 
-The host reports `implementation_facts`, `implementation_coverage` and `correction_coverage` with the selected P, actual event/action times and evidence references. Unknown or incomplete coverage must remain explicit. See [report schemas](host_operations.md#implementation-and-correction-reports).
+The host reports `implementation_facts`, `implementation_coverage` and `correction_coverage` with the selected P, actual event/action times and evidence references. Unknown or incomplete coverage must remain explicit. These are host-supplied facts. Solving Agents retain actual failure/repair/check artifacts and report uncertainties through the configured host; they must not fabricate event identities, coverage or root causes to obtain a numeric label. Read [observation meanings](episode_closeout.md#implementation-observation-and-correction-counting).
 
 ### `orx budget --task ID [--episode ep1] [--declare llm_tokens=50000,...]`
 
-Read `status`, `exceeded_dims`, `episode_exhausted`, `attempt_limited`; `--declare` saves limits. Unknown usage leaves the budget unconfirmed. Exhaustion or a confirmed host stop blocks new planning/execution. Formal attempt increments (0/1/1 for three attempts) differ from C's started corrective-round observation. See [budget details](host_operations.md#budget-and-retry-observations).
+Read `status`, `exceeded_dims`, `episode_exhausted`, `attempt_limited`; `--declare` saves limits. Unknown usage leaves the budget unconfirmed. Exhaustion or a confirmed host stop blocks new planning/execution. Formal attempt increments (0/1/1 for three attempts) differ from C's started corrective-round observation. See [budget states and legal recovery](strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).
 
 ## 7. Close out and inspect calibration
 
@@ -269,7 +303,7 @@ Forward calibration, publication/verification and actual use/effect are separate
 
 ## 10. Corrections and store maintenance
 
-These are explicit recovery/maintenance operations, not routine solving steps. See [full maintenance contracts](snapshot_lifecycle.md#store-corrections-and-maintenance).
+These are explicit recovery/maintenance operations, not routine solving steps. Use only within the authorized host maintenance scope; these commands are not a way around a solving limit.
 
 ### `orx exclude-execution --execution EXECUTION_ID --reason "..." [--superseded-by EXECUTION_ID]`
 
@@ -297,4 +331,14 @@ Enforce the evidence window while protecting calibration and late-check scopes. 
 
 ## Input lifecycle and fixed-memory maintenance
 
-`orx context --context-id CTX --audit` reads the saved input manifest. `orx --home BASE fork-memory --destination NEW_HOME` creates an isolated per-question copy; reuse the copy across retries. `orx --home COPY maintain-snapshots` previews maintenance. See [snapshot lifecycle](snapshot_lifecycle.md) for apply, backup, expiry and vacuum options.
+`orx context --context-id CTX --audit` reads a retained manifest. A released working input is not reconstructed from today's bank; use [context expiry recovery](world_model_contract.md#context-reuse-and-expiry).
+
+These installed CLI operations belong to host/developer maintenance. They are listed here for command lookup, not performed during ordinary solving:
+
+```bash
+orx --home BASE fork-memory --destination NEW_HOME
+orx --home COPY maintain-snapshots
+orx --home COPY maintain-snapshots --apply
+```
+
+`fork-memory` creates a per-question copy and refuses an existing destination. `maintain-snapshots` previews by default; `--apply` performs the reported maintenance. Do not run maintenance or change a formal experiment home without the host's explicit instruction.

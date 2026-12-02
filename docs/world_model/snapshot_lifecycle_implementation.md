@@ -1,6 +1,6 @@
 # 快照职责解耦：实现与验收记录
 
-日期：2026-10-15。对应 [本地审计计划](snapshot_lifecycle_audit_plan.md)；操作协议见 [生命周期、兼容与维护](../../references/snapshot_lifecycle.md)。
+日期：2026-10-15。对应 [本地审计计划](snapshot_lifecycle_audit_plan.md)；操作协议见 [生命周期、兼容与维护](snapshot_lifecycle.md)。
 
 ## 基线、交付位置与范围
 
@@ -109,7 +109,7 @@ orx --home /work/bank-copy maintain-snapshots --apply --backup /work/backups/ban
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python -m unittest discover -s tests/harness -q
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python references/examples/_check_docs.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python docs/validation/examples/_check_docs.py
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python docs/world_model/repro_snapshot_lifecycle.py
 ```
 
@@ -133,12 +133,12 @@ docs/world_model/snapshot_lifecycle_implementation.md
 docs/world_model/snapshot_lifecycle_measurements.json
 references/commands.md
 references/episode_closeout.md
-references/examples/_check_docs.py
+docs/validation/examples/_check_docs.py
 references/examples/capability_evolution.py
-references/examples/episode_closeout.py
-references/examples/prediction_context.py
+docs/validation/examples/episode_closeout.py
+docs/validation/examples/prediction_context.py
 references/prediction_context.md
-references/snapshot_lifecycle.md
+docs/world_model/snapshot_lifecycle.md
 references/strategy_outcome.md
 references/world_model_contract.md
 src/or_harness/api.py
@@ -178,3 +178,70 @@ tests/harness/test_world_model.py
 在真实远端历史的移植副本上重新运行全量回归：**1,710 项通过，122.799 秒**（`/tmp/or-harness-upload-tests.log`）；文档检查通过（`/tmp/or-harness-upload-docs.log`），`git diff --check` 通过。前次实际运行的 13 个示例结果保留为历史验收，没有将本次文档存在性检查重复计作运行。
 
 PR 以 `world-model-integration` 为目标，上传操作不自动合并 PR。用户主库和 DS 库仍未修改。
+
+
+## Calibration retention, counting and late corrections
+
+### Two counting units
+
+- `groups` evaluates eligible prediction-observation pairs. A probability requires a known label to enter Brier or the paired occurrence rate.
+- `occurrence` counts actual observations from current window facts, once per execution or once per episode for `budget_exhausted`. Read `n_observation_units`, `n_occurred`, `n_not_occurred`, and `n_unknown`. `unit_occurrence_rate` divides by labelled observation units, including labelled executions without predictions. An excluded execution can still contribute an observed event while leaving the prediction-pair sample.
+
+### The risk-event vocabulary (`wm-events/4`)
+
+`wm-events/4` changes one rule: `timeout` means the harness wall-clock limit INTERRUPTED the attempt, not a solver-reported time-limit status that still delivered a result. Old evaluations keep their stored version and are grouped under `timeout` (no rule suffix).
+
+| Event | Unit | Evidence |
+|---|---|---|
+| `implementation_failure` | Selected candidate implementation window | [Implementation facts and coverage](#implementation-observation-and-correction-counting) |
+| `environment_failure` | Execution | `error_class == 'environment'` (dependency, licence, permission, external service; an ordinary code error is an implementation failure) |
+| `timeout` | Execution | `status == 'timeout'` AND the attempt was interrupted before a usable result (a solver-returned time-limit result is not this event) |
+| `solver_reported_infeasible` | Execution | `status == 'infeasible'` |
+| `task_check_failed` | Execution | `task_check.state` |
+| `budget_exhausted` | Episode | Ledger from decision anchor to task end |
+
+For `budget_exhausted`, a measured episode limit overrun or an explicit budget-termination receipt supplies `occurred`. A finished episode with all declared episode dimensions measured within limits supplies `not_occurred`. Other cases stay unknown. A change to the budget declaration after prediction makes this event non-comparable.
+
+### Per-statistic thresholds
+
+`--min-samples` (default 5) counts distinct `(task_id, episode_id)` pairs separately for each statistic. Inspect `benefit_evidence`, `cost_evidence[dim]`, `interval_evidence`, and `brier_evidence_by_event[event]` for support. A statistic below the minimum reports `insufficient_evidence`. `under_sampled_statistics` identifies gaps in partially supported groups.
+
+## 6. Retention: three separate scopes
+
+```bash
+orx inspect --bank retention
+orx archive-calibration [--dry-run]
+```
+
+| Scope | What it retains | Default | Setting |
+|---|---|---|---|
+| Calibration window | Closed task-episodes used as samples | 50 | `OR_CALIBRATION_WINDOW` |
+| Late-check grace | Online details for out-of-window episodes with executions awaiting a task verdict | 30 days | `OR_CALIBRATION_LATE_CHECK_GRACE_DAYS` |
+| Archive caps | Per-file size, total size, and file age. The oldest files expire first. | 64 MB / 1 GB / 365 days | `OR_CALIBRATION_ARCHIVE_*` |
+
+Archive removes online prediction, evaluation, and context details after writing them to `{home}/archive/calibration/calibration-NNNN.jsonl`. The close-out registry keeps the episode identity and close time for repeat close calls and window selection. Restored archive details are available for audit. The registry still determines the window.
+
+Close-out automatically checks whether archival is due (`OR_CALIBRATION_AUTO_ARCHIVE_THRESHOLD`, default 200). A preview can report `pending_migration` for a store that needs a close-out registry. Use `orx calibration --rebuild` or a real archive pass to backfill it from the stored close times.
+
+### The evidence window (bounding the RAW evidence bank)
+
+```bash
+orx enforce-window [--window-episodes 800] [--open-grace-days 30] [--dry-run]
+```
+
+| Scope | Default | Setting |
+|---|---|---|
+| Retained closed episodes of raw execution evidence | 800 | `OR_EVIDENCE_WINDOW_EPISODES` |
+| Grace for unclosed episodes | 30 days | `OR_EVIDENCE_OPEN_GRACE_DAYS` |
+
+The evidence pass runs after publication and archive maintenance. It evicts whole episodes, oldest first, along with their vectors and task-text versions no remaining execution uses. Calibration-window episodes, episodes in late-check grace, and unclosed episodes in open grace are protected. Use `--dry-run` to inspect eviction candidates. Published rules and archived evaluations retain their own records when source executions expire.
+
+## 7. Window rounds (the identity extension)
+
+Select one round with `ORHarness.strategy_execution_window(..., round_index=N)` or `win::task::episode::strategy::rN`. The window starts at that selection of the strategy and ends at the next recorded selection of any strategy. A second selection of the same strategy gets a separate window. A nonexistent round is non-comparable. A window ID without a round maps to `round_index=None`.
+
+## 8. Late evidence and corrections
+
+A later `check-task` adds evidence to the execution it cites. Read `validity_corrections[]` for observations re-derived under their original metrics and attribution rules. An agent-reported verification attached with `check-task --verification` is additional self-check material tied to that execution; it is NOT a framework task check and does not feed G, C, R or calibration. A `script_error` or `assertion_violations` verification is evidence that the self-check found a problem, not a pass. An H+ verification condition records only what this execution actually checked: `not_checked`, `unavailable` and unknown stay as recorded and are never upgraded to checked by a later rule validation or publication. A late check, exclusion, or restore inside the window can republish calibration (`calibration_republished`). The stored evaluation preserves the close-out facts. Use `orx calibration --rebuild` to regenerate the publication from current records without rerunning the solver or predictor.
+
+Use the check's recorded coverage when interpreting acceptance. Later reference comparisons can supply [offline induction evidence](../../references/induction.md#read-material-and-choose-comparisons) within their documented scope. Once evaluation detail is archived, later checks can annotate retained execution facts while the archived evaluation stays final.

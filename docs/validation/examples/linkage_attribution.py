@@ -34,7 +34,7 @@ It runs with NO real model (a fixed-output stub provider), NO network, NO
 API key and NO embedding service (the deterministic offline hashing backend
 is injected).
 
-    PYTHONPATH=src python3 references/examples/linkage_attribution.py
+    PYTHONPATH=src python3 docs/validation/examples/linkage_attribution.py
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402

@@ -72,7 +72,7 @@
 | `PYTHONPATH=src:tests/harness python3 -m unittest discover -s tests/harness -q` | 1,890 项通过，209.331 秒 |
 | 实际触及模块及既有 C/R、H+、索引修复定向回归 | 385 项通过，52.756 秒 |
 | 最后一次候选规整补充回归 | 38 项通过，2.609 秒 |
-| `PYTHONPATH=src python3 references/examples/_check_docs.py` | 通过，含 H+ 文档链接及归纳参数 |
+| `PYTHONPATH=src python3 docs/validation/examples/_check_docs.py` | 通过，含 H+ 文档链接及归纳参数 |
 | `python3 -m compileall -q src tests/harness references/examples` | 通过 |
 | 上轮真实旧库的原 CLI 提交重放 | 同一完整回执，无新动作，无历史结果改写 |
 
@@ -89,7 +89,7 @@ PYTHONPATH=src:tests/harness python3 -m unittest -q \
 
 ## 改动文件
 
-- [references/examples/_check_docs.py](../../references/examples/_check_docs.py)
+- [docs/validation/examples/_check_docs.py](examples/_check_docs.py)
 - [src/or_harness/api.py](../../src/or_harness/api.py)
 - [src/or_harness/cli.py](../../src/or_harness/cli.py)
 - [src/or_harness/world_model/hplus.py](../../src/or_harness/world_model/hplus.py)
@@ -105,3 +105,160 @@ PYTHONPATH=src:tests/harness python3 -m unittest -q \
 - [tests/harness/test_world_model_m6.py](../../tests/harness/test_world_model_m6.py)
 - [tests/harness/test_world_model_m6_closeout.py](../../tests/harness/test_world_model_m6_closeout.py)
 - `docs/validation/unified_u_simplification.md`（删除：仅文案断言）。
+
+
+## Scoring arithmetic and normalization audits
+
+### Scoring audit and synthetic arithmetic checks
+
+Each `candidates[].score` and `selected_score` carries the following audit.
+The CLI nests candidates under `result.plan`; the Python plan returns them
+directly. `selected_prediction_id` and `execution_allowed` identify the chosen
+candidate, while `execution_refusal_reason` explains the others.
+
+| Field in a score | Meaning |
+|---|---|
+| `cost_reported.values` | Raw declared active C predictions; absent/invalid dimensions remain unknown |
+| `scoring_basis.cost_dimensions` | Common valid dimensions actually charged |
+| `scoring_basis.cost_normalized_values` | Per-dimension soft-saturation values, at full calculation precision; omitted dimensions have no value |
+| `scoring_basis.cost_scales`, `cost_scale_sources` | Soft reference scales and their explicit, historical or cold-start provenance |
+| `scoring_basis.cost_weights` | Positive weights renormalized over the charged dimensions |
+| `scoring_basis.omitted_cost_dimensions`, `incomparable` | Reasons that reported dimensions or whole terms could not be used |
+| `scoring_basis.cost_weight_diagnostic`, `notes` | Nonblocking migration warning when legacy weight keys are present; configured dimensions are distinct from charged dimensions |
+| `cost_normalized` | Aggregated C, rounded to six decimals; null when unavailable |
+| `benefit_value`, `risk_effective`, `scoring_basis.utility_weights`, `utility` | G, R, alpha/beta/gamma and final U |
+
+Recompute C from the full-precision normalized values and weights. Recompute U
+from that **unrounded** C and the reported G/R and external coefficients,
+omitting unavailable terms; round C and U separately to six decimals at the
+end. No new persistent log or database schema is needed.
+
+For each decision in the experiment report, retain `selected_prediction_id`,
+the actual `plan.limits.cost_weights` and each candidate's existing score
+audit. Record the effective `cost_dimensions`, `omitted_cost_dimensions`,
+`cost_weights`, `cost_scale_sources` and whether `terms` contains C. A retained
+scale with `source=pre_decision_measured_history` uses the supported frozen P50
+and floor; `source=explicit_plan_limits` uses an explicit scale;
+`source=cold_start_default` uses the defaults above. Inspect sources per
+dimension, since one decision can mix them.
+
+Empty or insufficient history now permits C through cold-start scales, provided
+the candidates supplied common valid predictions and positive weights. This
+does not impute missing predictions or observations. With no common usable
+dimensions, `cost_dimensions=[]`, `cost_normalized=null` and C remains absent
+from `terms`. Direct scorer calls without a context require supplied scales;
+`plan_next` obtains them through `decision_cost_scales` before final scoring.
+
+The following are **synthetic fixtures only**, from
+`tests/harness/test_c_aggregation_weights.py`. Fixed scales in the dimension
+order above are `(99, 9999, 15, 3)`; G=0.8, R=0.2 and alpha=beta=gamma=1.
+These deliberately constructed resource combinations test arithmetic, not
+whether any real solving workflow has these costs.
+
+| Synthetic candidate | Raw four-dimensional costs | Normalized costs | Previous C | Current C | Previous U | Current U |
+|---|---|---|---:|---:|---:|---:|
+| A | `(99, 9999, 15, 0)` | `(0.5, 0.5, 0.5, 0)` | 0.196970 | 0.416667 | 0.403030 | 0.183333 |
+| B | `(0, 0, 0, 3)` | `(0, 0, 0, 0.5)` | 0.303030 | 0.083333 | 0.296970 | 0.516667 |
+
+The previous preference selects A; the current preference selects B. Neither
+dominates the other in all dimensions. With beta=0 both have U=0.6 under
+either preference, and the existing stable tie rule applies. Missing retries
+on one candidate removes retries for both and gives the current remaining
+weights `(0.4, 0.4, 0.2)`; no scale is derived from these predictions.
+Tests also cover per-dimension monotonicity, dominance,
+explicit empty/partial/zero overrides, single/multiple candidate agreement,
+audit recomputation and unchanged legacy reads.
+
+Real data must still validate resource preferences, sensitivity of selection
+to weights/scales and overlap among retries, time, tokens and tool calls. The
+synthetic checks establish no success-rate or measured resource advantage;
+the separate experiment environment performs the real-data and eight-task
+acceptance work.
+
+`result.selected_prediction_id` and `result.selected_score` are nullable.
+`result.plan.candidates[]` includes each original P, score, frozen candidate
+reference, `execution_allowed` and refusal reason. The completed selection action
+stores the same audit. `execute` checks ownership, task content, candidate,
+method, solver, config, finite U, selection and unused consumption. Bare strategy
+arguments, independent predictions, manual `choose-next --chosen`, or later
+`bind-strategy` cannot grant permission. `choose-next --rejected` remains useful
+for recording a declined plan; compatibility acceptance may reference only the
+winner and is reused at actual adoption.
+
+Runnable CLI checks with an explicit local substitute provider:
+
+```bash
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode single
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode multi
+```
+
+These verify one-call-per-candidate wiring, U, actual adoption and H+ receipts.
+Predictor discrimination still requires comparable attributable real executions.
+
+
+## Cost resource preference configuration details
+
+### C resource weights and explicit overrides
+
+The active default is `DEFAULT_PREDICTED_COST_WEIGHTS` in `core/schema.py`.
+These are **provisional engineering resource preferences**, not weights fitted
+to execution data and not an experimentally optimal configuration. Remaining
+time and generated tokens receive the largest shares; tool calls retain an
+independent charge, and retries retain a smaller share because their resource
+use can also appear in the other dimensions.
+
+| Dimension | Previous raw weight | Current raw weight | Current share with all four valid |
+|---|---:|---:|---:|
+| `remaining_latency_s` | 0.1 | 1.0 | 1/3 |
+| `output_tokens` | 1.0 | 1.0 | 1/3 |
+| `tool_calls` | 0.2 | 0.5 | 1/6 |
+| `retries` | 2.0 | 0.5 | 1/6 |
+
+For the common valid dimension set D, `w_d = raw_weight_d / sum(raw_weight_j
+for j in D)` and `C = sum(w_d * normalized_d for d in D)`. C stays in [0,1].
+Removing an unknown, invalid, differently scoped, unscaled or nonpositively
+weighted dimension removes it for every ranked candidate and renormalizes the
+remaining positive weights. No common valid dimensions means `C = null` and
+the C term is omitted from U. Six-decimal output rounding can
+produce ties; componentwise lower costs cannot produce a higher C on the same
+valid dimensions, scales and nonnegative weights.
+
+Precedence is an explicit `PlanLimits.cost_weights` / `plan_next(limits=...)`
+map, then `ORHarness(cost_weights=...)` / global CLI `--cost-weights`, then the
+four-dimensional default. Direct `score_strategy_outcome_predictions` calls
+use the same default when `PlanLimits.cost_weights is None`. An explicit map
+**replaces** the default: unspecified dimensions get no positive weight, a
+zero disables that dimension, and an explicit `{}` disables C. No output-token
+weight is silently added to a supplied map. These settings change only C's
+contribution to U; alpha/beta/gamma and H+ keep their existing meanings.
+
+Before an experiment, check the actual launch script and Python configuration
+for old explicit overrides. Remove the override (or use `cost_weights=None`)
+to use the current default; `{}` disables C and is not a request for defaults.
+For example, `--cost-weights llm_tokens=1,retries=2` still gives retries all of
+the positive active weight when retries has valid predictions and a scale.
+It does not activate the new four-dimensional preference. A map containing
+only `llm_tokens`, `solver_runtime_s` or `latency_s` gives no active C weight.
+
+Such legacy keys now produce a **nonblocking**
+`scoring_basis.cost_weight_diagnostic` and a note, also shown once in the CLI
+summary. It names ignored legacy keys, positive active **configured**
+dimensions and active dimensions without a positive configured weight. It
+does not migrate, merge, reject or replace the supplied map. Intentional
+active-only partial maps and explicit empty maps keep their existing behavior.
+
+For example, switch between the default and the previous preference using the
+existing CLI option (put global options before `plan-next`):
+
+```bash
+orx --cost-weights remaining_latency_s=1,output_tokens=1,tool_calls=0.5,retries=0.5 \
+  plan-next --task task.json --episode E --candidates candidates.json
+orx --cost-weights remaining_latency_s=0.1,output_tokens=1,tool_calls=0.2,retries=2 \
+  plan-next --task task.json --episode E --candidates candidates.json
+```
+
+Legacy `DEFAULT_COST_WEIGHTS`, `CostVector.scalarize()` and the selector's
+legacy cost-reporting defaults are unchanged. The active planner inherits
+`ORHarness.cost_weights` independently of `Selector.cost_weights`. Historical
+prediction/observation formats and measurements are unchanged; no old records
+are rewritten by changing a preference.

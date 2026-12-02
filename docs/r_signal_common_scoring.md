@@ -56,7 +56,7 @@ R 的共同集合来自参与排名候选的有效事件交集；未知/非法/�
 - `world_model/planner.py`：三项事件共同集合 E、`R = max` 及最大风险来源/遗漏审计；U 权重与 G/C/H+ 未改。
 - `world_model/episode_closeout.py`：`wm-events/4` 的 timeout 中断判定、三项事件绑定的 attempt 观测（`r_events_observation`）、逐事件覆盖率与 Brier。
 - 扩展现有 `tests/harness/test_r_technical.py`（提示词/解析/共同 E/max/未知与 0/重复与非法/旧口径/逐事件校准/证据块），并同步 `test_calibration_v2.py`、`test_episode_closeout.py`、`test_r23_budget_labels.py` 的版本与逐事件键断言。
-- `references/concepts.md`、`world_model_contract.md`、`strategy_outcome.md`、`episode_closeout.md` 与本文件同步运行定义。
+- `docs/concepts.md`、`world_model_contract.md`、`strategy_outcome.md`、`episode_closeout.md` 与本文件同步运行定义。
 
 ## 验证与边界
 
@@ -91,3 +91,37 @@ TMPDIR=$PWD/.tmp_tests PYTHONPATH=src:tests/harness python -m unittest \
 既有校准发布 → global history → candidate evidence 路径将当前候选对应的一条记录送入 `implementation_r_evidence.solver_interface_base_rate`，不向模型展示整个接口表。预算裁剪和极端摘要保留这条紧凑统计，以及统一命名的 `global_event_base_rates` / `global_prediction_performance`；总请求预算、60k 共享预算及局部案例上限不变。LLM 在支持充分时以接口发生率为经验起点，再结合接口/API 操作、技术障碍、局部缺陷与成功案例和可复用验证脚本推导最终概率。历史任务构成和策略选择也影响该比率，不能把它等同于候选条件概率或接口本身难度。样本少时仅作有限事实参考，并结合全局基率与具体证据；旧校准缺少该字段或接口未知时，沿用全局基率与局部案例路径，框架不回填、不强制修正概率。
 
 冻结测试期间，记忆库保持原有冻结方式；新关闭任务可以通过既有世界模型校准发布机制更新未来请求的接口统计。已经冻结的预测上下文按值保留当时的材料，不因后续发布而改变。不新增数据库扫描、模型调用或 embedding 调用，timeout、environment_failure、R 聚合和 U 均沿用原有逻辑。
+
+
+## Historical R recovery procedure
+
+### Recovering historical implementation labels
+
+This boundary correction keeps `wm-r-implementation-window/1` and `wm-r-max-event/2`. Existing live rederivation uses the original closeout cutoff and preserved actions/coverage; rebuild publishes effective labels, global/interface rates, R errors and paired facts without overwriting original predictions or Evaluations. Missing original facts cannot be recovered by inventing coverage. Historical frozen prediction inputs stay frozen.
+
+For an experiment home, first stop all writers, retain its original model identity, calibration window and minimum-sample configuration, and make a full home backup to a new path outside that home (including SQLite WAL and supporting artifacts). With the corrected code installed, use:
+
+```bash
+cp -a /abs/experiment-home /abs/experiment-home.before-r-boundary
+orx --home /abs/experiment-home calibration --rebuild > /abs/r-boundary-rebuild.json
+```
+
+If the experiment used an explicit `--min-samples N`, pass the same value. This runs no solver or model. In the CLI JSON's `result`, inspect `technical_r.events.implementation_failure` (`not_occurred`, `unknown`, `n_scorable`, `mean_brier`), `technical_r.solver_interface_base_rates` (canonical interface names such as `highs`), selected-window coverage, and `validity_corrections`. Eligible fully covered last candidates should move from Unknown to 0; incomplete candidates stay Unknown. Paired observations and later local R cases use the same effective labels. Repeating rebuild must not add Evaluations or duplicate selected-window facts. Exact totals depend on the surviving facts and configured window.
+
+To roll back with all writers stopped, use a new destination for the rebuilt copy:
+
+```bash
+mv /abs/experiment-home /abs/experiment-home.after-r-boundary
+cp -a /abs/experiment-home.before-r-boundary /abs/experiment-home
+```
+
+Restore the prior code/configuration before resuming. Keep both copies until checked. This procedure is for an explicitly requested recovery, not automatic database migration.
+
+
+## Implementation and correction event attribution
+
+Deduplicate events by stable ID within the task/episode; executor and host reports of the same terminal implementation error share `execution:EX:technical`. Distinct occurrences retain separate IDs, even when their exception text matches. Conflicting sources cannot establish a clean negative.
+
+Count distinct actually started correction rounds by round ID and start time. One round can address several defects. A failure, repair and formal resubmission in the same round count once when linked by `correction.retry_action_id`. A later forecast excludes rounds that began before its own decision anchor. If a failed attempt is followed by resubmission, the formal receipt can establish an additional round; ambiguous intervening repairs or conflicting round times leave only a lower bound and Unknown. A failed repair followed by new reimplementation is a separate started round.
+
+Retain original observations and versions; new numeric R/retries feedback uses matching contracts only. Abandoned implementations without formal execution remain auditable via their action facts and can accompany a later execution as context; they do not receive a fabricated Evaluation. Cross-task retrieval uses recorded Execution Evidence.

@@ -65,11 +65,11 @@ action `ac_d7afa0e3d549`. Solve and induction actions are distinct.
 Validation commands included:
 
 ```bash
-PYTHONPATH=src python3 references/examples/_check_docs.py
+PYTHONPATH=src python3 docs/validation/examples/_check_docs.py
 PYTHONPATH=src python3 docs/validation/run_review_eight_demo.py
-PYTHONPATH=src python3 references/examples/strategy_outcome.py
-PYTHONPATH=src python3 references/examples/method_evidence.py
-PYTHONPATH=src python3 references/examples/no_catalog.py
+PYTHONPATH=src python3 docs/validation/examples/strategy_outcome.py
+PYTHONPATH=src python3 docs/validation/examples/method_evidence.py
+PYTHONPATH=src python3 docs/validation/examples/no_catalog.py
 PYTHONPATH=src:tests/harness python3 -m unittest -q \
   test_end_to_end_cli.TestEndToEndCLI.test_normal_scored_cli_single_and_multiple_candidates
 git diff --no-index --check /tmp/or-harness-six-step-docs-before /tmp/or-harness-six-step-docs-after
@@ -95,16 +95,16 @@ after snapshots.
 - `references/commands.md`, `references/modeling.md`
 - `references/strategy_outcome.md`, `references/episode_closeout.md`
 - `references/induction.md`, `references/hplus.md`
-- `references/prediction_context.md`, `references/snapshot_lifecycle.md`
-- `references/concepts.md`
+- `references/prediction_context.md`, `docs/world_model/snapshot_lifecycle.md`
+- `docs/concepts.md`
 - `src/or_harness/cli.py` (text only)
-- `references/examples/_check_docs.py` (documented flag/example registration)
-- `references/examples/unified_solving.py` (shared task text field)
-- `references/examples/strategy_outcome.py` (direct scored selection)
-- `references/examples/episode_closeout.py` (historical-audit description)
-- `references/examples/method_evidence.py`, `references/examples/no_catalog.py`
+- `docs/validation/examples/_check_docs.py` (documented flag/example registration)
+- `docs/validation/examples/unified_solving.py` (shared task text field)
+- `docs/validation/examples/strategy_outcome.py` (direct scored selection)
+- `docs/validation/examples/episode_closeout.py` (historical-audit description)
+- `docs/validation/examples/method_evidence.py`, `docs/validation/examples/no_catalog.py`
   (publication and inspection explanations)
-- `references/examples/versioned_induction.py` (historical-audit docstring only)
+- `docs/validation/examples/versioned_induction.py` (historical-audit docstring only)
 - This report
 
 The complete induction command offered for review is in

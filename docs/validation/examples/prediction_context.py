@@ -1,6 +1,6 @@
 """Share a frozen wm-so/1 input across candidate predictions.
 
-Run from the repository root: PYTHONPATH=src python references/examples/prediction_context.py
+Run from the repository root: PYTHONPATH=src python docs/validation/examples/prediction_context.py
 This uses a deterministic local provider and a temporary memory directory.
 """
 import copy

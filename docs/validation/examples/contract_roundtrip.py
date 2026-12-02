@@ -2,7 +2,7 @@
 
 No model, no network, no solver, no credentials. Run from the repo root:
 
-    PYTHONPATH=src python3 references/examples/contract_roundtrip.py
+    PYTHONPATH=src python3 docs/validation/examples/contract_roundtrip.py
 
 It demonstrates the three things an outer harness agent actually needs:
 
@@ -31,7 +31,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402
 from or_harness.core.schema import CostVector  # noqa: E402

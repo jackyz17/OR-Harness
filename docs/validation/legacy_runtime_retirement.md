@@ -114,7 +114,7 @@ PYTHONPATH=src:tests/harness python -m unittest \
 | closeout 及校准去重 | 7 + 1 | 通过 |
 | H+、归纳提交、取材与正式发布 | 14 + 19 + 2 + 5 | 通过 |
 
-固定输入对照使用 [retirement_probe.py](../tests/harness/retirement_probe.py)：确定性时间/ID、本地 scripted provider、两个候选、一次临时执行、检查/记录/closeout 和 H+ review。修改前重复采集两次，再与修改后对照。探针会自行创建并清理临时记忆库，不读取实验库、不调用真实模型。
+固定输入对照使用 [retirement_probe.py](../../tests/harness/retirement_probe.py)：确定性时间/ID、本地 scripted provider、两个候选、一次临时执行、检查/记录/closeout 和 H+ review。修改前重复采集两次，再与修改后对照。探针会自行创建并清理临时记忆库，不读取实验库、不调用真实模型。
 
 ```bash
 # 在基线 checkout 中运行该探针；它从当前工作目录解析被测源码与 fixtures。

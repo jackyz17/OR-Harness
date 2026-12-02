@@ -34,11 +34,11 @@ AGENT_DOCS = (
     "references/induction.md",
     "references/commands.md",
     "references/episode_closeout.md",
-    "references/concepts.md",
+    "docs/concepts.md",
     "references/world_model_contract.md",
     "references/strategy_outcome.md",
     "references/modeling.md",
-    "references/snapshot_lifecycle.md",
+    "docs/world_model/snapshot_lifecycle.md",
 )
 
 

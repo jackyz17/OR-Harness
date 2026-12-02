@@ -30,8 +30,8 @@
 从仓库根目录执行，使用本机临时替身 provider 和两个全新隔离库；脚本实际调用 CLI，不使用测试授权 helper。
 
 ```bash
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode single
-PYTHONPATH=src python3 references/examples/unified_solving.py --mode multi
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode single
+PYTHONPATH=src python3 docs/validation/examples/unified_solving.py --mode multi
 ```
 
 每条命令都生成原题、候选和脚本，走完整评分、执行、检查、记录、收尾及归纳链。内部 `plan-next` 的两个实测命令（本机 provider 端口仅在该次脚本运行中有效）：
@@ -67,7 +67,7 @@ G=0.9、技术 R=0.1；同一候选同维度使用同一尺度的 C 和 U 保持
 | 定向 G/C/R、评分、CLI、H+、成本观测与快照回归 | 280 项通过，55.107 秒 |
 | `test_hplus_experiments test_experiments` | 6 项通过，37.628 秒 |
 | 原有执行前重复消费/工作目录拒绝等检查 | 4 项通过 |
-| `PYTHONPATH=src python3 references/examples/_check_docs.py` | 通过 |
+| `PYTHONPATH=src python3 docs/validation/examples/_check_docs.py` | 通过 |
 | 文档承诺的 14 个可运行示例 | 全部通过；增强后的单/多候选示例另各跑一次 |
 | `python3 -m compileall -q src tests/harness references/examples` | 通过 |
 
@@ -158,24 +158,24 @@ G=0.9、技术 R=0.1；同一候选同维度使用同一尺度的 C 和 U 保持
 - [docs/validation/unified_solving.md](../../docs/validation/unified_solving.md)
 - [docs/validation/unified_solving_demo.json](../../docs/validation/unified_solving_demo.json)
 - [references/commands.md](../../references/commands.md)
-- [references/examples/_check_docs.py](../../references/examples/_check_docs.py)
-- [references/examples/_result_keys.py](../../references/examples/_result_keys.py)
-- [references/examples/_workflow.py](../../references/examples/_workflow.py)
+- [docs/validation/examples/_check_docs.py](examples/_check_docs.py)
+- [docs/validation/examples/_result_keys.py](examples/_result_keys.py)
+- [docs/validation/examples/_workflow.py](examples/_workflow.py)
 - [references/examples/capability_evolution.py](../../references/examples/capability_evolution.py)
-- [references/examples/capability_followup.py](../../references/examples/capability_followup.py)
-- [references/examples/capability_gain.py](../../references/examples/capability_gain.py)
-- [references/examples/end_to_end.py](../../references/examples/end_to_end.py)
-- [references/examples/episode_closeout.py](../../references/examples/episode_closeout.py)
-- [references/examples/g_signal.py](../../references/examples/g_signal.py)
-- [references/examples/linkage_attribution.py](../../references/examples/linkage_attribution.py)
-- [references/examples/method_evidence.py](../../references/examples/method_evidence.py)
-- [references/examples/no_catalog.py](../../references/examples/no_catalog.py)
-- [references/examples/prediction_context.py](../../references/examples/prediction_context.py)
-- [references/examples/strategy_outcome.py](../../references/examples/strategy_outcome.py)
-- [references/examples/task_check.py](../../references/examples/task_check.py)
-- [references/examples/unified_solving.py](../../references/examples/unified_solving.py)
-- [references/examples/usage_accounting.py](../../references/examples/usage_accounting.py)
-- [references/examples/versioned_induction.py](../../references/examples/versioned_induction.py)
+- [docs/validation/examples/capability_followup.py](examples/capability_followup.py)
+- [docs/validation/examples/capability_gain.py](examples/capability_gain.py)
+- [docs/validation/examples/end_to_end.py](examples/end_to_end.py)
+- [docs/validation/examples/episode_closeout.py](examples/episode_closeout.py)
+- [docs/validation/examples/g_signal.py](examples/g_signal.py)
+- [docs/validation/examples/linkage_attribution.py](examples/linkage_attribution.py)
+- [docs/validation/examples/method_evidence.py](examples/method_evidence.py)
+- [docs/validation/examples/no_catalog.py](examples/no_catalog.py)
+- [docs/validation/examples/prediction_context.py](examples/prediction_context.py)
+- [docs/validation/examples/strategy_outcome.py](examples/strategy_outcome.py)
+- [docs/validation/examples/task_check.py](examples/task_check.py)
+- [docs/validation/examples/unified_solving.py](examples/unified_solving.py)
+- [docs/validation/examples/usage_accounting.py](examples/usage_accounting.py)
+- [docs/validation/examples/versioned_induction.py](examples/versioned_induction.py)
 - [references/induction.md](../../references/induction.md)
 - [references/strategy_outcome.md](../../references/strategy_outcome.md)
 

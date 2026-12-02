@@ -1029,7 +1029,7 @@ class TestDocumentationMatchesCode(unittest.TestCase):
         import subprocess
         root = os.path.abspath(os.path.join(os.path.dirname(__file__),
                                             "..", ".."))
-        script = os.path.join(root, "references", "examples", "_check_docs.py")
+        script = os.path.join(root, "docs", "validation", "examples", "_check_docs.py")
         self.assertTrue(os.path.exists(script), "doc checker is missing")
         env = dict(os.environ, PYTHONPATH=os.path.join(root, "src"))
         completed = subprocess.run(
@@ -1056,7 +1056,7 @@ class TestDocumentationMatchesCode(unittest.TestCase):
         import subprocess
         root = os.path.abspath(os.path.join(os.path.dirname(__file__),
                                             "..", ".."))
-        script = os.path.join(root, "references", "examples",
+        script = os.path.join(root, "docs", "validation", "examples",
                               "contract_roundtrip.py")
         env = dict(os.environ, PYTHONPATH=os.path.join(root, "src"))
         completed = subprocess.run(
@@ -1073,7 +1073,7 @@ class TestDocumentationMatchesCode(unittest.TestCase):
         import subprocess
         root = os.path.abspath(os.path.join(os.path.dirname(__file__),
                                             "..", ".."))
-        script = os.path.join(root, "references", "examples",
+        script = os.path.join(root, "docs", "validation", "examples",
                               "no_catalog.py")
         env = dict(os.environ, PYTHONPATH=os.path.join(root, "src"))
         completed = subprocess.run(

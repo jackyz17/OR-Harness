@@ -68,7 +68,7 @@ class TestEndToEndCLI(HarnessTestCase):
 
     def test_normal_scored_cli_single_and_multiple_candidates(self):
         import importlib.util
-        spec=importlib.util.spec_from_file_location('unified_solving',REPO/'references/examples/unified_solving.py')
+        spec=importlib.util.spec_from_file_location('unified_solving',REPO/'docs/validation/examples/unified_solving.py')
         example=importlib.util.module_from_spec(spec);spec.loader.exec_module(example)
         for mode,calls in [('single',2),('multi',2)]:
             with self.subTest(mode=mode):

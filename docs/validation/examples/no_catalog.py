@@ -3,7 +3,7 @@ records what happened.
 
 Run from the repo root:
 
-    PYTHONPATH=src python3 references/examples/no_catalog.py
+    PYTHONPATH=src python3 docs/validation/examples/no_catalog.py
 
 The walkthrough answers one question: **what happens when the framework has
 no built-in strategy directory at all?** The sequence is the whole flow the
@@ -31,7 +31,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402

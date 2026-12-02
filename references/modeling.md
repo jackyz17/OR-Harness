@@ -8,55 +8,43 @@ The minimal legacy task file is `{"task_id":"T","family":"assignment","text":"Ac
 
 Read `result.profile`, `result.derivation`, `result.coupling.modeling_guidance`, and `result.coupling.health` from `profile`. See [the command reference](commands.md#3-understand-and-retrieve) for profile and recall outputs. After execution, follow [the self-check step](../SKILL.md#3b-self-check-the-answer-then-decide-to-repair-re-solve-or-commit).
 
-## Syntax (five blocks)
+## Complete task and CIR example
 
-Headers are case-insensitive, with an optional trailing colon. `#` comment lines are ignored.
+Keep the original text and identity in the same file throughout the lifecycle. This small integer task has an explicit linear objective and constraints; the CIR records the original relationship pattern, before choosing substitution, enumeration or MILP.
 
+```json
+{
+  "task_id":"cart-example", "family":"transportation",
+  "text":"Choose integer counts M and L of medium and large carts to maximize rice transported. Medium carts require 2 horses and carry 30 kg each. Large carts require 4 horses and carry 70 kg each. Use at most 60 horses, at least 5 carts of each size, and exactly 3 medium carts for every large cart.",
+  "spec":{"linearity":"linear"},
+  "coupling":{
+    "entities":[{"name":"horses","kind":"resource","attrs":{"available":60}}],
+    "decisions":[
+      {"name":"M","kind":"cart_count","indexes":["cart_type"],"attrs":{"domain":"integer"}},
+      {"name":"L","kind":"cart_count","indexes":["cart_type"],"attrs":{"domain":"integer"}}
+    ],
+    "constraints":[
+      {"id":"C1","kind":"capacity","expr":"2*M + 4*L <= 60 horses"},
+      {"id":"C2","kind":"ratio","expr":"M = 3*L"},
+      {"id":"C3","kind":"minimum","expr":"M >= 5; L >= 5"}
+    ],
+    "relations":[
+      {"source":"M","target":"horses","type":"uses_resource","evidence":"semantic","detail":"Each medium cart needs two horses."},
+      {"source":"L","target":"horses","type":"uses_resource","evidence":"semantic","detail":"Each large cart needs four horses."},
+      {"source":"M","target":"L","type":"depends_on","evidence":"declared","detail":"The stated ratio couples both cart counts."}
+    ],
+    "coupling_groups":[{"type":"shared_bottleneck","members":["M","L"],"resource":"horses","implication":"Enforce one horse limit over both cart types."}],
+    "issues":[]
+  }
+}
 ```
-SETS:
- i in Projects = {p0, p1}
- j in Resources = {r0, r1}
-PARAMETERS:
- E[i,j]
- C[i,j]
- alpha
- limit[j]
-VARIABLES:
- x[i,j] continuous >= 0
- y[i] binary
-OBJECTIVE:
- maximize sum(i, sum(j, (E[i,j] - alpha * C[i,j]) * x[i,j]))
-CONSTRAINTS:
- C1: sum(i, x[i,j]) <= limit[j]
- C2: sum(j, C[i,j] * x[i,j]) <= budget
+
+```bash
+orx profile --task task.json
+orx recall --task task.json --top 5
 ```
 
-- **SETS**: `index in Name = {members}` — members become resolvable literal indices.
-- **PARAMETERS**: `name[index-expr]` — declared for symbol cross-reference.
-- **VARIABLES**: `name[index-expr] type` — type is `binary`, `integer`, or `continuous` (default).
-- **OBJECTIVE**: one line, `maximize`/`minimize` + expression. `sum(index, expr)` is summation notation.
-- **CONSTRAINTS**: one per line, `Cn: expression`.
-
-## Constraint label rules (critical)
-
-Labels MUST be `C1`, `C2`, `C3`, ... — anything else is rejected by L2. This is the single most common verification failure.
-
-## Verification layers (deterministic, no LLM)
-
-**L1 — format**: all five blocks present and non-empty.
-
-**L2 — symbol cross-reference**: every symbol referenced in OBJECTIVE/CONSTRAINTS must be declared in SETS/PARAMETERS/VARIABLES (or be a reserved token: `sum`/`prod` notation, math keywords and functions, `Cn` labels, single-letter index variables inside brackets).
-
-Issues come back as `{layer, code, detail}` — e.g. `[L2] undefined_symbol: 'budget' is referenced in C2 but not declared`. Fix them and resubmit the task JSON; the framework never loops or regenerates on its own.
-
-## What the framework derives from it
-
-- **resource_coupling** = fraction of variables appearing in more than one constraint. In the example above, `x` appears in both C1 and C2 → rc = 1.0. Drop C2 and rc = 0.0 (constraints independent).
-- **temporal_coupling** = fraction of variables indexed by a temporal set (name matching time/period/stage/day/hour/week/month).
-- **route_complexity** = fraction of variables indexed by a network set (arc/edge/road/link/route/leg).
-- **semantic_coupling** is NOT derived — business semantics are invisible to structure; supply it via `annotations.coupling.semantic_coupling` to keep it in the profile. It is understanding-level information: it never enters grouping keys or entry predicates (only the derived dimensions `resource_coupling` / `temporal_coupling` / `route_complexity` condition the statistics, so an unverifiable hand-typed number can never split the evidence or block a match).
-
-If you also supply coupling values and they contradict the derivation across a bin boundary, `orx profile` returns `coupling_warnings` — the structural measurement wins for grouping; your original values are preserved in annotations.
+Read `result.profile`, `result.derivation` and `result.coupling.health`/`modeling_guidance`. Correct a `cir_format` error using `error.hint` and re-run profile. Then recall and generate candidates from the supported structure. The example is a representation, not a solution or correctness certificate.
 
 ## Coupling-Aware Intermediate Representation (CIR)
 
@@ -109,10 +97,6 @@ These six keys are the ONLY allowed ones. A `coupling` object carrying anything 
 
 Every rejection carries a `hint`, and the two mistakes that actually happen — nesting and scalar confusion — get a targeted one. `OR_CIR_STRICT=0` downgrades the policy checks (`unknown_keys`, `empty_cir`) for a legacy task, reporting them in `result.coupling.shape_lints` instead of failing; structural problems (`not_object`, `bad_type`) are never downgraded, because a payload that cannot be deserialized has no lenient reading.
 
-### Health (what the CIR actually contributed)
-
-`result.coupling.health` reports `{present, parsed, entities, decisions, constraints, relations, issues, contributes_scalars, note}`. `contributes_scalars` is false when the CIR carries no decisions — and a CIR with no decisions derives NO scalar dimension, so a profile whose coupling came from the CIR can silently have come from nowhere. Read `health.note` rather than assuming a present CIR means a structural signal.
-
 ### Evidence levels (critical)
 
 | Level | Meaning |
@@ -127,6 +111,10 @@ Co-occurrence is structural evidence only. A semantic relation (`shares_resource
 
 - **L1 — format**: required fields present, no duplicate node names, valid evidence levels.
 - **L2 — referential integrity**: every relation source/target and coupling-group member/resource must resolve to a known entity, decision, or constraint.
+
+### Health (what the CIR actually contributed)
+
+`result.coupling.health` reports `{present, parsed, entities, decisions, constraints, relations, issues, contributes_scalars, note}`. `contributes_scalars` is false when the CIR carries no decisions — and a CIR with no decisions derives NO scalar dimension, so a profile whose coupling came from the CIR can silently have come from nowhere. Read `health.note` rather than assuming a present CIR means a structural signal.
 
 ### What the framework derives
 
@@ -157,27 +145,6 @@ it replaces neither the agent's judgment about which constraints matter nor an
 optimality argument the task requires. An agent-run verification script and its
 result can be attached to the same execution with `check-task --verification`
 and stay a separate, agent-reported source.
-
-## CLI profile input example
-
-Read the pre-strategy structure and modelling guidance. CIR comes from `--cir` or `task.coupling`. Use lists under `entities`, `decisions`, `constraints`, `relations`, `coupling_groups` and `issues`. Name entities and decisions, give constraints IDs, and give coupling groups a `type`. Relation endpoints refer to declared nodes.
-
-```json
-{"coupling": {
-  "entities": [{"name": "R1", "kind": "resource", "attrs": {}}],
-  "decisions": [{"name": "production", "kind": "production", "indexes": ["product", "period"], "attrs": {"domain": "integer"}}],
-  "constraints": [{"id": "C1", "kind": "capacity", "expr": "sum(production) <= limit"}],
-  "relations": [{"source": "production", "target": "R1", "type": "uses_resource",
-                 "evidence": "semantic", "detail": "shared capacity"}],
-  "coupling_groups": []
-}}
-```
-
-Set relation evidence to `structural` for co-occurrence, `semantic` for a supported relationship, or `declared` for an agent assertion. Store scalar annotations in `annotations.coupling`.
-
-**Read** `result.profile`, `result.derivation` and `result.coupling.{health,modeling_guidance}`. Derivation uses CIR, structured `spec`, then annotations. A supplied model's coupling appears in `derivation.model_coupling`.
-
-**Fix input** For a `cir_format` error, read `result.error.hint` and correct the indicated field. Use `--allow-empty-cir` for an intentional empty CIR. See [CIR shape and strictness](modeling.md).
 
 ## File input and isolation
 
@@ -237,25 +204,65 @@ the corresponding parser must be installed. Text-only tasks omit
 `input_resources`. The Python API is unchanged:
 `h.execute(task, prediction_id=P, code_path="ws/solve.py", workspace="ws")`.
 
-Linux user/mount/network namespaces, `unshare` and `libseccomp.so.2` are required.
-Inputs and runtime files are read-only mounts; the remaining jail is read-only
-except `result.json`, bounded `scratch/` and log descriptors. Python auditing
-adds path diagnostics, while mounts/chroot and syscall filters also constrain
-native readers, aliases and third-party libraries. Runtime library directories,
-the current process's maps/executable link and CPU metadata are exposed for
-numerical runtimes; host `/proc`, fd directories, credentials and cwd are not.
-Network, process launches, namespace changes and cross-process access are
-blocked. CPU/address-space/file limits and whole-process-group timeout cleanup
-remain active. Missing isolation fails closed; there is no AST-only fallback.
-The host kernel and installed runtime are trusted. This is not a VM or metadata
-secrecy guarantee, and concurrent host filesystem mutation is outside this
-boundary. Run under a dedicated account/container for hostile multi-tenant use.
-Keep task files, submission workspaces and Harness memory outside runtime
-library directories; detected overlaps are rejected before launch. The Runner
-must also keep other tasks' materials and secrets out of trusted distributions.
+Isolation must be available; a missing namespace/backend fails closed. Keep task inputs, submission workspaces and memory outside runtime library directories. A submission rejection is not evidence that the algorithm ran. Read the structured receipt and use [execution diagnostics](commands.md#submission-and-runtime-diagnostics); report environment failures through the configured host.
 
 One selected method can include reading, LP relaxation, feasible-bound
 construction, certified reduction and final MILP in the same execute. Keep
 real-instance solving and code trials in formal attempts. Before planning,
 inspect data/structure and use only tiny artificial API probes. See
 [self-check](self_check.md) for post-execution validation and its cost/evidence.
+
+## Optional GAMS-style model syntax
+
+After selecting a method, `task.model` may contain the following five-block notation. It is optional; syntax and symbol checks do not prove correspondence to the original task.
+
+## Syntax (five blocks)
+
+Headers are case-insensitive, with an optional trailing colon. `#` comment lines are ignored.
+
+```
+SETS:
+ i in Projects = {p0, p1}
+ j in Resources = {r0, r1}
+PARAMETERS:
+ E[i,j]
+ C[i,j]
+ alpha
+ limit[j]
+ budget
+VARIABLES:
+ x[i,j] continuous >= 0
+ y[i] binary
+OBJECTIVE:
+ maximize sum(i, sum(j, (E[i,j] - alpha * C[i,j]) * x[i,j]))
+CONSTRAINTS:
+ C1: sum(i, x[i,j]) <= limit[j]
+ C2: sum(j, C[i,j] * x[i,j]) <= budget
+```
+
+- **SETS**: `index in Name = {members}` — members become resolvable literal indices.
+- **PARAMETERS**: `name[index-expr]` — declared for symbol cross-reference.
+- **VARIABLES**: `name[index-expr] type` — type is `binary`, `integer`, or `continuous` (default).
+- **OBJECTIVE**: one line, `maximize`/`minimize` + expression. `sum(index, expr)` is summation notation.
+- **CONSTRAINTS**: one per line, `Cn: expression`.
+
+## Constraint label rules (critical)
+
+Labels MUST be `C1`, `C2`, `C3`, ... — anything else is rejected by L2. This is the single most common verification failure.
+
+## Verification layers (deterministic, no LLM)
+
+**L1 — format**: all five blocks present and non-empty.
+
+**L2 — symbol cross-reference**: every symbol referenced in OBJECTIVE/CONSTRAINTS must be declared in SETS/PARAMETERS/VARIABLES (or be a reserved token: `sum`/`prod` notation, math keywords and functions, `Cn` labels, single-letter index variables inside brackets).
+
+Issues come back as `{layer, code, detail}` — e.g. `[L2] undefined_symbol: 'budget' is referenced in C2 but not declared`. Fix them and resubmit the task JSON; the framework never loops or regenerates on its own.
+
+## What the framework derives from it
+
+- **resource_coupling** = fraction of variables appearing in more than one constraint. In the example above, `x` appears in both C1 and C2 → rc = 1.0. Drop C2 and rc = 0.0 (constraints independent).
+- **temporal_coupling** = fraction of variables indexed by a temporal set (name matching time/period/stage/day/hour/week/month).
+- **route_complexity** = fraction of variables indexed by a network set (arc/edge/road/link/route/leg).
+- **semantic_coupling** is NOT derived — business semantics are invisible to structure; supply it via `annotations.coupling.semantic_coupling` to keep it in the profile. It is understanding-level information: it never enters grouping keys or entry predicates (only the derived dimensions `resource_coupling` / `temporal_coupling` / `route_complexity` condition the statistics, so an unverifiable hand-typed number can never split the evidence or block a match).
+
+If you also supply coupling values and they contradict the derivation across a bin boundary, `orx profile` returns `coupling_warnings` — the structural measurement wins for grouping; your original values are preserved in annotations.

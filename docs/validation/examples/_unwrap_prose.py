@@ -6,8 +6,8 @@ reflects its structure (sections, tables, bullets, code) rather than the
 author's editor width. Frontmatter, tables, headings, code fences, blockquotes
 and blank lines are preserved verbatim.
 
-    PYTHONPATH=src python3 references/examples/_unwrap_prose.py            # all docs
-    PYTHONPATH=src python3 references/examples/_unwrap_prose.py SKILL.md   # one file
+    PYTHONPATH=src python3 docs/validation/examples/_unwrap_prose.py            # all docs
+    PYTHONPATH=src python3 docs/validation/examples/_unwrap_prose.py SKILL.md   # one file
 
 Content is never changed — only line breaks are removed — and the tool is
 idempotent. `_check_docs.py` fails when a wrapped paragraph is reintroduced.
@@ -18,14 +18,14 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 #: Documents an outer agent loads at runtime (kept in sync with the checker).
 DOCS = [
     "SKILL.md", "README.md", "README_zh.md",
-    "references/commands.md", "references/concepts.md",
+    "references/commands.md", "docs/concepts.md",
     "references/induction.md", "references/modeling.md",
-    "references/world_model_contract.md", "references/snapshot_lifecycle.md",
+    "references/world_model_contract.md", "docs/world_model/snapshot_lifecycle.md",
     "references/strategy_outcome.md", "references/episode_closeout.md",
 ]
 

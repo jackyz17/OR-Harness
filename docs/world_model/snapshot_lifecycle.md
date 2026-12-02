@@ -1,6 +1,6 @@
 # Saved prediction inputs and memory maintenance
 
-Use this page to recover a saved input, run fixed-memory tests or maintain old snapshots. Use the [prediction reference](world_model_contract.md) for request material and forecast fields.
+Use this page to recover a saved input, run fixed-memory tests or maintain old snapshots. Use the [prediction reference](../../references/world_model_contract.md) for request material and forecast fields.
 
 ## Context reuse and expiry
 
@@ -11,7 +11,7 @@ Use this page to recover a saved input, run fixed-memory tests or maintain old s
 | `prediction_contexts` | Small audit manifest: identities, input/history digests, versions, counts and selected pair IDs. `runtime_body.state=released` explicitly marks unavailable historical text |
 | `frozen_conditions` and `condition_values` | Functional problem/progress facts, rule versions and necessary learning evidence. New contexts do not permanently intern full feedback windows or pair projections |
 
-A close-out with unfinished actions keeps its working input. A completed close-out releases it. For a released or expired context, read `orx context --context-id CTX --audit` or start a new decision. Ordinary reuse requires an active input and reports `ContextExpired` (CLI exit 2) otherwise. See [input identity and audit](world_model_contract.md#4-inspect-a-prediction-and-its-input).
+A close-out with unfinished actions keeps its working input. A completed close-out releases it. For a released or expired context, read `orx context --context-id CTX --audit` or start a new decision. Ordinary reuse requires an active input and reports `ContextExpired` (CLI exit 2) otherwise. See [input identity and audit](../../references/world_model_contract.md#4-inspect-a-prediction-and-its-input).
 
 | Setting | Default |
 |---|---|
@@ -37,7 +37,7 @@ published calibration and original evaluations remain complete and independent.
 
 ## Read historical records
 
-Read the saved record's version and original conditions. New `wm-context/4` contexts reference compact conditions. Old `wm-context/3` and complete legacy snapshots use their saved content. Reading a compact snapshot receipt reports `coverage.conditions_only=true`. Missing historical knowledge, task text or measurements are reported as gaps. Archived calibration uses its own [retention rules](episode_closeout.md#6-retention-three-separate-scopes).
+Read the saved record's version and original conditions. New `wm-context/4` contexts reference compact conditions. Old `wm-context/3` and complete legacy snapshots use their saved content. Reading a compact snapshot receipt reports `coverage.conditions_only=true`. Missing historical knowledge, task text or measurements are reported as gaps. Archived calibration uses its own [retention rules](../../references/episode_closeout.md#6-retention-three-separate-scopes).
 
 | Stored item | How to interpret it |
 |---|---|
@@ -46,7 +46,7 @@ Read the saved record's version and original conditions. New `wm-context/4` cont
 | Legacy action spec | `measurement_scope="attempt"` maps to attempt scope while retaining the declared parameters. Declare the intended scope explicitly when the old scope cannot be mapped |
 | Execution or artifact | Follow saved execution, action, condition and artifact references. The task check records acceptance, and exact adopted rule versions belong to the execution receipt |
 
-Use the saved `task_text_digest` and rule/body references to identify the content seen at the time. See [rule-version use](induction.md#existing-entry-use-and-utility) for adoption and verification details.
+Use the saved `task_text_digest` and rule/body references to identify the content seen at the time. See [rule-version use](../../references/induction.md#existing-entry-use-and-utility) for adoption and verification details.
 
 ## Fixed-memory testing with per-question copies
 
@@ -74,7 +74,7 @@ orx --home /work/bank-copy maintain-snapshots --apply --backup /work/backups/ban
 - `--expire-open-days N` adds eligible inactive, unclosed legacy views to the preview or an explicit apply. Active inputs, unfinished actions, staged attempts, late checks, pending induction and unresolved references remain protected.
 - `--vacuum` requests physical reclamation separately. Read the report's before/after payload bytes and SQLite page counts to judge logical and physical savings.
 
-Use a new backup path for another apply. To roll back, restore the backup and its matching sidecars in a separate home. See [maintenance validation](../docs/world_model/snapshot_lifecycle_implementation.md) for storage details.
+Use a new backup path for another apply. To roll back, restore the backup and its matching sidecars in a separate home. See [maintenance validation](snapshot_lifecycle_implementation.md) for storage details.
 
 ## Store corrections and maintenance
 
@@ -96,11 +96,11 @@ Rebuild embedding indexes after setup, an embedding-model change, deferred index
 
 ### `orx archive-calibration [--dry-run]`
 
-Archive out-of-window calibration detail under `<home>/archive/calibration/`. Close-out also runs archive maintenance. Read `pending_migration` in a preview and use `calibration --rebuild` or an archive pass when migration is needed. See [archive limits and late-check grace](episode_closeout.md#6-retention-three-separate-scopes).
+Archive out-of-window calibration detail under `<home>/archive/calibration/`. Close-out also runs archive maintenance. Read `pending_migration` in a preview and use `calibration --rebuild` or an archive pass when migration is needed. See [archive limits and late-check grace](../../references/episode_closeout.md#6-retention-three-separate-scopes).
 
 ### `orx enforce-window [--window-episodes N] [--open-grace-days D] [--dry-run]`
 
-Enforce the whole-episode execution evidence window. Defaults are 800 episodes (`OR_EVIDENCE_WINDOW_EPISODES`) and 30 days of unclosed grace (`OR_EVIDENCE_OPEN_GRACE_DAYS`). Calibration-window episodes and episodes in late-check grace are protected. Use `--dry-run` to preview evictions. See [evidence retention](episode_closeout.md#the-evidence-window-bounding-the-raw-evidence-bank).
+Enforce the whole-episode execution evidence window. Defaults are 800 episodes (`OR_EVIDENCE_WINDOW_EPISODES`) and 30 days of unclosed grace (`OR_EVIDENCE_OPEN_GRACE_DAYS`). Calibration-window episodes and episodes in late-check grace are protected. Use `--dry-run` to preview evictions. See [evidence retention](../../references/episode_closeout.md#the-evidence-window-bounding-the-raw-evidence-bank).
 
 ### Input lifecycle and fixed-memory maintenance
 

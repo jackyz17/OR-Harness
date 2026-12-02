@@ -25,11 +25,7 @@ During library building, take the review IDs from `result.induction_schedule.pen
 
 ### Final check revisions and external runners
 
-Each `check-task` call creates a new revision. G assessment is bound to that revision's action and signature; it is not automatically inherited. If facts, acceptance basis or evidence really change, submit the matching assessment with the new check or leave G Unknown. Do not add a plain recheck after a valid attributed check on unchanged evidence.
-
-The framework's `execute` and `record` do not call `check_task_result` or `close_episode` for the agent. The repository's `experiments.hplus.run_comparison` is a synthetic callback runner: its `attempt` callback must finish checks and any sourced G attribution before returning; the runner then records and closes. It is not the external build6 Stage 2/3 Runner.
-
-An external Runner must let the solving agent finish the final attributed check before automatic record/closeout, avoid a cleanup recheck that replaces that revision, and retain the returned execution/check action IDs and `g_assessment_ref` for audit. Inspect the first stored Evaluation before any rebuild when auditing normal G generation. Unknown may close normally. Keep live rederivation for genuinely late evidence, reference-conflict resolutions and historical corrections, not as the standard submission order. No extra model call, automatic attribution inheritance or closeout gate is needed.
+Each `check-task` creates a new revision. Its G assessment is bound to that action and check signature and is never inherited automatically. Submit matching attribution when facts, evidence or the acceptance basis change; otherwise reuse the final check. A plain recheck after a valid attributed check can replace that revision and leave G Unknown. `execute` and `record` do not perform task checks or closeout for you.
 
 ## 3. The real outcome summary
 
@@ -46,11 +42,7 @@ The action log and execution records supply the observed results for each bound 
 | `remaining_to_candidate_end` (default) | Current `wm-c-window/3`: shared plan-next `ended_at` through the next real plan-next `started_at` or actual task termination; include current implementation, checks, repairs and failure analysis. Exclude planning and later candidates. |
 | `remaining_to_task_end` (historical) | Archived `/2` uses planning `ended_at` through task termination; archived `/1` keeps `started_at`. |
 
-For `remaining_latency_s`, use a matching explicit span when available, or derive it from the decision anchor and the declared window end: the next real planning start or `finish_task.ended_at` under the current candidate scope, and `finish_task.ended_at` (or the flagged `basis="last_action_not_task_end"` lower bound) under the archived task-end scope. The current candidate scope has no last-action substitute: an unestablished next planning start or termination leaves the span unknown. Without a measured span or usable timestamps, the value is unknown. Compare one explicit wall-clock span or consistent repeats. Keep distinct spans separate.
-
-Current `output_tokens` combines host completions and independent in-window WM completions once. Current and next planning calls and post-task induction/publication are excluded. The host must not include WM tokens in its Agent total. For the current candidate scope the end is the next real planning start or a real termination action; when neither exists, a trusted complete host span whose end event is a termination may establish it. Conflicting termination evidence or missing WM usage keeps the affected total Unknown. Archived task-end windows retain their original host-span fallback.
-
-Current C statistics and P50 scales use explicitly versioned `/3` candidate-window observations. Archived `/2` and `/1` evaluations stay readable; their C statistics are withheld from current numeric feedback while their G/R facts remain available.
+For current C, the end must be a real next planning start or task termination. An arbitrary last action is not task end. `remaining_latency_s` is one wall-clock span, not summed runtimes. `output_tokens` combines trustworthy solving-Agent completions and independent in-window WM completions once; planning and induction are excluded. Raw `llm_tokens` still means input plus output for usage/budgets. The host supplies timed usage/coverage, sliced by Harness; missing boundaries or incomplete counters keep dimensions Unknown or lower bounds, never zero. See [record/usage commands](commands.md#6-record-facts-and-cost).
 
 ## 4. The per-field evaluation
 
@@ -81,24 +73,11 @@ If the executor raises before returning a record, close-out has a linked failure
 
 ## 5. The experience calibration summary
 
-```bash
-orx calibration [--min-samples N] [--rebuild]
-```
-
-Calibration uses the newest closed task-episodes (default 50, `OR_CALIBRATION_WINDOW`). `groups` are keyed by predicting model identity, benefit metric, unit, scope, and observation-rule version. If comparing different call settings for the same model identity, give the arms distinct model identities or separate `--home` directories.
-
-| Summary fields | How to read them |
-|---|---|
-| `n_samples`, `n_distinct_episodes`, `correlated_predictions` | Paired samples, independent task-episodes, and repeated comparisons of the same observation. |
-| `mean_benefit_abs_error`, `mean_benefit_signed_error` | Magnitude and direction (`actual - predicted`). Positive signed error means underprediction. |
-| `mean_cost_log_error`, `mean_cost_log_ratio` | Absolute and signed log ratio by dimension. Positive log ratio means underprediction. |
-| `interval_coverage`, `mean_interval_width` | Coverage and width by interval kind. |
-| `mean_brier_by_event`, `n_brier_samples_by_event` | Error and paired sample count per event and applicable rule. |
-| `mean_predicted_probability`, `scored_occurrence_rate` | Predicted and observed rates over the same scored pairs. |
+Read each Evaluation by field: eligibility, observed value, scope, version, coverage and reason. A valid bound prediction can still have unobserved G/C/R dimensions. Aggregate error statistics require the reported support; low support is `insufficient_evidence`, not a measured zero. Calibration describes past forecasts and never corrects the current candidate automatically.
 
 ### Observation rules
 
-The current summary uses `wm-obs/4` and the event vocabulary `wm-events/4`. Each evaluation retains its own rule: current G uses `wm-g-faithful/2`, historical G keeps `wm-g-faithful/1`, historical formal R keeps `wm-r-technical/1` / `wm-r-max-event/1`, and current implementation R uses `wm-r-implementation-window/1` / `wm-r-max-event/2`. Timeout samples carry `timeout@wm-events/4`. Read historical groups by the version they report. An absent rule version is grouped under `(unknown)`. For solver quality under `wm-obs/2` and later, `normalized_objective_gap` uses `1.0` for `optimal` or `1 - gap` when observed. Check verdicts travel separately.
+Read each metric and observation-rule version: current G uses `wm-g-faithful/2`, current implementation R uses `wm-r-implementation-window/1`/`wm-r-max-event/2`, and timeout/environment retain formal-attempt scopes. Legacy labels remain under their original rules; missing versions stay unknown. A solver-quality observation and an original-task check are different facts.
 
 ### Technical R observations
 
@@ -110,7 +89,7 @@ Legacy records keep their original evidence. A rejection has formal timeout=0
 and `runtime_eligible=false`, with no claim that an algorithm actually avoided
 timeout. `technical_r.runtime_coverage` exposes started/not-started/unknown
 attempts separately; the formal timeout event, aggregation and historical
-metrics are unchanged. See [executor diagnostics](host_operations.md#submission-and-runtime-diagnostics).
+metrics are unchanged. See [executor diagnostics](commands.md#submission-and-runtime-diagnostics).
 
 R is the maximum valid single-event probability common to every ranked
 candidate, never a joint probability. Current scoring is `wm-r-max-event/2`.
@@ -133,134 +112,33 @@ result, independently of a new implementation-window positive or Unknown.
 Existing sourced `technical_failure_evidence` and archived prediction conventions
 remain readable without rewriting history.
 
-`technical_r` reports current selected-window coverage, known labels, per-event
-Brier/performance and `selected_without_execution` gaps. Selected implementations
-abandoned before execute retain facts without a fabricated formal Evaluation.
-`historical_formal` keeps old formal statistics separate. Calibration groups
-include observation/scoring versions; old negatives do not become new negatives.
+Read the observation rule, coverage and eligibility with each risk value. Legacy formal labels and current implementation-window labels remain distinct; neither is silently converted. `implementation_evidence` retains referenced failure/repair/check facts for reflection and induction.
 
-The shared evidence pool still supplies candidate-aware local cases through the
-existing retrieval algorithm. `implementation_evidence` adds concise referenced
-failure/repair/check facts to Execution Evidence, actual provider requests,
-reflection and H+=1 induction material. Only matching-version labels/probabilities
-provide current numeric feedback; historical formal diagnostics remain qualitative.
 ### Implementation observation and correction counting
 
-The implementation window begins at automatic selection (decision completion). Its end is the earliest evidenced technical completion (`candidate_complete=true`), next real planning start, or real terminal `finish_task.ended_at` in the same task/episode. A finish needs valid chronological timestamps and terminal status and must be visible at the observation cutoff. Duplicate later finishes do not extend the window; a finish contradicted by continuing bound execution cannot establish a clean negative. The cutoff only bounds readable facts; it cannot establish completion. Reporting by prediction ID resolves the original selection action. A selected candidate needs actual implementation evidence to enter the observation population. Report candidate coverage and task-end corrective coverage using the [host action interface](host_operations.md#implementation-and-correction-reports).
+The implementation window begins at automatic selection (decision completion). Its end is the earliest evidenced technical completion (`candidate_complete=true`), next real planning start, or real terminal `finish_task.ended_at` in the same task/episode. A finish needs valid chronological timestamps and terminal status and must be visible at the observation cutoff. Duplicate later finishes do not extend the window; a finish contradicted by continuing bound execution cannot establish a clean negative. The cutoff only bounds readable facts; it cannot establish completion. Reporting by prediction ID resolves the original selection action. A selected candidate needs actual implementation evidence to enter the observation population. Report candidate coverage and task-end corrective coverage using the configured host reporting interface.
 
 A last candidate with `candidate_complete=false` can receive implementation R=0 when trustworthy complete implementation coverage reaches the real finish, with no qualifying defect, interface mismatch or attribution conflict. A repaired substantive defect remains R=1. Missing termination or incomplete coverage remains Unknown. R may end at technical completion before C: C retains its declared resource window, including necessary checks and failure analysis.
 
-Deduplicate events by stable ID within the task/episode; executor and host reports of the same terminal implementation error share `execution:EX:technical`. Distinct occurrences retain separate IDs, even when their exception text matches. Conflicting sources cannot establish a clean negative.
-
-Count distinct actually started correction rounds by round ID and start time. One round can address several defects. A failure, repair and formal resubmission in the same round count once when linked by `correction.retry_action_id`. A later forecast excludes rounds that began before its own decision anchor. If a failed attempt is followed by resubmission, the formal receipt can establish an additional round; ambiguous intervening repairs or conflicting round times leave only a lower bound and Unknown. A failed repair followed by new reimplementation is a separate started round.
-
-Retain original observations and versions; new numeric R/retries feedback uses matching contracts only. Abandoned implementations without formal execution remain auditable via their action facts and can accompany a later execution as context; they do not receive a fabricated Evaluation. Cross-task retrieval uses recorded Execution Evidence.
-
-### Recovering historical implementation labels
-
-This boundary correction keeps `wm-r-implementation-window/1` and `wm-r-max-event/2`. Existing live rederivation uses the original closeout cutoff and preserved actions/coverage; rebuild publishes effective labels, global/interface rates, R errors and paired facts without overwriting original predictions or Evaluations. Missing original facts cannot be recovered by inventing coverage. Historical frozen prediction inputs stay frozen.
-
-For an experiment home, first stop all writers, retain its original model identity, calibration window and minimum-sample configuration, and make a full home backup to a new path outside that home (including SQLite WAL and supporting artifacts). With the corrected code installed, use:
-
-```bash
-cp -a /abs/experiment-home /abs/experiment-home.before-r-boundary
-orx --home /abs/experiment-home calibration --rebuild > /abs/r-boundary-rebuild.json
-```
-
-If the experiment used an explicit `--min-samples N`, pass the same value. This runs no solver or model. In the CLI JSON's `result`, inspect `technical_r.events.implementation_failure` (`not_occurred`, `unknown`, `n_scorable`, `mean_brier`), `technical_r.solver_interface_base_rates` (canonical interface names such as `highs`), selected-window coverage, and `validity_corrections`. Eligible fully covered last candidates should move from Unknown to 0; incomplete candidates stay Unknown. Paired observations and later local R cases use the same effective labels. Repeating rebuild must not add Evaluations or duplicate selected-window facts. Exact totals depend on the surviving facts and configured window.
-
-To roll back with all writers stopped, use a new destination for the rebuilt copy:
-
-```bash
-mv /abs/experiment-home /abs/experiment-home.after-r-boundary
-cp -a /abs/experiment-home.before-r-boundary /abs/experiment-home
-```
-
-Restore the prior code/configuration before resuming. Keep both copies until checked. This procedure is for an explicitly requested recovery, not automatic database migration.
+Count distinct actually started corrective rounds, excluding initial implementation and later independent candidates. Several edits in one continuous repair are one round. Failure → repair → formal resubmission is one round when associated by real evidence. Complete host coverage is needed for a numeric actual; uncertain associations/times remain lower bounds or Unknown. Formal 0/1 attempt increments and retry permissions remain separate. Retain matching observation versions; never relabel legacy evidence.
 
 ### C observations
 
-For `wm-c-window/1`, supply `or-host-usage/1` at attempt scope or declare `scope="remaining_to_task_end"`. Describe the span using `window.anchor_action_id`, `started_at`, `ended_at`, `complete`, and `end_event` where available. A complete remaining window needs the decision anchor and a terminal `finish_task` or a complete host span ending in `finish_task`, `final_failure`, or `confirmed_abort`.
+Current C uses `remaining_to_candidate_end` (`wm-c-window/3`): planning completion → next real planning start or task termination. Include current implementation, checks and corrective work; exclude both planning calls and later independent candidates. A last action alone is not task termination. `remaining_latency_s` is one wall-clock span; `output_tokens` combines Agent completions and independent in-window WM completions once. Raw `llm_tokens` remains input plus output for usage/budgets.
 
-- **Counters**. Supply `counters.start` and `counters.end` for `prompt_tokens`, `completion_tokens`, `tool_calls`, and optional model `calls`. Nonnegative differences measure usage. A missing side or reset leaves the dimension unknown or partial.
-- **Call ledger**. Supply `id`, `kind` (`tool`, `model`/`llm`), call timestamps, and model input/output token counts in `call_details`. Use `call_details_complete` to declare complete dimensions such as `tool_calls` and `llm_tokens`. A complete declaration can support an explicit zero for an empty kind. Under the current candidate scope an undeclared ledger is never inferred complete from the calls it contains: it keeps lower bounds only. A partial ledger supplies lower bounds. The framework deduplicates call IDs and uses calls inside the measured span. Crossing calls need evidence that allocates usage to the span.
-- **Totals**. Same-window aggregates, counter differences, and complete ledgers must agree and cover known execution/call lower bounds. Conflicted or incomplete dimensions stay out of whole-window comparisons. Repeated references to the same report are counted once. Attempt reports retain their own scope. Use solver-reported time for `solver_runtime_s` and a measured span for latency.
+The host supplies actual timed usage and coverage. Matching complete reports, counter deltas or explicitly complete call ledgers can establish a dimension; missing boundaries, conflicting totals or partial ledgers leave Unknown/lower bounds. Formal 0/1 attempt increments are not started corrective-round counts. See [record and usage](commands.md#6-record-facts-and-cost).
 
-`evaluations[].cost.observed_fact` can exist with no forecast of C. Read `conditional_cost.coverage` for actual windows, predictions, error pairs, and positive-positive log pairs. An explicit zero participates in signed and absolute errors, and log ratios require both values to be positive. C calibration scores only the four active prediction targets (`remaining_latency_s`, `output_tokens`, `tool_calls`, `retries`); historical `latency_s`/`solver_runtime_s`/`llm_tokens` observations remain readable and auditable but never enter new C per-dimension errors. `cost_evidence` in later requests is the `wm-c-history/1` block: LOCAL similar executions with comparable candidate-window actuals plus a `global_cost` distribution. The ONLY hard exclusion is an incomparable measurement window (scope mismatch or incomplete coverage). Its `cases` each carry `grade` `strict` (same known family and no known structure/solver/config difference) or `broader_reference` (same measurement scope but a KNOWN difference — a different solver/config/structural field — or an unknown condition, with `differences`/`unknown_conditions` and a lower `relevance_weight`). A known difference is a comparability deduction, never a discard: a CBC case still informs modelling work, output tokens and tool calls for a HiGHS candidate. A candidate implementation cost window is ONE reference (`covers_execution_ids`), never one case per execution in the window. There is NO phase classification in C: a legacy stored phase stays readable for audit only. `reference_coverage` reports strict/broader/unavailable counts after any provider-budget trim. A broader reference is WEAK and is also never used as a shared decision cost scale; the shared scale is the GLOBAL pre-decision P50 per dimension. Absent cost dimensions stay unknown, never zero. [C measurement examples](../docs/c_signal_improvement.md)
+Read `evaluations[].cost.observed_fact` even when C was unpredicted. Its `values`, `values_not_scored`, `lower_bounds`, conditions, dimension versions and source references distinguish observed facts from error pairs. Explicit zero is an observation; unobserved is not zero. Current calibration uses only `remaining_latency_s`, `output_tokens`, `tool_calls`, `retries`, with matching versions/scopes.
+
+Later local C references require complete matching windows. `strict` means the same known family and no known structure/solver/config difference; `broader_reference` reports differences or unknown conditions with weaker comparability. Another solver's same-scope costs can inform work estimates; they do not prove intrinsic solver advantage. One candidate window is one reference even when it covers several executions. Inspect `reference_coverage` and missing dimensions; use [selection/scales](strategy_outcome.md#3-score-one-or-more-candidates) for U.
 
 ### Published feedback
 
-New prediction contexts carry the selected publication under `strategy_outcome_calibration`. Read `reminders` for risk and interval diagnostics and `groups` for global benefit and cost errors. See [provider feedback](world_model_contract.md#2-published-prediction-feedback) for request filtering.
-
-The paired-feedback publication also stores an internal `observation_facts`
-projection (`wm-observation-facts/1`) for all eligible evaluations in the same
-closed-episode calibration window. Its facts retain their predicting model and
-availability time. The shared history pool joins these facts by execution ID;
-the detailed `pairs` list keeps its existing character budget and display
-limits. The full projection is not sent to the predictor: G/C/R still rerank
-only the existing shared pool and show at most ten cases each, under the normal
-request and material budgets.
-
-G/R labels stay with their established attribution. A candidate-window C observation has
-one canonical carrier; recalling another execution from that window does not
-move the cost onto it. Global G/C diagnostics use the eligible, model-filtered,
-pre-cutoff facts across the calibration window, rather than the detailed pairs
-selected for display. P2 leaves this P0 population and its eligibility unchanged.
-Unknowns and cost lower bounds remain distinct from complete observations.
-
-Detailed pairs use `material_version=wm-pair-material/1`. Deterministic field
-extraction removes declared audit scaffolding and shares exactly repeated values within each pair. Method
-steps, recorded differences/causes and cost-comparison conditions stay readable;
-the Harness does not summarise them or decide their importance. One `detail_ref`
-opens the original Evaluation; `#cost.observed_fact...` and similar references
-name its fields, while paths such as `method_actual.steps` refer within the pair.
-Unknown fields are retained. Selection metadata and same-task comparisons come
-from the pre-compaction material, and mixed-model windows retain row identities;
-only verified common model/rule values are shared at block level.
-
-Publication retains every eligible pair in the existing calibration window,
-in the original label/recency order. The published `selection_meta` directory
-and same-task comparisons describe those bodies using their original facts.
-For a new decision, model filtering and the existing relevance selection run
-before the display ceiling (default 12), provider history budget (default 30k
-characters), and whole-request budget. Only the selection is frozen in the
-prediction context and shared by its candidates; the full publication, its
-directory and `observation_facts` do not enter the LLM request.
-
-`OR_HARNESS_PAIRED_FEEDBACK_CHARS` is retired. The former builder argument
-`budget_chars` remains accepted with a visible `FutureWarning`, as does the old
-environment setting; neither limits publication. Remove these settings rather
-than moving their values to the unchanged provider budget. In new publications,
-`budget_chars=null`, `used_chars` measures the pair bodies, `n_pairs_total` and
-`n_pairs_included` count all eligible pairs, and `n_pairs_omitted=0`. Selections
-retain original `n_pairs_publish_*` counts, report model `n_pairs_withheld` and
-post-filter `n_pairs_available`, then selected `n_pairs_included`/`n_pairs_omitted`.
-Provider views add `n_pairs_selected` and `n_pairs_provider_dropped`; their own
-`n_pairs_included` counts delivered cases. Old budget-trimmed publications remain
-readable as saved until a normal calibration publication replaces them.
-
-`observation_facts` is generated before this representation step and is
-unchanged. New pairs are recognised during provider projection, preserving
-complete methods and recorded causes through repeated reads. Final display budgets
-can omit whole cases; they do not mechanically clip these core fields. Legacy
-pair/context reads retain their prior compatibility path without migration or
-read-time database rebuilding. No extra model call is involved.
-
-This is independent world-model calibration state, not Execution Evidence or
-Strategic Knowledge. Closeout can update it while recorded memory and retrieval
-indices remain frozen, using the actual execution/host facts retained for the
-task. Older publications without the projection can supply only their saved
-pairs until a later publication; reads do not rebuild history. Saved prediction
-inputs keep their frozen facts, and historical reconstruction never fills them
-from today's publication.
-
-The paired history a request actually sends is a provider-only compact view (`provider_view_version: wm-pairs-provider/1`) derived from the stored block on read. It keeps each pair's conditions, recorded plan/actual difference, original prediction, real observation, error, recorded attribution and every G/C/R metric/rule/eligibility/unknown fact, and names a `detail_ref` for reduced or dropped detail. The stored block, `same_task_comparisons` selection and the calibration population are unchanged. History feedback has its own ceiling (`OR_HARNESS_HISTORY_FEEDBACK_CHARS`); it is reduced per row before any case is dropped, and dropped cases are listed under `dropped_pair_refs`. See [the stage-1 plan](../docs/world_model/r16_feedback_budget_plan.md) for the measured before/after sizes and the whole-request budget rules.
-
-`conditional_g` groups sourced observations by metric, rule, scope, structure, model, observed solving conditions, and declared budget. Real execution facts can contribute pass/fail/unknown counts when G was omitted. Each execution unit uses the earliest attributable prediction. Its Brier score and probability bin require both a numeric G and a known label. The global calibration remains a diagnostic of past error, never a candidate correction coefficient.
-
-`prediction_context.g_candidate_evidence` (`wm-g-history/1`) lists the LOCAL historical cases recalled through the shared embedding retrieval and reranked for G (up to 10). The `relevance` code states WHY a case was kept: `same_task`, `similar_method` (the candidate-method similarity reached its own floor), `similar_conditions` (same structural cell) or `task_similar` (general text similarity only). A generic word overlap is never reported as a method match: there are no shared-keyword fields. Each case carries the recorded method, the observed G label and error (`g.observed` null means UNKNOWN, never failure), and `recorded_cause` only when the close-out recorded an attribution; no failure reason is inferred from a failed check or execution status. `global_history` reports the pre-decision observed/sample/task/episode counts, MAE, Brier, AUC, bias direction and reliability bins for the faithful metric; it is a DIAGNOSTIC of this model's past global error and never a candidate-specific prior or G correction.
+Closeout publishes versioned facts for later predictions. New inputs use only evidence available before their cutoff; missing/expired facts remain missing. Display limits do not define the calibration population. Read local cases, Unknown reasons and their `detail_ref` through [prediction inspection](world_model_contract.md#4-inspect-a-prediction-and-its-input). A technical crash supplies no observed G, never an automatic G=0.
 
 `same_task_comparisons` pairs different methods with the same frozen task, acceptance rule, observed solving conditions, scope, and version. Read actual solver and limits from `ExecutionRecord.solver` and `execution_features.execution_config.values/sources`, including recorded executor or action-stamped script receipts. Missing or conflicting settings keep observations as individual cases. The `check-task` report's `acceptance_rule.fingerprint` covers the full declared check, versions, thresholds, and reference provenance. Use it with `acceptance_id` when comparing cases. Two passes tie on binary acceptance, with a `verified_objective` retained when available.
+
+
 
 ### G attribution evidence
 
@@ -294,69 +172,8 @@ Use the existing `g_attribution.assessment` for one to three sentences with nece
 
 An unresolved conflict with a trusted independent reference yields G=0 when execution is faithful and evaluable. Record `failure_source=reference_conflict` and the actual conflicting facts; an unresolved cause is not missing opportunity. If the reference/standard itself has an evidenced defect that prevents evaluation, use `evidence_status=invalid_standard` and preserve Unknown. A sufficiently supported independent original-task check can establish G=1 after resolving the bad reference; merely claiming the reference wrong cannot. Hidden reference answers remain outside the solving/retry loop: use them only after answer commitment for observation and induction, without revising the submitted answer.
 
-Use minimum sufficient verification; neither Unknown nor G=0 requires an extra solve or repeated `check-task`. Unknown remains legitimate for unexecuted/deviating methods, pure technical failures without evaluable results, external disruption, missing attribution/bindings or key facts, and defective standards. It does not replace an observed failure to verify. `observe_faithful_g` serves closeout and live rederivation under each prediction's declared rule. `/1` retains its old narrow attribution logic; `/2` includes Agent verification limits. Stored Evaluations remain immutable; existing rebuilds replace effective views without duplicate samples, and calibration groups separate versions. Current global G diagnostics use `/2` only; historical pairs retain their labelled versions and causes. Unknown keeps its reason and coverage but contributes no numeric G error or Brier sample. No bank migration is needed.
+Use minimum sufficient verification; neither Unknown nor G=0 requires an extra solve or repeated `check-task`. Unknown remains legitimate for unexecuted/deviating methods, pure technical failures without evaluable results, external disruption, missing attribution/bindings or key facts, and defective standards. It does not replace an observed failure to verify. Unknown keeps its reason and coverage and contributes no numeric G error. Read historical observations with their original rule version.
 
-### Two counting units
+## 6. Retention and late evidence
 
-- `groups` evaluates eligible prediction-observation pairs. A probability requires a known label to enter Brier or the paired occurrence rate.
-- `occurrence` counts actual observations from current window facts, once per execution or once per episode for `budget_exhausted`. Read `n_observation_units`, `n_occurred`, `n_not_occurred`, and `n_unknown`. `unit_occurrence_rate` divides by labelled observation units, including labelled executions without predictions. An excluded execution can still contribute an observed event while leaving the prediction-pair sample.
-
-### The risk-event vocabulary (`wm-events/4`)
-
-`wm-events/4` changes one rule: `timeout` means the harness wall-clock limit INTERRUPTED the attempt, not a solver-reported time-limit status that still delivered a result. Old evaluations keep their stored version and are grouped under `timeout` (no rule suffix).
-
-| Event | Unit | Evidence |
-|---|---|---|
-| `implementation_failure` | Selected candidate implementation window | [Implementation facts and coverage](#implementation-observation-and-correction-counting) |
-| `environment_failure` | Execution | `error_class == 'environment'` (dependency, licence, permission, external service; an ordinary code error is an implementation failure) |
-| `timeout` | Execution | `status == 'timeout'` AND the attempt was interrupted before a usable result (a solver-returned time-limit result is not this event) |
-| `solver_reported_infeasible` | Execution | `status == 'infeasible'` |
-| `task_check_failed` | Execution | `task_check.state` |
-| `budget_exhausted` | Episode | Ledger from decision anchor to task end |
-
-For `budget_exhausted`, a measured episode limit overrun or an explicit budget-termination receipt supplies `occurred`. A finished episode with all declared episode dimensions measured within limits supplies `not_occurred`. Other cases stay unknown. A change to the budget declaration after prediction makes this event non-comparable.
-
-### Per-statistic thresholds
-
-`--min-samples` (default 5) counts distinct `(task_id, episode_id)` pairs separately for each statistic. Inspect `benefit_evidence`, `cost_evidence[dim]`, `interval_evidence`, and `brier_evidence_by_event[event]` for support. A statistic below the minimum reports `insufficient_evidence`. `under_sampled_statistics` identifies gaps in partially supported groups.
-
-## 6. Retention: three separate scopes
-
-```bash
-orx inspect --bank retention
-orx archive-calibration [--dry-run]
-```
-
-| Scope | What it retains | Default | Setting |
-|---|---|---|---|
-| Calibration window | Closed task-episodes used as samples | 50 | `OR_CALIBRATION_WINDOW` |
-| Late-check grace | Online details for out-of-window episodes with executions awaiting a task verdict | 30 days | `OR_CALIBRATION_LATE_CHECK_GRACE_DAYS` |
-| Archive caps | Per-file size, total size, and file age. The oldest files expire first. | 64 MB / 1 GB / 365 days | `OR_CALIBRATION_ARCHIVE_*` |
-
-Archive removes online prediction, evaluation, and context details after writing them to `{home}/archive/calibration/calibration-NNNN.jsonl`. The close-out registry keeps the episode identity and close time for repeat close calls and window selection. Restored archive details are available for audit. The registry still determines the window.
-
-Close-out automatically checks whether archival is due (`OR_CALIBRATION_AUTO_ARCHIVE_THRESHOLD`, default 200). A preview can report `pending_migration` for a store that needs a close-out registry. Use `orx calibration --rebuild` or a real archive pass to backfill it from the stored close times.
-
-### The evidence window (bounding the RAW evidence bank)
-
-```bash
-orx enforce-window [--window-episodes 800] [--open-grace-days 30] [--dry-run]
-```
-
-| Scope | Default | Setting |
-|---|---|---|
-| Retained closed episodes of raw execution evidence | 800 | `OR_EVIDENCE_WINDOW_EPISODES` |
-| Grace for unclosed episodes | 30 days | `OR_EVIDENCE_OPEN_GRACE_DAYS` |
-
-The evidence pass runs after publication and archive maintenance. It evicts whole episodes, oldest first, along with their vectors and task-text versions no remaining execution uses. Calibration-window episodes, episodes in late-check grace, and unclosed episodes in open grace are protected. Use `--dry-run` to inspect eviction candidates. Published rules and archived evaluations retain their own records when source executions expire.
-
-## 7. Window rounds (the identity extension)
-
-Select one round with `ORHarness.strategy_execution_window(..., round_index=N)` or `win::task::episode::strategy::rN`. The window starts at that selection of the strategy and ends at the next recorded selection of any strategy. A second selection of the same strategy gets a separate window. A nonexistent round is non-comparable. A window ID without a round maps to `round_index=None`.
-
-## 8. Late evidence and corrections
-
-A later `check-task` adds evidence to the execution it cites. Read `validity_corrections[]` for observations re-derived under their original metrics and attribution rules. An agent-reported verification attached with `check-task --verification` is additional self-check material tied to that execution; it is NOT a framework task check and does not feed G, C, R or calibration. A `script_error` or `assertion_violations` verification is evidence that the self-check found a problem, not a pass. An H+ verification condition records only what this execution actually checked: `not_checked`, `unavailable` and unknown stay as recorded and are never upgraded to checked by a later rule validation or publication. A late check, exclusion, or restore inside the window can republish calibration (`calibration_republished`). The stored evaluation preserves the close-out facts. Use `orx calibration --rebuild` to regenerate the publication from current records without rerunning the solver or predictor.
-
-Use the check's recorded coverage when interpreting acceptance. Later reference comparisons can supply [offline induction evidence](induction.md#read-material-and-choose-comparisons) within their documented scope. Once evaluation detail is archived, later checks can annotate retained execution facts while the archived evaluation stays final.
-
+Read saved evaluations through `inspect --bank evaluations --evaluation EV`. Use the published scope/version and coverage; do not recover missing evidence from a current task or guess past facts. Released working inputs require a fresh decision, as described in [context reuse and expiry](world_model_contract.md#context-reuse-and-expiry). Late checks are for actual new facts or corrected evidence, never for forcing a positive G label.

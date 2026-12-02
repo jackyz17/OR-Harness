@@ -27,7 +27,7 @@ API key:
    cost_measured with no hand-typing, and the whitelist governs what may
    be measured.
 
-    PYTHONPATH=src python3 references/examples/usage_accounting.py
+    PYTHONPATH=src python3 docs/validation/examples/usage_accounting.py
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 
 from or_harness.api import ORHarness  # noqa: E402
