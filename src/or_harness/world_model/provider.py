@@ -156,16 +156,17 @@ class HttpChatProvider(WorldModelProvider):
     36.3s / 1291 reasoning tokens by default vs 4.5s / 0 with the key
     sent, and ``reasoning_tokens`` is counted INSIDE
     ``completion_tokens`` (325 total of which 291 were reasoning), so
-    thinking competes with the answer for ``max_tokens``. A truthy value
-    OMITS the key and lets the endpoint's native default apply;
-    ``true`` is never sent, because asserting the opposite default would
-    be as much of a guess as assuming it. ``describe()`` records which
-    way this instance ran, so the two arms stay distinguishable.
+    thinking competes with the answer for ``max_tokens``. Without a finite
+    budget, a truthy value preserves the legacy behaviour: omit the keys
+    and let the endpoint's native default apply. With a finite budget,
+    explicitly enable thinking in ``chat_template_kwargs`` instead.
 
     ``OR_WM_THINKING_TOKEN_BUDGET``: optional non-negative integer forwarded
-    as ``thinking_token_budget``. It limits thinking when enabled; it does
-    not change the ``OR_WM_ENABLE_THINKING`` switch or total output limit.
-    Unset or empty values omit the field entirely."""
+    as ``thinking_token_budget``. It requires thinking to be enabled and
+    must be smaller than ``max_output_tokens`` to leave answer space. It
+    never replaces the total output limit. Unset or empty values retain
+    the legacy wire format. Sending these fields requests a limit; it does
+    not establish that the endpoint enforced it."""
 
     name = "http-chat"
 
@@ -196,8 +197,20 @@ class HttpChatProvider(WorldModelProvider):
                 self.thinking_token_budget = int(raw_budget)
             except ValueError as exc:
                 raise ValueError("OR_WM_THINKING_TOKEN_BUDGET must be a non-negative integer") from exc
-            if self.thinking_token_budget < 0:
-                raise ValueError("OR_WM_THINKING_TOKEN_BUDGET must be a non-negative integer")
+        self._validate_thinking_budget()
+
+    def _validate_thinking_budget(self) -> None:
+        budget = self.thinking_token_budget
+        if budget is None:
+            return
+        if type(budget) is not int or budget < 0:
+            raise ValueError("OR_WM_THINKING_TOKEN_BUDGET must be a non-negative integer")
+        if not self.enable_thinking:
+            raise ValueError("OR_WM_THINKING_TOKEN_BUDGET requires OR_WM_ENABLE_THINKING to be enabled")
+        if budget >= self.max_output_tokens:
+            raise ValueError(
+                f"OR_WM_THINKING_TOKEN_BUDGET ({budget}) must be less than "
+                f"max_output_tokens ({self.max_output_tokens}) to leave answer space")
 
     def describe(self) -> Dict[str, Any]:
         return {
@@ -235,6 +248,9 @@ class HttpChatProvider(WorldModelProvider):
         the call in aggregate. ``describe()`` and the returned
         ``diagnostics.effective`` report the value actually in force.
         """
+        # Validate the values that will actually be sent, even if a caller
+        # changed this instance's output limit or thinking flag after init.
+        self._validate_thinking_budget()
         effective_timeout = self.timeout_s
         if timeout_s is not None:
             effective_timeout = max(0.001, min(float(timeout_s),
@@ -280,11 +296,11 @@ class HttpChatProvider(WorldModelProvider):
             # returned no content". Send BOTH keys: the
             # ``chat_template_kwargs`` form for vLLM(Qwen3), and the
             # top-level form which other endpoints read. With the switch on
-            # NEITHER key is sent, so the endpoint's own default governs and
-            # no vendor default is hard-coded on our side.
+            # and NO finite budget, preserve the legacy endpoint-default path.
             body["enable_thinking"] = False
             body["chat_template_kwargs"] = {"enable_thinking": False}
         if self.thinking_token_budget is not None:
+            body["chat_template_kwargs"] = {"enable_thinking": True}
             body["thinking_token_budget"] = self.thinking_token_budget
         req = urllib.request.Request(
             self.base_url + "/chat/completions",
@@ -368,9 +384,15 @@ class HttpChatProvider(WorldModelProvider):
                 "content_kind": content_kind,
                 "raw_content_chars": raw_content_chars,
                 "reasoning_tokens": reasoning_tokens,
+                "completion_tokens": usage.get("completion_tokens"),
+                # Request construction alone cannot verify server enforcement.
+                "thinking_budget_enforcement": (
+                    "unverified" if self.thinking_token_budget is not None else "not_requested"),
                 "effective": {
+                    # Adapter request configuration, not observed server limits.
                     "max_tokens": self.max_output_tokens,
                     "thinking_token_budget": self.thinking_token_budget,
+                    "chat_template_kwargs": body.get("chat_template_kwargs"),
                     "temperature": self.temperature,
                     "timeout_s": effective_timeout,
                     "provider_timeout_s": self.timeout_s,
