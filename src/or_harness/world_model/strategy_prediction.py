@@ -792,7 +792,7 @@ def build_strategy_outcome_request(
         context: Any, candidate: CandidateRef,
         *, benefit_baseline_hint: Optional[Dict[str, Any]] = None,
         benefit_convention: Optional[Dict[str, Any]] = None,
-        provider: Any = None, finalize: bool = True
+        provider: Any = None, finalize: bool = True, harness: Any = None
         ) -> Dict[str, Any]:
     """Assemble the provider request for one candidate under one context.
 
@@ -945,6 +945,8 @@ def build_strategy_outcome_request(
             "does not mechanically increase C. R intervals describe uncertainty in the same "
             "historical counts, not extra independent evidence, a single-run range or a candidate "
             "guarantee. Use mechanism-supported adjustments without fixed probability shifts.")
+    if finalize:
+        _attach_attempt_changes(request, context, [view], harness)
     return (_finalize_request_size(request, STRATEGY_OUTCOME_SYSTEM_PROMPT,
                                    provider=provider) if finalize else request)
 
@@ -995,8 +997,22 @@ def candidate_request_projection(request, candidate_id):
                 request.get("shared_history") or {})}
 
 
+def _attach_attempt_changes(request, context, selected_views, harness):
+    from or_harness.world_model.provider import _truthy_env
+    if not _truthy_env("OR_HARNESS_WM_ATTEMPT_CHANGES"):
+        return
+    from or_harness.world_model.history_retrieval import local_attempt_changes
+    changes = local_attempt_changes(harness, context, selected_views)
+    request.setdefault("experimental_features", {})["attempt_changes"] = changes["version"]
+    if changes["groups"]:
+        request["prediction_context"]["local_attempt_changes"] = changes
+    request.setdefault("request_diagnostics", {})["attempt_changes"] = {
+        "n_groups_selected": len(changes["groups"]), "limit": changes["limit"],
+        "source": "frozen published observations plus live adjacent-evidence checks"}
+
+
 def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
-                                        benefit_convention=None):
+                                        benefit_convention=None, harness=None):
     """One frozen background, signal-specific selections, one measured request."""
     from or_harness.world_model.conditions import digest
     if not candidates:
@@ -1019,6 +1035,7 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
             "item_fields": ["candidate_id", "candidate_digest"] + singles[0]["output_contract"]["allowed_fields"],
             "identity": "echo each framework candidate_id and candidate_digest exactly once",
             "prediction_fields": singles[0]["output_contract"]}})
+    _attach_attempt_changes(request, context, views, harness)
     from or_harness.world_model.request_budget import deduplicate_joint_material
     deduplicate_joint_material(request)
     return _finalize_request_size(request, JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT, provider=provider)
@@ -1092,6 +1109,11 @@ def _finalize_request_size(request: Dict[str, Any],
         _cap_displayed_pairs({"prediction_context": row["prediction_context"]})
     request["request_size"] = enforce_full_request_budget(
         request, system_prompt, provider=provider)
+    if "attempt_changes" in (request.get("experimental_features") or {}):
+        request["request_size"]["attempt_changes"] = {
+            **((request.get("request_diagnostics") or {}).get("attempt_changes") or {}),
+            "n_groups_delivered": len(((request.get("prediction_context") or {}).get(
+                "local_attempt_changes") or {}).get("groups") or [])}
     return request
 
 
@@ -1761,7 +1783,7 @@ class StrategyOutcomeService:
             request_error = None
             try:
                 request = build_joint_strategy_outcome_request(context, candidates,
-                    provider=self.provider, benefit_convention=benefit_convention)
+                    provider=self.provider, benefit_convention=benefit_convention, harness=self._harness())
             except Exception as exc:
                 request_error = f"{type(exc).__name__}: {exc}"
                 from or_harness.world_model.contracts import R_CONVENTION
@@ -1890,7 +1912,7 @@ class StrategyOutcomeService:
             request = build_strategy_outcome_request(
                 context, candidate, benefit_baseline_hint=benefit_baseline_hint,
                 benefit_convention=benefit_convention,
-                provider=self.provider)
+                provider=self.provider, harness=self._harness())
             pending = self._failed(context, candidate, "invalid",
                 "provider call started; result and usage are unknown until a response is saved",
                 failure={"kind": "in_flight", "state": "pending"})
@@ -2128,6 +2150,10 @@ class StrategyOutcomeService:
             },
             "source": "actually displayed provider input; adoption/effect are separate facts",
         }
+        info["input_selection"]["pair_ids"] = list(dict.fromkeys(
+            info["input_selection"]["pair_ids"] + [eid for group in
+                (sent.get("local_attempt_changes") or {}).get("groups") or []
+                for eid in group["source_evaluation_ids"]]))
         profile = context.joint.profile or {}
         from or_harness.world_model.cost_signal import cost_conditions
         info["cost_conditions"] = cost_conditions(context, prediction.candidate)

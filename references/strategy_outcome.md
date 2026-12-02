@@ -47,6 +47,18 @@ warnings remain, and correlated windows can make nominal precision optimistic.
 Intervals concern the historical event probability, not one execution or a
 guaranteed candidate range. Final point predictions and U are unchanged.
 
+`OR_HARNESS_WM_ATTEMPT_CHANGES=1` separately enables request-only sequential
+attempt views (default off). `OR_HARNESS_WM_MAX_ATTEMPT_CHANGES` defaults to 3.
+Sources must be frozen published observation rows, in the same live closed
+episode and task version, with adjacent completed real actions and retained
+execution evidence. Current-task facts continue through solving state.
+Existing explicit correction links retain their original implementation view.
+The extra view reports supported changes and subsequent observations, leaving
+cause and inherited work unknown. It establishes no controlled solver effect
+or intrinsic cost advantage. Its compact groups share the existing history
+budget and are sent once in joint mode; no view body or adjacency link is
+stored, and evidence expiry is never delayed.
+
 Read `result.selected_prediction_id`, `result.selected_score`, and the candidates' `prediction_status`, `execution_allowed`, `execution_refusal_reason`, and `score`. If no candidate is selected, use `result.plan.status`, `truncation_reason`, and the refusal details to adjust the proposal or configuration.
 
 Use the selected P in `execute --prediction P`. It claims the scored prediction and records adoption before starting the solver. A repair requires a fresh decision on the same task and episode. See [the H+ review handoff](induction.md#when-to-start-induction) for the separate induction decision.

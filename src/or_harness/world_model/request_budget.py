@@ -193,6 +193,7 @@ TRIMMABLE_CONTEXT_BLOCKS = (
     "cost_evidence",
     "implementation_r_evidence",
     "notes",
+    "local_attempt_changes",
 )
 
 
@@ -875,7 +876,8 @@ def _drop_joint_tail(request, stages, stage):
             if not cases:
                 continue
             case = resolve_joint_material(cases[-1], table)
-            rank = {"same_task": 3, "similar_method": 2, "task_similar": 1,
+            rank = {"same_task": 3, "similar_method": 2, "similar_conditions": 2, "task_similar": 1,
+                    "same_solver_interface": 3, "similar_technical_work": 2, "similar_execution": 1,
                     "strict": 3, "broader_reference": 1}.get(case.get("grade") or case.get("relevance"), 1)
             similarity = (case.get("similarity") or {}).get("overall") or 0
             priority = (len(cases) <= 1, rank, float(similarity), -_size(case), -len(cases), cid, key)
@@ -919,8 +921,13 @@ def _enforce_joint_request_budget(request, system_prompt, provider):
                            "limits": bounded["budget_limits"]})
     def evidence_size():
         return sum(_size(view[key]) for _, view in _joint_contexts(request)
-                   for key in SIGNAL_BLOCKS if key in view) + _size(request.get("shared_history") or {})
+                   for key in (*SIGNAL_BLOCKS, "local_attempt_changes") if key in view) + _size(request.get("shared_history") or {})
     while evidence_size() > gcr_evidence_budget_chars():
+        changes = request["prediction_context"].get("local_attempt_changes") or {}
+        if changes.get("groups"):
+            changes["groups"].pop()
+            stages.append({"stage": "joint_gcr_ceiling", "block": "local_attempt_changes", "removed_groups": 1})
+            continue
         if not _drop_joint_tail(request, stages, "joint_gcr_ceiling"):
             break
     def measured():
@@ -993,7 +1000,9 @@ def _enforce_joint_request_budget(request, system_prompt, provider):
         shared_chars=_size(request["prediction_context"]) + _size(request.get("shared_history") or {}),
         candidate_material_chars={row["candidate_id"]: _size(row["prediction_context"]) for row in request["candidates"]},
         retained_shared_fact_bodies=len(request.get("shared_history") or {}),
-        gcr_ceiling_chars=gcr_evidence_budget_chars(), gcr_chars=evidence_size())
+        gcr_ceiling_chars=gcr_evidence_budget_chars(), gcr_chars=evidence_size(),
+        attempt_changes={**((request.get("request_diagnostics") or {}).get("attempt_changes") or {}),
+            "n_groups_delivered": len((request["prediction_context"].get("local_attempt_changes") or {}).get("groups") or [])})
     over = current["tokens"] > max_tokens
     return {**current, "bound_tokens": max_tokens, "bound_chars": budget["char_bound"],
         "budget": budget, "within_bound": not over, "sendable": not over,
@@ -1015,6 +1024,11 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
     """
     if request.get("request_kind") == "joint_strategy_outcome_prediction":
         return _enforce_joint_request_budget(request, system_prompt, provider)
+    context = request.get("prediction_context") or {}
+    changes = context.get("local_attempt_changes") or {}
+    while changes.get("groups") and sum(_size(context.get(key) or {}) for key in
+            (*SIGNAL_BLOCKS, "local_attempt_changes")) > gcr_evidence_budget_chars():
+        changes["groups"].pop()
     budget = input_token_budget()
     max_tokens = int(budget["tokens"])
     before = measure_request(request, system_prompt, provider=provider)
@@ -1053,7 +1067,7 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
         # cheaper to lose than the calibration/evidence blocks below.
         noncore_keys = ("harness_capability", "capability_version",
                         "retrieval_evidence", "hplus_feedback",
-                        "prediction_reminders", "notes")
+                        "prediction_reminders", "notes", "local_attempt_changes")
         for key in noncore_keys:
             if current["tokens"] <= max_tokens:
                 break
@@ -1100,7 +1114,7 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
             progressed = False
             for key in ("harness_capability", "capability_version",
                         "retrieval_evidence", "hplus_feedback",
-                        "prediction_reminders", "notes",
+                        "prediction_reminders", "notes", "local_attempt_changes",
                         "g_candidate_evidence",
                         "implementation_r_evidence", "cost_evidence"):
                 if current["tokens"] <= max_tokens:

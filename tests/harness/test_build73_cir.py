@@ -73,6 +73,10 @@ class TestBuild73CIR(HarnessTestCase):
         candidate = CandidateRef.from_dict({"action_type": "execute_strategy", "task_id": "cir-task", "strategy_id": "S", "solver": "highs"})
         request = build_strategy_outcome_request(context, candidate)
         self.assertEqual(group_key(profile), group_key(ProblemProfile.from_dict(context.joint.profile)))
+        plan = h.plan_next(effective, "E", candidates=[{
+            "name": "linear model", "steps": ["model and verify"], "solver": "highs"}])
+        plan_context = h.get_prediction_context(plan["prediction_context_id"])
+        self.assertEqual(group_key(profile), group_key(ProblemProfile.from_dict(plan_context.joint.profile)))
         self.assertNotIn("CIR_ONLY_BODY", json.dumps(request))
         self.assertNotIn("cir", request["prediction_context"]["joint_problem"])
         self.assertEqual(effective, before)

@@ -2374,6 +2374,133 @@ def add_numerical_anchor_aux(cost, risk):
             if interval is not None:
                 entry["historical_probability_interval"] = interval
 
+
+def local_attempt_changes(harness, context, selected_views, *, limit=None):
+    """Request-only adjacent-attempt views, sourced from FROZEN published pairs.
+
+    Live episode/action queries confirm adjacency and evidence liveness only.
+    No current record text, amended result or post-cutoff report supplies content.
+    No relationship or derived body is persisted or extends evidence retention.
+    """
+    limit = limit if limit is not None else _env_int("OR_HARNESS_WM_MAX_ATTEMPT_CHANGES", 3)
+    block = {"version": "wm-attempt-changes/1", "groups": [], "limit": limit,
+        "limitations": "Sequential attempts may inherit work and have different remaining scope; no controlled solver comparison, intrinsic cost difference or causal attribution is established."}
+    if not harness or limit <= 0 or not (context.paired_feedback or {}).get("observation_facts"):
+        return block
+    rows = _pairs_of(context.paired_feedback, cutoff=context.created_at)
+    by_execution = {}
+    for row in rows:
+        eid = _pair_bound_execution_id(row)
+        if eid and row.get("problem_identity_digest") and row.get("evaluation_id"):
+            current = by_execution.get(eid)
+            if current is None or _pair_rank(row) > _pair_rank(current):
+                by_execution[eid] = row
+    seeds = {}
+    for view in selected_views:
+        for key in ("g_candidate_evidence", "cost_evidence", "implementation_r_evidence"):
+            for case in (view.get(key) or {}).get("cases") or []:
+                eid = case.get("execution_id")
+                if eid in by_execution:
+                    seeds[eid] = max(seeds.get(eid, 0), _number((case.get("similarity") or {}).get("overall")) or 0)
+    episodes, seen = {}, set()
+
+    def state(row):
+        actual = row.get("execution_conditions") or {}
+        conditions = actual.get("comparison_key") or actual
+        method = copy.deepcopy(row.get("method_actual") or {})
+        source = "published actual method"
+        if method.get("steps") == "same as method_planned.steps":
+            method["steps"] = (row.get("method_planned") or {}).get("steps") or []
+        if not method:
+            method = row.get("method_planned") or {}
+            source = "published selected plan; actual method unknown"
+        return {"solver_interface": conditions.get("solver"), "config": conditions.get("config") or {},
+                "scope": row.get("scope"), "method": {"name": method.get("name"),
+                    "steps": _case_steps(method, limit=2)}, "method_source": source}
+
+    def consequence(row):
+        from or_harness.world_model.g_signal import _pair_g_observation
+        g, _ = _pair_g_observation(row)
+        return {"execution_status": row.get("execution_status"),
+                "faithful_g_observed": g,
+                "technical_events": [{"event": event.get("event"), "label": event.get("label"),
+                    "observation_rule_version": event.get("observation_rule_version")}
+                    for event in row.get("risk_actual") or [] if event.get("label") in (0, 1, "occurred", "not_occurred")],
+                "cost": "refer to the separate candidate-window C facts; no attempt-cost delta inferred"}
+
+    for seed in sorted(seeds, key=lambda eid: (-seeds[eid], eid)):
+        pair = by_execution[seed]
+        task_id, episode = pair.get("task_id"), pair.get("episode_id")
+        if not task_id or task_id == context.task_id:
+            continue  # current-task facts use the existing solving-state path
+        key = (str(task_id), str(episode or ""))
+        if key not in episodes:
+            registry = harness.store.get_closeout_registry(task_id, episode)
+            if (not registry or not registry["published"] or registry["archived"]
+                    or registry["closed_at"] > context.created_at):
+                episodes[key] = None
+            else:
+                from or_harness.world_model.implementation_facts import episode_actions
+                actions = [a for a in episode_actions(harness, task_id, episode)
+                    if a.action_type == "execute_strategy" and a.source == "executed"
+                    and a.linked_execution_id and a.ended_at is not None
+                    and a.ended_at <= registry["closed_at"]
+                    and (a.outcome or {}).get("phase") != "association"]
+                actions.sort(key=lambda a: (a.started_at, a.action_id))
+                episodes[key] = (registry, actions, {a.linked_execution_id: i for i, a in enumerate(actions)})
+        cached = episodes[key]
+        if not cached:
+            continue
+        registry, actions, positions = cached
+        pos = positions.get(seed)
+        if pos is None:
+            continue
+        for index in (pos - 1, pos):
+            if index < 0 or index + 1 >= len(actions):
+                continue
+            left, right = actions[index:index + 2]
+            ids = (left.linked_execution_id, right.linked_execution_id)
+            if ids in seen:
+                continue
+            seen.add(ids)
+            old, new = [by_execution.get(eid) for eid in ids]
+            if not old or not new:
+                continue
+            if (any((str(row.get("task_id")), str(row.get("episode_id") or "")) != key for row in (old, new))
+                    or old["problem_identity_digest"] != new["problem_identity_digest"]
+                    or any(row["evaluation_id"] not in registry["evaluation_ids"] for row in (old, new))
+                    or any(row.get("action_id") != action.action_id for row, action in ((old, left), (new, right)))
+                    or left.ended_at > right.started_at):
+                continue
+            records = [harness.bank.get(eid) for eid in ids]
+            if (any(not r or r.source != "executed" or r.created_at > context.created_at for r in records)
+                    or not records[0].task_text_digest or records[0].task_text_digest != records[1].task_text_digest):
+                continue
+            # Explicit correction/resubmission links already appear in R's
+            # implementation evidence. Reuse that view, not a second summary.
+            if any(c.get("retry_action_id") == right.action_id for fact in
+                   (old.get("implementation_observation") or {}).get("facts") or []
+                   for c in fact.get("corrections") or []):
+                continue
+            first, second = state(old), state(new)
+            changes = [{"field": name, "from": first[name], "to": second[name]}
+                for name in ("solver_interface", "scope", "method")
+                if first[name] and second[name] and first[name] != second[name]]
+            changes.extend({"field": "config." + name, "from": first["config"][name], "to": second["config"][name]}
+                for name in sorted(set(first["config"]) & set(second["config"]))
+                if first["config"][name] is not None and second["config"][name] is not None
+                and first["config"][name] != second["config"][name])
+            if not changes:
+                continue
+            block["groups"].append({"task_id": task_id, "episode_id": episode,
+                "executions_in_time_order": list(ids), "source_evaluation_ids": [old["evaluation_id"], new["evaluation_id"]],
+                "earlier_state": first, "observed_changes": changes, "later_state": second,
+                "observed_results": [consequence(old), consequence(new)],
+                "supported_change_cause": "unknown", "inherited_state": "unknown"})
+            if len(block["groups"]) >= limit:
+                return block
+    return block
+
 def decision_cost_scales(context: Any, candidates: Sequence[Any],
                          configured: Optional[Dict[str, Any]] = None
                          ) -> Dict[str, Any]:
