@@ -171,10 +171,12 @@ def profile_task(task: Dict[str, Any],
     # the grouping key reflects what the model IS rather than the free-text
     # family label. Stored on the profile so it is a stable part of the
     # identity key; legacy records without it are recomputed on read.
-    from or_harness.core.schema import problem_class as _problem_class
-    profile.problem_class = _derive_problem_class(cir, coupling, scale)
+    linearity = spec.get("linearity", annotations.get("linearity"))
+    profile.problem_class = _derive_problem_class(cir, coupling, scale, linearity)
     # Derivation report + warnings ride along in annotations (schema-stable).
-    report: Dict[str, Any] = {"origin": origin}
+    report: Dict[str, Any] = {"origin": origin, "problem_class": {
+        "value": profile.problem_class, "linearity": linearity,
+        "note": "LP/MILP require original-task linearity and domain evidence; network/time take precedence"}}
     if model_report is not None:
         report["model_verification"] = model_report.to_dict()
     if model_coupling:
@@ -324,7 +326,7 @@ def _clamp01(value: Optional[float]) -> Optional[float]:
 
 
 def _derive_problem_class(cir, coupling: Dict[str, Optional[float]],
-                          scale: Dict[str, float]) -> str:
+                          scale: Dict[str, float], linearity: Any = None) -> str:
     """The structural PROBLEM CLASS of a task (a grouping anchor).
 
     Derived from what the model IS, not from the family label:
@@ -332,11 +334,11 @@ def _derive_problem_class(cir, coupling: Dict[str, Optional[float]],
     * **network / scheduling** when the coupling dims show network-like or
       time-like indexes (they dominate: such a model is its own method
       family regardless of integer-ness);
-    * otherwise **milp** vs **pure_lp** from the integer structure, read
+    * within explicitly supported linear tasks, **milp** vs **pure_lp** from the integer structure, read
       from ``spec.n_int_vars`` when present, else from the CIR's decision
       domains (``integer`` / ``binary``);
-    * **unknown** when neither the spec nor the CIR says anything about the
-      integer structure — an unmeasured model is never guessed continuous.
+    * **unknown** without linearity or sufficient domain evidence; missing
+      domains are never guessed continuous.
 
     The class is stored on the profile so the grouping key stays stable;
     a legacy record without it re-derives the same value from its own
@@ -352,7 +354,11 @@ def _derive_problem_class(cir, coupling: Dict[str, Optional[float]],
         return "network"
     if scheduling:
         return "scheduling"
-    if "n_int_vars" in scale:
+    # Domains alone do not establish a linear objective and constraints.
+    # The post-strategy model must not decide the original-task class.
+    if str(linearity or "").strip().lower() != "linear":
+        return "unknown"
+    if "n_int_vars" in scale and scale["n_int_vars"] >= 0:
         return "milp" if float(scale["n_int_vars"]) > 0 else "pure_lp"
     # Fall back to the CIR's decision domains.
     domains: List[str] = []
@@ -360,11 +366,12 @@ def _derive_problem_class(cir, coupling: Dict[str, Optional[float]],
         for decision in getattr(cir, "decisions", []) or []:
             domain = str((getattr(decision, "attrs", {}) or {}).get("domain")
                          or "").strip().lower()
-            if domain:
-                domains.append(domain)
+            # Keep missing domains: one continuous group says nothing about
+            # the unmeasured groups in the same task.
+            domains.append(domain or "unknown")
     if not domains:
         return "unknown"
-    if any(d in ("integer", "binary", "int", "bin") for d in domains):
+    if any(d in ("integer", "binary", "int", "bin", "bool", "boolean") for d in domains):
         return "milp"
     if all(d in ("continuous", "real", "float") for d in domains):
         return "pure_lp"

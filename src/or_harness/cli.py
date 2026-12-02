@@ -348,10 +348,11 @@ def cmd_profile(args) -> int:
             }
         else:
             coupling["message"] = (
-                "No 'coupling' field found in the task. A CIR is optional "
-                "but recommended: it is the pre-model understanding that "
-                "improves both the profile derivation and the model you "
-                "write after choosing a strategy.")
+                "No CIR supplied: legacy text-only input is accepted, with "
+                "structure derived only from spec or left unknown. Before "
+                "the first profile, the solving Agent should add supported "
+                "original-task CIR to this same task.json, even if the host "
+                "created it; do not invent unavailable structure.")
         # With OR_CIR_STRICT=0 the policy checks are downgraded, not dropped:
         # every problem the gate found is still reported, as a lint. Without
         # this, "lenient" would mean "silent" — the exact failure the shape

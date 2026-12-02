@@ -625,15 +625,11 @@ def problem_class(profile: "ProblemProfile") -> str:
 
     scale = getattr(profile, "scale_features", None) or {}
     n_int = scale.get("n_int_vars")
-    n_vars = scale.get("n_vars")
     tc = getattr(profile, "temporal_coupling", None)
     rx = getattr(profile, "route_complexity", None)
 
     if n_int is not None:
         has_int = float(n_int) > 0
-    elif n_vars is not None:
-        # No integer count but a model size IS known: treat as continuous.
-        has_int = False
     else:
         has_int = None  # unknown integer structure
 
@@ -649,7 +645,10 @@ def problem_class(profile: "ProblemProfile") -> str:
         return "network"
     if scheduling:
         return "scheduling"
-    if has_int is None:
+    annotations = getattr(profile, "annotations", None) or {}
+    linearity = annotations.get("linearity") or (
+        ((annotations.get("profiling") or {}).get("problem_class") or {}).get("linearity"))
+    if has_int is None or str(linearity or "").strip().lower() != "linear":
         return "unknown"
     return "milp" if has_int else "pure_lp"
 

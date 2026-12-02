@@ -369,7 +369,11 @@ class Entity:
 
 @dataclass
 class Decision:
-    """A decision variable or decision group in the problem."""
+    """An original-task decision group; attrs.domain is its supported domain.
+
+    Use continuous/integer/binary/unknown and meaningful semantic indexes.
+    Domain is never inferred from the candidate solver or formulation.
+    """
 
     name: str
     kind: str = "other"

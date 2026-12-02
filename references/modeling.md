@@ -1,10 +1,10 @@
 # Task inputs and model representation
 
-Use `task.json` to carry the original requirements. Add `coupling` before planning when an explicit CIR helps describe the relationships that affect the solve. Add an optional GAMS-style `model` after selecting a method when a separate formulation helps you inspect the model before writing solver code. The framework checks the supplied model's syntax and symbols and reports `derivation.model_coupling` as a diagnostic. The original problem input determines the shared structural key.
+Use `task.json` to carry the original requirements. Before the first profile, check and, when necessary, complete its `coupling` (CIR), including when the host supplied the file. Then profile, recall, generate candidates and plan using that same file. Add an optional GAMS-style `model` after selecting a method when a separate formulation helps you inspect the model before writing solver code. The framework checks the supplied model's syntax and symbols and reports `derivation.model_coupling` as a diagnostic. The original problem input determines the shared structural key.
 
 ## Start from the shared original input
 
-The minimal task file is `{"task_id":"T","family":"assignment","text":"Actual original requirements and data"}`. Reuse `--task task.json` in both interactive and batch workflows. A structured `spec` is optional. If later commands must see the same CIR, store it in `task.json.coupling`; `profile --cir cir.json` affects that call, not every subsequent command.
+The minimal legacy task file is `{"task_id":"T","family":"assignment","text":"Actual original requirements and data"}`. Text-only input remains legal but reports structural degradation when no CIR is available. The solving workflow checks for a valid CIR regardless of who created the task file. Preserve original requirements and identity, reuse valid CIR across attempts, and correct it only when necessary. Keep the CIR concise: entity types, decision groups and relationship patterns suffice; do not enumerate every instance. When facts are unavailable, retain unknown. A structured `spec` is optional. Store the CIR in `task.json.coupling`; `profile --cir cir.json` affects that call, not every subsequent command.
 
 Read `result.profile`, `result.derivation`, `result.coupling.modeling_guidance`, and `result.coupling.health` from `profile`. See [the command reference](commands.md#3-understand-and-retrieve) for profile and recall outputs. After execution, follow [the self-check step](../SKILL.md#3b-self-check-the-answer-then-decide-to-repair-re-solve-or-commit).
 
@@ -64,7 +64,7 @@ The CIR is an explicit, inspectable structured representation of *how* the compo
 
 ### When to use it
 
-Submit the CIR via `orx profile --task t.json` (the single analysis entry) **before choosing a strategy** — it is the understanding artifact that improves both the profile derivation and the model you write later. The CIR lives in the task JSON's optional `coupling` field and never requires a `model` field. After the model is written, `orx profile` reports its structure as a diagnostic (`derivation.model_coupling`) — useful to sanity-check your formulation, but it does not change the key.
+Submit the CIR via `orx profile --task t.json` (the single analysis entry) **before choosing a strategy**. Describe the original task, rather than a candidate's formulation. The framework accepts older tasks without `coupling`, but the solving workflow must check and supply supported structure before the first profile. After the model is written, `orx profile` reports its structure as a diagnostic (`derivation.model_coupling`); it does not change the key.
 
 ### Schema (domain-general — all `kind`/`type` fields are free-form strings)
 
@@ -76,6 +76,23 @@ Submit the CIR via `orx profile --task t.json` (the single analysis entry) **bef
 | `relations` | `source, target, type, evidence, detail` | `type` examples: uses_resource, shares_resource, competes_for, precedes, flows_to, depends_on, constrained_by, … |
 | `coupling_groups` | `type, members, resource, implication` | `type` examples: shared_bottleneck, route_convergence, temporal_propagation_chain, global_constraint, cross_stage_coupling, … |
 | `issues` | `layer, code, detail` | Validation report; written by the framework, accepted on input for round-trip |
+
+Decision `attrs.domain` describes the original decision's allowed values:
+`continuous`, `integer`, `binary`, or `unknown`. Existing aliases `real`,
+`float`, `int`, `bin`, `bool`, and `boolean` are accepted. Omitted or
+unrecognised domains remain unknown. Never infer a domain from the proposed
+solver or method. Use semantic indexes such as `product`, `period`, and `arc`
+when their meaning is known, rather than opaque `i`/`j`.
+
+LP/MILP classification additionally requires a supported original-task
+`spec.linearity: "linear"` declaration. Set `"nonlinear"` for a known
+nonlinear task, and omit it when unknown. This is an annotation in the existing
+free-form spec, not a classifier of the candidate model. Network/time classes
+retain precedence. Without that linearity evidence, domain information alone
+does not establish LP/MILP. All decision domains must be continuous to establish
+`pure_lp`; a known integer/binary decision establishes `milp` within this
+linear classification boundary. An explicit `spec.n_int_vars` is also usable;
+a variable count alone establishes neither domain nor linearity.
 
 These six keys are the ONLY allowed ones. A `coupling` object carrying anything else is rejected at `orx profile` (exit 2) with a structured `error` naming the offending key — because the alternative is worse than an error: an unrecognised key parses to an EMPTY CIR, and every consumer downstream then treats a malformed problem as an uncoupled one.
 
@@ -148,9 +165,9 @@ Read the pre-strategy structure and modelling guidance. CIR comes from `--cir` o
 ```json
 {"coupling": {
   "entities": [{"name": "R1", "kind": "resource", "attrs": {}}],
-  "decisions": [{"name": "x", "kind": "production", "indexes": ["i", "t"]}],
-  "constraints": [{"id": "C1", "kind": "capacity", "expr": "sum(x) <= limit"}],
-  "relations": [{"source": "x", "target": "R1", "type": "uses_resource",
+  "decisions": [{"name": "production", "kind": "production", "indexes": ["product", "period"], "attrs": {"domain": "integer"}}],
+  "constraints": [{"id": "C1", "kind": "capacity", "expr": "sum(production) <= limit"}],
+  "relations": [{"source": "production", "target": "R1", "type": "uses_resource",
                  "evidence": "semantic", "detail": "shared capacity"}],
   "coupling_groups": []
 }}

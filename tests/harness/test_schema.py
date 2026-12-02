@@ -175,6 +175,7 @@ class TestStructuralGrouping(HarnessTestCase):
         lp.scale_features = {"n_vars": 100.0, "n_int_vars": 0.0}
         milp = self.make_profile(route_complexity=0.0, temporal_coupling=0.0)
         milp.scale_features = {"n_vars": 100.0, "n_int_vars": 10.0}
+        lp.annotations["linearity"] = milp.annotations["linearity"] = "linear"
         self.assertEqual(problem_class(lp), "pure_lp")
         self.assertEqual(problem_class(milp), "milp")
         self.assertNotEqual(group_key(lp), group_key(milp))

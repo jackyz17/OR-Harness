@@ -522,6 +522,9 @@ def math_attributes(task: Dict[str, Any], *,
             "linearity is a SYNTACTIC candidate read off the declared "
             "model's expressions (a product of two declared decision "
             "variables); it is not a proof of convexity or non-convexity")
+    elif spec.get("linearity"):
+        out.linearity = str(spec["linearity"])
+        out.origins["linearity"] = "spec"
 
     # constraint kinds
     kinds: List[str] = []

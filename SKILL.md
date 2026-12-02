@@ -40,7 +40,7 @@ In formal experiments, cross-task memory comes only through the configured Harne
 
 ### 1. Prepare and recall
 
-Create `task.json` with `task_id`, `family`, and the original requirements in `text`. Keep that file and one episode label E across repairs. Add `coupling` (CIR) to represent relationships that affect the solution. Use [modeling.md](references/modeling.md) for task inputs and CIR.
+Read the host's `task.json`, or create it with `task_id`, `family`, and the original requirements in `text`. Before the first profile, understand the original task and check for a valid `coupling` (CIR). If absent or invalid, supply a concise CIR in that same file, even when the host created it. Describe original-task decision groups and relationship patterns, not a candidate's eventual formulation; use meaningful indexes and supported decision `attrs.domain`. Preserve the original content and task identity. Reuse a valid CIR across attempts, correcting it only when necessary; leave unsupported structure unknown. Continue profile, recall, planning and execution with this same effective task. Use [modeling.md](references/modeling.md) for the CIR contract.
 
 For file tasks, declare only public inputs in `input_resources`:
 `[{"source":"data/nodes.csv","path":"network/nodes.csv"}]`; read `inputs/network/nodes.csv` in the solve. Sources are relative to the CLI task file or Python API caller's cwd. Text-only tasks omit the list. See [file input and isolation](references/modeling.md#file-input-and-isolation).
@@ -57,7 +57,9 @@ Read the returned profile, applicable rules and related executions once; reuse t
 Before planning, inspect data/schema/scale and mathematical structure; read `doctor` or `execution_constraints` for APIs and limits. Discovered modules have unknown backend/license usability. Use tiny artificial instances for API checks and report analysis/probing/coding costs through host usage.
 Original-task LP relaxations, subproblems, search/enumeration, column generation, optimization-based reductions, solver comparisons and real-instance code trials belong inside formal execute.
 
-Put one or more concrete methods in `candidates.json` with `name`, `steps`, `solver`, and any execution `config`. `plan-next` predicts G, C, R, and H+ in one call per candidate and selects by `U = alpha*G - beta*C - gamma*R`. Single candidates go through the same decision.
+Put one or more concrete methods in `candidates.json` with `name`, `steps`, `solver`, and any execution `config`. Generate candidates from mathematical structure and execution requirements; solver display order carries no recommendation. When several reasonable, available paths compete, consider substantive differences in formulation, algorithm, interface, config or scope; avoid trivial variants around one interface. Missing interface history means uncertainty, and abundant history does not establish suitability. One reasonable candidate is sufficient; there is no fixed count or solver quota. Distinguish modelling interfaces (such as PuLP) from their actual engines.
+
+`plan-next` predicts G, C, R, and H+ and selects by `U = alpha*G - beta*C - gamma*R`. Single candidates go through the same decision.
 
 ```bash
 orx --world-model URL::MODEL plan-next --task task.json --episode E --candidates candidates.json

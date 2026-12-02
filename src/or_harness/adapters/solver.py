@@ -83,7 +83,7 @@ class PuLPAdapter(SolverAdapter):
     name, solver_family, api = "pulp", "milp", "pulp"
 
     def is_available(self) -> Availability:
-        return self._spec_probe("PuLP is available (bundled CBC backend)")
+        return self._spec_probe("PuLP modelling interface discovered; backend usability unconfirmed")
 
 
 class ORToolsAdapter(SolverAdapter):
