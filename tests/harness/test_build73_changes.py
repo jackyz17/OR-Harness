@@ -6,7 +6,8 @@ from unittest.mock import patch
 from helpers import HarnessTestCase
 from or_harness.api import ORHarness
 from or_harness.world_model.actions import ActionRecord
-from or_harness.world_model.contracts import CandidateRef, FAITHFUL_G_CONVENTION
+from or_harness.world_model.contracts import CandidateRef, FAITHFUL_G_CONVENTION, StrategyOutcomePrediction
+from or_harness.world_model.episode_closeout import StrategyPredictionEvaluation, _put_evaluation
 from or_harness.world_model.history_retrieval import local_attempt_changes
 from or_harness.world_model.strategy_prediction import build_joint_strategy_outcome_request
 from test_stage_e_history_retrieval import _history, _pool_row, _g_evaluation
@@ -29,6 +30,7 @@ class TestAttemptChanges(HarnessTestCase):
                 task_id="history", episode_id="old", started_at=100 + index * 10, ended_at=101 + index * 10,
                 status="completed", linked_execution_id=record.execution_id))
             self.pairs.append({"task_id": "history", "episode_id": "old", "evaluation_id": "ev" + str(index),
+                "prediction_id": "sp" + str(index),
                 "available_at": 200, "problem_identity_digest": "same-original-version",
                 "action_id": record.action_id, "execution_ids": [record.execution_id], "scope": "attempt",
                 "execution_conditions": {"execution_id": record.execution_id,
@@ -36,6 +38,21 @@ class TestAttemptChanges(HarnessTestCase):
                 "method_planned": {"name": "model", "steps": ["solve and verify"]},
                 "benefit": {**FAITHFUL_G_CONVENTION, "observed": index % 2},
                 "execution_status": "error" if index == 0 else "optimal"})
+            # Unit fixtures retain the original prediction/evaluation association;
+            # the production-chain tests below use actual closeout projections.
+            pair = self.pairs[-1]
+            prediction = StrategyOutcomePrediction(prediction_id=pair["prediction_id"], candidate=CandidateRef(
+                action_type="execute_strategy", strategy_id="S04", solver=solver,
+                task_id="history", episode_id="old", method=pair["method_planned"]))
+            prediction.trace.created_at = 90
+            prediction.trace.model_info.update(problem_identity_digest=pair["problem_identity_digest"],
+                                               bound_action_id=record.action_id)
+            self.h.strategy_predictions._save(prediction)
+            _put_evaluation(self.h.store, StrategyPredictionEvaluation(
+                evaluation_id=pair["evaluation_id"], prediction_id=prediction.prediction_id,
+                task_id="history", episode_id="old", created_at=199,
+                benefit={"execution_conditions": pair["execution_conditions"]},
+                execution_status=pair["execution_status"]))
         self.h.store.put_closeout_registry("history", "old", closed_at=200, terminal_state="completed",
             evaluation_ids=[p["evaluation_id"] for p in self.pairs], published=True)
         self.context = self.h.build_prediction_context({"task_id": "current", "family": "f", "text": "task"},

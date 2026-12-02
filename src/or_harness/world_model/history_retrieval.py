@@ -2375,11 +2375,60 @@ def add_numerical_anchor_aux(cost, risk):
                 entry["historical_probability_interval"] = interval
 
 
+def _published_attempt_row(harness, row, cutoff):
+    """Resolve missing attempt metadata from the original retained evaluation.
+
+    The compact publication remains the authority for G/C/R. In particular,
+    never re-evaluate a historical prediction using today's checks or reports.
+    These point reads are only made for retrieved attempts and their neighbours.
+    """
+    from or_harness.core.storage import StorageError
+    from or_harness.world_model.episode_closeout import get_evaluation
+
+    available = _number(row.get("available_at"))
+    prediction_id, evaluation_id = row.get("prediction_id"), row.get("evaluation_id")
+    if available is None or available > cutoff or not prediction_id or not evaluation_id:
+        return None
+    try:
+        prediction = harness.get_strategy_outcome_prediction(prediction_id)
+        evaluation = get_evaluation(harness.store, evaluation_id)
+    except (StorageError, KeyError):
+        return None  # a referenced fact was released; never reconstruct it
+    if not prediction or not evaluation:
+        return None
+    key = (str(row.get("task_id")), str(row.get("episode_id") or ""))
+    if (evaluation.prediction_id != prediction_id
+            or (str(evaluation.task_id), str(evaluation.episode_id or "")) != key
+            or (str(prediction.candidate.task_id), str(prediction.candidate.episode_id or "")) != key
+            or evaluation.created_at > available or prediction.trace.created_at > available):
+        return None
+    info = prediction.trace.model_info or {}
+    identity, action_id = info.get("problem_identity_digest"), info.get("bound_action_id")
+    if (not identity or not action_id
+            or any(row.get(k) not in (None, value) for k, value in (
+                ("problem_identity_digest", identity), ("action_id", action_id)))
+            or _pair_bound_execution_id(row) != _pair_bound_execution_id({
+                "execution_conditions": (evaluation.benefit or {}).get("execution_conditions"),
+                "implementation_observation": (evaluation.risk or {}).get("implementation_observation")})):
+        return None
+    resolved = copy.deepcopy(row)
+    resolved["problem_identity_digest"], resolved["action_id"] = identity, action_id
+    for name, value in (("method_planned", prediction.candidate.method),
+                        ("method_actual", evaluation.method_actual),
+                        ("execution_status", evaluation.execution_status)):
+        resolved.setdefault(name, copy.deepcopy(value))
+    observation = resolved["implementation_observation"] = resolved.get("implementation_observation") or {}
+    observation.setdefault("facts", copy.deepcopy(
+        ((evaluation.risk or {}).get("implementation_observation") or {}).get("facts") or []))
+    return resolved
+
+
 def local_attempt_changes(harness, context, selected_views, *, limit=None):
     """Request-only adjacent-attempt views, sourced from FROZEN published pairs.
 
-    Live episode/action queries confirm adjacency and evidence liveness only.
-    No current record text, amended result or post-cutoff report supplies content.
+    Original predictions/evaluations supply metadata omitted by the compact
+    publication. Live actions/records confirm adjacency and evidence liveness.
+    No amended result or post-cutoff evaluation/report supplies content.
     No relationship or derived body is persisted or extends evidence retention.
     """
     limit = limit if limit is not None else _env_int("OR_HARNESS_WM_MAX_ATTEMPT_CHANGES", 3)
@@ -2391,7 +2440,7 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
     by_execution = {}
     for row in rows:
         eid = _pair_bound_execution_id(row)
-        if eid and row.get("problem_identity_digest") and row.get("evaluation_id"):
+        if eid and row.get("prediction_id") and row.get("evaluation_id"):
             current = by_execution.get(eid)
             if current is None or _pair_rank(row) > _pair_rank(current):
                 by_execution[eid] = row
@@ -2402,7 +2451,13 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
                 eid = case.get("execution_id")
                 if eid in by_execution:
                     seeds[eid] = max(seeds.get(eid, 0), _number((case.get("similarity") or {}).get("overall")) or 0)
-    episodes, seen = {}, set()
+    episodes, seen, resolved = {}, set(), {}
+
+    def resolve(eid):
+        if eid not in resolved:
+            row = by_execution.get(eid)
+            resolved[eid] = _published_attempt_row(harness, row, context.created_at) if row else None
+        return resolved[eid]
 
     def state(row):
         actual = row.get("execution_conditions") or {}
@@ -2469,7 +2524,7 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
             if ids in seen:
                 continue
             seen.add(ids)
-            old, new = [by_execution.get(eid) for eid in ids]
+            old, new = [resolve(eid) for eid in ids]
             if not old or not new:
                 continue
             if (any((str(row.get("task_id")), str(row.get("episode_id") or "")) != key for row in (old, new))

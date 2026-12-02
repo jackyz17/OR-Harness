@@ -1033,6 +1033,23 @@ class ORHarness:
                 # full calibration window; detailed pairs remain display-bounded.
                 paired_feedback=paired_feedback_block,
                 strategy_calibration=strategy_calibration)
+            # Detailed pair selection omits the internal observation projection.
+            # Freeze the compact facts for retrieved episodes when attempt views
+            # are enabled: their neighbours may be outside the display ceiling.
+            # A later request must not consult a newer publication to find them.
+            from or_harness.world_model.provider import _truthy_env
+            if _truthy_env("OR_HARNESS_WM_ATTEMPT_CHANGES"):
+                from or_harness.world_model.history_retrieval import _pair_bound_execution_id
+                projection = paired_feedback_block.get("observation_facts") or {}
+                rows = projection.get("rows") or []
+                retrieved = {r.get("execution_id") for r in history_retrieval.get("pool") or []}
+                episodes = {(r.get("task_id"), r.get("episode_id")) for r in rows
+                            if _pair_bound_execution_id(r) in retrieved}
+                paired_feedback["observation_facts"] = {
+                    "version": projection.get("version"),
+                    "rows": copy.deepcopy([r for r in rows
+                        if (r.get("task_id"), r.get("episode_id")) in episodes])}
+                paired_feedback["published_at"] = paired_feedback_block.get("published_at")
         context = build_context(
             task=task, profile=profile, snapshot=snapshot,
             recall_result=recall_result, derivation=derivation,
