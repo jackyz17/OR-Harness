@@ -960,9 +960,12 @@ def candidate_request_projection(request, candidate_id):
     if request.get(PROTOCOL_REQUEST_KEY) != JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION:
         return request
     row = next(r for r in request["candidates"] if r["candidate_id"] == candidate_id)
+    from or_harness.world_model.request_budget import resolve_joint_material
     return {**request, "candidate": row["candidate"],
             "benefit_convention": row["benefit_convention"],
-            "prediction_context": {**request["prediction_context"], **row["prediction_context"]}}
+            "prediction_context": resolve_joint_material(
+                {**request["prediction_context"], **row["prediction_context"]},
+                request.get("shared_history") or {})}
 
 
 def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
@@ -989,6 +992,8 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
             "item_fields": ["candidate_id", "candidate_digest"] + singles[0]["output_contract"]["allowed_fields"],
             "identity": "echo each framework candidate_id and candidate_digest exactly once",
             "prediction_fields": singles[0]["output_contract"]}})
+    from or_harness.world_model.request_budget import deduplicate_joint_material
+    deduplicate_joint_material(request)
     return _finalize_request_size(request, JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT, provider=provider)
 
 
@@ -1056,6 +1061,8 @@ def _finalize_request_size(request: Dict[str, Any],
         enforce_full_request_budget,
     )
     _cap_displayed_pairs(request)
+    for row in request.get("candidates") or []:
+        _cap_displayed_pairs({"prediction_context": row["prediction_context"]})
     request["request_size"] = enforce_full_request_budget(
         request, system_prompt, provider=provider)
     return request

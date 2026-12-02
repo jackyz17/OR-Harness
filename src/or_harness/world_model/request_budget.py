@@ -71,6 +71,99 @@ PROTECTED_REQUEST_KEYS = (
     "request_kind",
 )
 
+SIGNAL_BLOCKS = ("g_candidate_evidence", "cost_evidence", "implementation_r_evidence")
+_MATCH_FIELDS = {"similarity", "relevance", "grade", "relevance_weight",
+                 "unknown_conditions", "differences"}
+
+
+def _joint_contexts(request):
+    return [("shared", request["prediction_context"])] + [
+        (row["candidate_id"], row["prediction_context"]) for row in request["candidates"]]
+
+
+def resolve_joint_material(value, table):
+    """Expand request-local facts for audit/coverage only; no store references."""
+    if isinstance(value, list):
+        return [resolve_joint_material(v, table) for v in value]
+    if not isinstance(value, dict):
+        return copy.deepcopy(value)
+    if "history_ref" in value:
+        ref = value["history_ref"]
+        if ref not in table:
+            raise ValueError(f"dangling joint history reference: {ref}")
+        return {**copy.deepcopy(table[ref]["value"]),
+                **{k: resolve_joint_material(v, table) for k, v in value.items() if k != "history_ref"}}
+    return {k: resolve_joint_material(v, table) for k, v in value.items()}
+
+
+def _prune_joint_material(request):
+    used = set()
+    def visit(value):
+        if isinstance(value, dict):
+            if "history_ref" in value:
+                used.add(value["history_ref"])
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+    for _, context in _joint_contexts(request):
+        visit(context)
+    table = request.get("shared_history") or {}
+    request["shared_history"] = {key: value for key, value in table.items() if key in used}
+    if used - set(table):
+        raise ValueError("unresolved joint history references")
+
+
+def deduplicate_joint_material(request):
+    """Intern exact same-signal facts, preserving candidate applicability.
+
+    Window/version/observed values remain part of each body. Identity by
+    execution_id alone, or sharing a G body as a C/R fact, is never sufficient.
+    """
+    groups = {}
+    before = _size(request)
+    for _, context in _joint_contexts(request):
+        for signal in SIGNAL_BLOCKS:
+            block = context.get(signal)
+            if not isinstance(block, dict):
+                continue
+            for index, case in enumerate(block.get("cases") or []):
+                body = {k: v for k, v in case.items() if k not in _MATCH_FIELDS}
+                key = (signal, "cases", json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
+                groups.setdefault(key, []).append((block["cases"], index, body,
+                    {k: v for k, v in case.items() if k in _MATCH_FIELDS}))
+            for field in ("global_cost", "global_history", "global_event_base_rates",
+                          "solver_interface_base_rate", "global_prediction_performance"):
+                body = block.get(field)
+                if isinstance(body, dict) and body:
+                    key = (signal, field, json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
+                    groups.setdefault(key, []).append((block, field, body, {}))
+    table = {}
+    for (signal, field, _), locations in groups.items():
+        body = locations[0][2]
+        if len(locations) < 2 or _size(body) < 200:
+            continue
+        ref = "h" + str(len(table))
+        table[ref] = {"signal": signal, "field": field, "value": body}
+        for parent, index, _, match in locations:
+            parent[index] = {"history_ref": ref, **match}
+    request["shared_history"] = table
+    request.setdefault("request_diagnostics", {})["joint_material"] = {
+        "candidate_count": len(request["candidates"]), "shared_fact_bodies": len(table),
+        "before_dedup_chars": before, "after_dedup_chars": _size(request),
+        "selected": _joint_delivery(request),
+        "reference_scope": "this request only; signal and complete fact content define equality"}
+
+
+def _joint_delivery(request):
+    result = {}
+    for row in request["candidates"]:
+        view = {**request["prediction_context"], **row["prediction_context"]}
+        result[row["candidate_id"]] = {key: len((view.get(key) or {}).get("cases") or [])
+                                       for key in SIGNAL_BLOCKS}
+    return result
+
 #: Keys that are LOCAL diagnostics, never model input. The provider receives
 #: a request WITHOUT them, so the budget must measure the same object that is
 #: actually serialized and sent (``request_size`` describes that sent object;
@@ -228,18 +321,32 @@ def measure_request(request: Dict[str, Any], system_prompt: str = "",
     return measured
 
 
-def input_token_budget() -> Dict[str, Any]:
+def input_token_budget(*, candidate_count: int = 1, provider: Any = None) -> Dict[str, Any]:
     """The deployment's input token budget (shared with the context bound)."""
     from or_harness.world_model.context import (  # lazy: avoid a cycle
         _input_budget_chars,
     )
     chars, basis = _input_budget_chars()
+    reserve = int(basis["reserved_output_tokens"])
+    configured_output = None
+    if candidate_count > 1:
+        try:
+            configured_output = (provider.describe() or {}).get("max_output_tokens") if provider else None
+        except Exception:
+            pass
+        # Reserve within the SAME deployment budget, without increasing the
+        # endpoint's configured output cap or multiplying real call usage.
+        reserve = max(reserve, candidate_count * 1024,
+                      int(configured_output or 0))
+    available = max(1, int(basis["budget_tokens"]) - reserve)
     return {
-        "tokens": int(basis["input_tokens"]),
+        "tokens": available,
         "declared_tokens": int(basis["budget_tokens"]),
-        "reserved_output_tokens": int(basis["reserved_output_tokens"]),
+        "reserved_output_tokens": reserve,
+        "candidate_count": candidate_count,
+        "configured_output_limit": configured_output,
         "chars_per_token": basis.get("chars_per_token"),
-        "char_bound": chars,
+        "char_bound": min(chars, int(available * basis["chars_per_token"])),
         "source": basis.get("source"),
     }
 
@@ -615,6 +722,12 @@ def _core_sizes(request: Dict[str, Any], system_prompt: str) -> Dict[str, Any]:
                     if key in context}
     core_request = {key: _size(request[key]) for key in PROTECTED_REQUEST_KEYS
                     if key in request and key != "prediction_context"}
+    if request.get("candidates"):
+        core_request["candidates"] = _size([
+            {key: value for key, value in row.items() if key != "prediction_context"}
+            for row in request["candidates"]])
+        for cid, view in _joint_contexts(request)[1:]:
+            core_context.update({cid + ":" + key: _size(view[key]) for key in PROTECTED_CONTEXT_KEYS if key in view})
     return {
         "system_prompt_chars": len(system_prompt or ""),
         "request_contract_chars": core_request,
@@ -748,6 +861,146 @@ def _gcr_evidence_summary(key, block):
     }
 
 
+def _drop_joint_tail(request, stages, stage):
+    """Remove the least relevant selected tail, preserving last cases when possible."""
+    eligible = []
+    table = request.get("shared_history") or {}
+    for cid, view in _joint_contexts(request):
+        for key in SIGNAL_BLOCKS:
+            block = view.get(key)
+            cases = (block or {}).get("cases") or []
+            if not cases:
+                continue
+            case = resolve_joint_material(cases[-1], table)
+            rank = {"same_task": 3, "similar_method": 2, "task_similar": 1,
+                    "strict": 3, "broader_reference": 1}.get(case.get("grade") or case.get("relevance"), 1)
+            similarity = (case.get("similarity") or {}).get("overall") or 0
+            priority = (len(cases) <= 1, rank, float(similarity), -_size(case), -len(cases), cid, key)
+            eligible.append((priority, cid, key, block))
+    if not eligible:
+        return False
+    _, cid, key, block = min(eligible, key=lambda entry: entry[0])
+    block["cases"].pop()
+    from or_harness.world_model.history_retrieval import (
+        refresh_c_history_coverage, refresh_g_history_coverage, refresh_r_history_coverage,
+    )
+    expanded = resolve_joint_material(block, table)
+    {"g_candidate_evidence": refresh_g_history_coverage,
+     "cost_evidence": refresh_c_history_coverage,
+     "implementation_r_evidence": refresh_r_history_coverage}[key](expanded)
+    for field in ("selection", "reference_coverage", "evidence_status", "support"):
+        if field in expanded:
+            block[field] = expanded[field]
+    _prune_joint_material(request)
+    stages.append({"stage": stage, "candidate_id": cid, "signal": key,
+                   "removed_tail_cases": 1, "remaining_cases": len(block["cases"])})
+    return True
+
+
+def _enforce_joint_request_budget(request, system_prompt, provider):
+    """Joint branch of the existing request budget; all reductions are views."""
+    budget = input_token_budget(candidate_count=len(request["candidates"]), provider=provider)
+    max_tokens = budget["tokens"]
+    before = measure_request(request, system_prompt, provider=provider)
+    audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("joint_material") or {})
+    stages = []
+    # Apply existing feedback/noncore ceilings once at each actual location.
+    # GCR is one deduplicated shared ceiling, not N individually clipped views.
+    for cid, view in _joint_contexts(request):
+        other = {k: v for k, v in view.items() if k not in SIGNAL_BLOCKS}
+        bounded = apply_provider_block_budgets(other)
+        view.update(bounded)
+        if any(limit.get("trimmed") for limit in (bounded.get("budget_limits") or {}).values()
+               if isinstance(limit, dict)):
+            stages.append({"stage": "provider_block_limits", "candidate_id": cid,
+                           "limits": bounded["budget_limits"]})
+    def evidence_size():
+        return sum(_size(view[key]) for _, view in _joint_contexts(request)
+                   for key in SIGNAL_BLOCKS if key in view) + _size(request.get("shared_history") or {})
+    while evidence_size() > gcr_evidence_budget_chars():
+        if not _drop_joint_tail(request, stages, "joint_gcr_ceiling"):
+            break
+    def measured():
+        return measure_request(request, system_prompt, provider=provider)
+    current = measured()
+    # Same priority as the independent budget: history feedback, optional
+    # background, local GCR tails, then compact statistical summaries.
+    for cid, view in _joint_contexts(request):
+        if current["tokens"] <= max_tokens:
+            break
+        block = view.get("prediction_execution_pairs")
+        if not isinstance(block, dict):
+            continue
+        trimmed, info = trim_history_block(block, 1200, stage="joint_full_request")
+        view["prediction_execution_pairs"] = trimmed
+        stages.append({**info, "candidate_id": cid})
+        current = measured()
+    noncore = ("harness_capability", "capability_version", "retrieval_evidence",
+               "hplus_feedback", "prediction_reminders", "notes", "local_attempt_changes")
+    for _ in range(12):
+        if current["tokens"] <= max_tokens:
+            break
+        progressed = False
+        entries = [(cid, view, key) for cid, view in _joint_contexts(request)
+                   for key in noncore if view.get(key)]
+        entries.sort(key=lambda row: _size(row[1][row[2]]), reverse=True)
+        for cid, view, key in entries:
+            if current["tokens"] <= max_tokens:
+                break
+            value = view[key]
+            size = _size(value)
+            kind = "capability" if key == "harness_capability" else "retrieval_evidence" if key == "retrieval_evidence" else "generic"
+            if isinstance(value, dict):
+                trimmed, _ = trim_evidence_block(value, max(120, size // 2), kind=kind)
+            elif isinstance(value, list):
+                trimmed = value[:len(value) // 2]
+            else:
+                continue
+            if _size(trimmed) >= size:
+                continue
+            view[key] = trimmed
+            progressed = True
+            stages.append({"stage": "joint_noncore", "candidate_id": cid, "block": key,
+                           "before_chars": size, "after_chars": _size(trimmed)})
+            current = measured()
+        if not progressed:
+            break
+    while current["tokens"] > max_tokens:
+        if not _drop_joint_tail(request, stages, "joint_full_request_gcr"):
+            break
+        current = measured()
+    for cid, view in _joint_contexts(request):
+        for key in SIGNAL_BLOCKS:
+            if current["tokens"] <= max_tokens:
+                break
+            value = view.get(key)
+            if not isinstance(value, dict):
+                continue
+            expanded = resolve_joint_material(value, request.get("shared_history") or {})
+            summary = _gcr_evidence_summary(key, expanded)
+            if _size(summary) >= _size(value):
+                continue
+            view[key] = summary
+            _prune_joint_material(request)
+            stages.append({"stage": "joint_gcr_summary", "candidate_id": cid, "signal": key})
+            current = measured()
+    _prune_joint_material(request)
+    current = measured()
+    audit.update(delivered=_joint_delivery(request),
+        shared_chars=_size(request["prediction_context"]) + _size(request.get("shared_history") or {}),
+        candidate_material_chars={row["candidate_id"]: _size(row["prediction_context"]) for row in request["candidates"]},
+        retained_shared_fact_bodies=len(request.get("shared_history") or {}),
+        gcr_ceiling_chars=gcr_evidence_budget_chars(), gcr_chars=evidence_size())
+    over = current["tokens"] > max_tokens
+    return {**current, "bound_tokens": max_tokens, "bound_chars": budget["char_bound"],
+        "budget": budget, "within_bound": not over, "sendable": not over,
+        "before": {"tokens": before["tokens"], "chars": before["chars"]},
+        "core": _core_sizes(request, system_prompt), "joint_material": audit,
+        "n_trim_stages": len(stages), "trimming": stages,
+        "over_budget": {"excess_tokens": max(0, current["tokens"] - max_tokens)} if over else None,
+        "wire": {"excluded_keys": list(WIRE_EXCLUDED_REQUEST_KEYS)}}
+
+
 def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
                                 *, provider: Any = None) -> Dict[str, Any]:
     """Measure the WHOLE request and enforce the deployment's input bound.
@@ -757,6 +1010,8 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
     core (system prompt + candidate + task + constraints + contract) alone
     exceeds the budget — an over-budget request is never silently sent.
     """
+    if request.get("request_kind") == "joint_strategy_outcome_prediction":
+        return _enforce_joint_request_budget(request, system_prompt, provider)
     budget = input_token_budget()
     max_tokens = int(budget["tokens"])
     before = measure_request(request, system_prompt, provider=provider)
