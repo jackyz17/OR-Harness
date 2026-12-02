@@ -142,8 +142,8 @@ class HttpChatProvider(WorldModelProvider):
     The API key lives only in the request header; it is never persisted,
     logged, or included in ``describe()``.
 
-    Two settings are read from the environment here, both because an
-    endpoint's own defaults are not ours to assume.
+    Endpoint-specific settings are read from the environment here because
+    an endpoint's own defaults are not ours to assume.
 
     ``OR_WM_NO_RESPONSE_FORMAT``: some endpoints reject
     ``response_format`` outright, and an unsupported field must be
@@ -160,7 +160,12 @@ class HttpChatProvider(WorldModelProvider):
     OMITS the key and lets the endpoint's native default apply;
     ``true`` is never sent, because asserting the opposite default would
     be as much of a guess as assuming it. ``describe()`` records which
-    way this instance ran, so the two arms stay distinguishable."""
+    way this instance ran, so the two arms stay distinguishable.
+
+    ``OR_WM_THINKING_TOKEN_BUDGET``: optional non-negative integer forwarded
+    as ``thinking_token_budget``. It limits thinking when enabled; it does
+    not change the ``OR_WM_ENABLE_THINKING`` switch or total output limit.
+    Unset or empty values omit the field entirely."""
 
     name = "http-chat"
 
@@ -183,6 +188,16 @@ class HttpChatProvider(WorldModelProvider):
         # was measured to dominate both the token spend and the wall
         # clock. Read once, for the same reason as the field above.
         self.enable_thinking = _truthy_env("OR_WM_ENABLE_THINKING")
+        import os
+        raw_budget = os.environ.get("OR_WM_THINKING_TOKEN_BUDGET", "").strip()
+        self.thinking_token_budget = None
+        if raw_budget:
+            try:
+                self.thinking_token_budget = int(raw_budget)
+            except ValueError as exc:
+                raise ValueError("OR_WM_THINKING_TOKEN_BUDGET must be a non-negative integer") from exc
+            if self.thinking_token_budget < 0:
+                raise ValueError("OR_WM_THINKING_TOKEN_BUDGET must be a non-negative integer")
 
     def describe(self) -> Dict[str, Any]:
         return {
@@ -195,6 +210,7 @@ class HttpChatProvider(WorldModelProvider):
             "temperature": self.temperature,
             "send_response_format": self.send_response_format,
             "enable_thinking": self.enable_thinking,
+            "thinking_token_budget": self.thinking_token_budget,
             # No credentials here, ever.
         }
 
@@ -268,6 +284,8 @@ class HttpChatProvider(WorldModelProvider):
             # no vendor default is hard-coded on our side.
             body["enable_thinking"] = False
             body["chat_template_kwargs"] = {"enable_thinking": False}
+        if self.thinking_token_budget is not None:
+            body["thinking_token_budget"] = self.thinking_token_budget
         req = urllib.request.Request(
             self.base_url + "/chat/completions",
             data=json.dumps(body).encode("utf-8"),
@@ -352,6 +370,7 @@ class HttpChatProvider(WorldModelProvider):
                 "reasoning_tokens": reasoning_tokens,
                 "effective": {
                     "max_tokens": self.max_output_tokens,
+                    "thinking_token_budget": self.thinking_token_budget,
                     "temperature": self.temperature,
                     "timeout_s": effective_timeout,
                     "provider_timeout_s": self.timeout_s,
