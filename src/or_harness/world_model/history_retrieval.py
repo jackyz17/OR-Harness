@@ -685,6 +685,7 @@ def _evaluation_fact(pair: Dict[str, Any]) -> Dict[str, Any]:
                             "config": comparison.get("config") or {}}]
         fact["cost"] = {
             "observation_rule_version": cost.get("observation_rule_version"),
+            "window": copy.deepcopy(cost.get("window") or {}),
             "values": _cost_values_from_pair(pair),
             "retry_observation_rule_version": conditions.get("retry_observation_rule_version") or
                 (cost.get("dimension_observation_rule_versions") or {}).get("retries"),
@@ -1815,7 +1816,7 @@ def select_g_history_evidence(
             "method_similarity_threshold": method_floor,
         },
         "cases": cases,
-        "global_history": history.get("global", {}).get("g") or {},
+        "global_history": copy.deepcopy(history.get("global", {}).get("g") or {}),
         "degraded": copy.deepcopy(history.get("degraded") or []),
         "missing": list(history.get("missing") or []),
         "note": ("local cases are executed/closed-episode facts selected by "
@@ -1876,6 +1877,8 @@ def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         "missing_dimensions": missing,
         "scope": cost.get("scope"),
         "window_coverage": cost.get("window_coverage"),
+        "window": copy.deepcopy(cost.get("window") or {}),
+        "observation_rule_version": cost.get("observation_rule_version"),
         # A candidate-window cost window is ONE reference. `covers_execution_ids`
         # says which executions it spans; it is not repeated as one case per
         # execution.
@@ -2071,6 +2074,8 @@ def refresh_c_history_coverage(block: Dict[str, Any]) -> Dict[str, Any]:
         else "broader_reference_only"
         if coverage["broader_reference"]["n_cases_included"]
         else "insufficient_evidence")
+    if "numerical_anchor_aux" in block:
+        block["numerical_anchor_aux"] = local_cost_anchor_aux(block)
     return block
 
 
@@ -2254,6 +2259,7 @@ def select_r_history_evidence(
         global_rates = {}
     block = {
         "version": "wm-r-history/1",
+        "observation_rule_version": R_OBSERVATION_VERSION,
         "solver_interface": interface,
         "event_definitions": {
             "implementation_failure": (
@@ -2277,7 +2283,7 @@ def select_r_history_evidence(
                       "other observed events, then similarity"),
         },
         "cases": cases,
-        "global_event_base_rates": global_rates.get("events") or {},
+        "global_event_base_rates": copy.deepcopy(global_rates.get("events") or {}),
         "solver_interface_base_rate": copy.deepcopy(
             (global_rates.get("solver_interface_base_rates") or {}).get(interface)),
         "global_prediction_performance": {
@@ -2305,6 +2311,68 @@ def select_r_history_evidence(
 # ---------------------------------------------------------------------------
 # decision cost scales (U normalisation) — no phase, no condition groups
 # ---------------------------------------------------------------------------
+
+def local_cost_anchor_aux(block):
+    """Descriptive means of selected lawful observations; never a new C label."""
+    from or_harness.world_model.contracts import COST_CANDIDATE_SCOPE
+    groups = {}
+    seen = set()
+    if block.get("observation_rule_version") == COST_SYSTEM_WINDOW_VERSION:
+        for case in block.get("cases") or []:
+            identity = case.get("evaluation_id")
+            if (not identity or identity in seen or case.get("window_coverage") != "complete"
+                    or case.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION
+                    or case.get("scope") != COST_CANDIDATE_SCOPE):
+                continue
+            seen.add(identity)
+            grade = case.get("grade") or "broader_reference"
+            group = groups.setdefault(grade, {dim: [] for dim in PREDICTED_COST_DIMENSIONS})
+            for dim in PREDICTED_COST_DIMENSIONS:
+                value = _number((case.get("cost") or {}).get(dim))
+                if value is not None and value >= 0:
+                    group[dim].append(value)
+    return {"version": "wm-numerical-anchors/1", "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
+        "by_comparability": {grade: {dim: {"n_observations": len(values),
+            "mean": round(sum(values) / len(values), 6)} for dim, values in group.items() if values}
+            for grade, group in groups.items()},
+        "support": "descriptive selected history only; small or correlated samples have limited support",
+        "note": "Means use distinct displayed evaluation windows, with repairs already included; transfer work mechanisms, not the mean mechanically."}
+
+
+def historical_probability_interval(entry):
+    """A nominal 95% Wilson interval for existing KNOWN event counts only."""
+    occurred, absent = entry.get("occurred"), entry.get("not_occurred")
+    if (type(occurred) is not int or type(absent) is not int or min(occurred, absent) < 0
+            or occurred + absent <= 0 or entry.get("n_known_labels", occurred + absent) != occurred + absent):
+        return None
+    n = occurred + absent
+    z = 1.959963984540054
+    p = occurred / n
+    denominator = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denominator
+    radius = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denominator
+    return {"method": "wilson_score", "nominal_coverage": .95,
+        "interval": [round(max(0, center - radius), 6), round(min(1, center + radius), 6)],
+        "n_known_labels": n,
+        "interpretation": "historical sample probability uncertainty, not a single-run range or a bound on this candidate; correlated windows can overstate precision"}
+
+
+def add_numerical_anchor_aux(cost, risk):
+    """Opt-in provider material computed from frozen selected/published facts."""
+    from or_harness.world_model.contracts import R_OBSERVATION_VERSION
+    if cost:
+        cost["numerical_anchor_aux"] = local_cost_anchor_aux(cost)
+    if not risk or risk.get("observation_rule_version") != R_OBSERVATION_VERSION:
+        return
+    rates = list((risk.get("global_event_base_rates") or {}).values())
+    interface = risk.get("solver_interface_base_rate")
+    if isinstance(interface, dict) and interface.get("observation_rule_version") == R_OBSERVATION_VERSION:
+        rates.append(interface)
+    for entry in rates:
+        if isinstance(entry, dict):
+            interval = historical_probability_interval(entry)
+            if interval is not None:
+                entry["historical_probability_interval"] = interval
 
 def decision_cost_scales(context: Any, candidates: Sequence[Any],
                          configured: Optional[Dict[str, Any]] = None

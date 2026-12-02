@@ -37,6 +37,16 @@ One `wm_call_id` links joint candidate records. Only
 records do not allocate tokens. The decision ledger charges that receipt once.
 Missing usage remains unknown. Current planning spend stays outside candidate C.
 
+`OR_HARNESS_WM_NUMERICAL_ANCHORS=1` independently enables experimental C/R
+auxiliary material (default off, in either prediction mode). C reports
+descriptive means of distinct, complete displayed candidate windows, separated
+by comparability. These means are work anchors rather than automatic forecasts;
+budget trimming recomputes them. R adds nominal 95% Wilson intervals to existing
+published known-label counts. Unknown labels stay excluded, existing support
+warnings remain, and correlated windows can make nominal precision optimistic.
+Intervals concern the historical event probability, not one execution or a
+guaranteed candidate range. Final point predictions and U are unchanged.
+
 Read `result.selected_prediction_id`, `result.selected_score`, and the candidates' `prediction_status`, `execution_allowed`, `execution_refusal_reason`, and `score`. If no candidate is selected, use `result.plan.status`, `truncation_reason`, and the refusal details to adjust the proposal or configuration.
 
 Use the selected P in `execute --prediction P`. It claims the scored prediction and records adoption before starting the solver. A repair requires a fresh decision on the same task and episode. See [the H+ review handoff](induction.md#when-to-start-induction) for the separate induction decision.

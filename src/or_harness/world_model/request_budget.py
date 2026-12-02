@@ -129,12 +129,14 @@ def deduplicate_joint_material(request):
             if not isinstance(block, dict):
                 continue
             for index, case in enumerate(block.get("cases") or []):
+                if not case.get("evaluation_id") and not case.get("window"):
+                    continue  # incomplete observation identity is not an exact shared fact
                 body = {k: v for k, v in case.items() if k not in _MATCH_FIELDS}
                 key = (signal, "cases", json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
                 groups.setdefault(key, []).append((block["cases"], index, body,
                     {k: v for k, v in case.items() if k in _MATCH_FIELDS}))
             for field in ("global_cost", "global_history", "global_event_base_rates",
-                          "solver_interface_base_rate", "global_prediction_performance"):
+                          "solver_interface_base_rate", "global_prediction_performance", "numerical_anchor_aux"):
                 body = block.get(field)
                 if isinstance(body, dict) and body:
                     key = (signal, field, json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
@@ -781,7 +783,7 @@ def _minimal_global_r(block: Dict[str, Any]) -> Dict[str, Any]:
             continue
         events[name] = {key: entry.get(key) for key in (
             "occurred", "not_occurred", "unknown", "n_known_labels",
-            "occurrence_rate") if entry.get(key) is not None}
+            "occurrence_rate", "historical_probability_interval") if entry.get(key) is not None}
     performance = {}
     for name, entry in (block.get("global_prediction_performance")
                         or {}).items():
@@ -830,6 +832,7 @@ def _gcr_evidence_summary(key, block):
         from or_harness.world_model.history_retrieval import refresh_r_history_coverage
         return refresh_r_history_coverage({
             "version": block.get("version"),
+            "observation_rule_version": block.get("observation_rule_version"),
             "solver_interface": block.get("solver_interface"),
             "event_definitions": copy.deepcopy(
                 block.get("event_definitions") or {}),
@@ -888,7 +891,7 @@ def _drop_joint_tail(request, stages, stage):
     {"g_candidate_evidence": refresh_g_history_coverage,
      "cost_evidence": refresh_c_history_coverage,
      "implementation_r_evidence": refresh_r_history_coverage}[key](expanded)
-    for field in ("selection", "reference_coverage", "evidence_status", "support"):
+    for field in ("selection", "reference_coverage", "evidence_status", "support", "numerical_anchor_aux"):
         if field in expanded:
             block[field] = expanded[field]
     _prune_joint_material(request)

@@ -2197,6 +2197,10 @@ class PredictionContext:
         # small applicable selection above, made before volume trimming.
         view["strategy_outcome_calibration"].pop("conditional_cost", None)
         view["strategy_outcome_calibration"].pop("technical_r", None)
+        from or_harness.world_model.provider import _truthy_env
+        if _truthy_env("OR_HARNESS_WM_NUMERICAL_ANCHORS"):
+            from or_harness.world_model.history_retrieval import add_numerical_anchor_aux
+            add_numerical_anchor_aux(view.get("cost_evidence"), view.get("implementation_r_evidence"))
         # Independent provider-only ceilings for the history feedback, the
         # G/C/R evidence and the other non-core material. They are applied
         # BEFORE the fragment bound so the history is reduced per-row first

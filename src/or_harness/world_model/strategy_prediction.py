@@ -935,6 +935,16 @@ def build_strategy_outcome_request(
     if benefit_baseline_hint:
         request["benefit_baseline_hint"] = copy.deepcopy(
             benefit_baseline_hint)
+    if "numerical_anchor_aux" in (view.get("cost_evidence") or {}):
+        request["experimental_features"] = {"numerical_anchors": "wm-numerical-anchors/1"}
+        request["numerical_anchor_guidance"] = (
+            "Anchor expected C in observed comparable work, then assess added/saved steps and "
+            "plausible low/typical/high work scenarios with their relative likelihood. Output only "
+            "the existing four-dimensional expected cost: P50, range midpoints and averaged "
+            "quantiles are not expectations. Historical totals already include repairs; high R "
+            "does not mechanically increase C. R intervals describe uncertainty in the same "
+            "historical counts, not extra independent evidence, a single-run range or a candidate "
+            "guarantee. Use mechanism-supported adjustments without fixed probability shifts.")
     return (_finalize_request_size(request, STRATEGY_OUTCOME_SYSTEM_PROMPT,
                                    provider=provider) if finalize else request)
 
@@ -2142,6 +2152,7 @@ class StrategyOutcomeService:
             "request_digest": digest(request),
             "request_size": copy.deepcopy(request.get("request_size")),
             "request_omissions": copy.deepcopy((request.get("prediction_context") or {}).get("omissions") or []),
+            "experimental_features": copy.deepcopy(request.get("experimental_features") or {}),
         })
         # The context is already durable before the call. The first save,
         # including every failure path, contains all binding conditions.
