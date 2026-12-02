@@ -1,0 +1,127 @@
+{
+  "date": "2026-12-02",
+  "branch": "build7.3",
+  "code_revision": "6852db8812d2c900cbbeafb3c62fd4a5e9e7b1f3",
+  "remote_main_verified_at_start": "bb587494e54ec0f0fcff7346049850d0435080bd",
+  "validation": "Scripted/mock providers and temporary memory homes only; no real prediction-performance claim.",
+  "groups": [
+    {
+      "group": "new_contracts",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none OR_HARNESS_WM_PREDICTION_MODE=joint python -m unittest test_build73_joint test_build73_changes test_build73_anchors test_build73_cir test_build73_material -q",
+      "tests_run": 31,
+      "status": "passed",
+      "issues": [],
+      "baseline_reproduced": false
+    },
+    {
+      "group": "cir_schema",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none python -m unittest test_build73_cir test_profiler test_coupling test_schema -q",
+      "tests_run": 86,
+      "status": "passed",
+      "issues": [],
+      "baseline_reproduced": false
+    },
+    {
+      "group": "core_compatibility",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none OR_HARNESS_WM_PREDICTION_MODE=independent python -m unittest test_c_candidate_window test_system_cost_window test_r_implementation_boundary test_r_solver_interface_base_rate test_hplus_binary test_hplus_prediction_semantics test_g_observation_v2 test_g_feedback_chain test_budget_stop test_execution_observations test_candidate_normalization test_usage_accounting -q",
+      "tests_run": 188,
+      "status": "passed",
+      "issues": [],
+      "baseline_reproduced": false
+    },
+    {
+      "group": "joint_cli_e2e",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none OR_HARNESS_WM_PREDICTION_MODE=joint python -m unittest test_end_to_end_cli -q",
+      "tests_run": 13,
+      "status": "passed",
+      "issues": [],
+      "baseline_reproduced": false
+    },
+    {
+      "group": "independent_strategy",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none OR_HARNESS_WM_PREDICTION_MODE=independent python -m unittest test_strategy_outcome -q",
+      "tests_run": 61,
+      "status": "failed",
+      "issues": [
+        "FAIL: test_historical_path_does_not_rederive_knowledge_targets (test_strategy_outcome.TestPreFixesHold.test_historical_path_does_not_rederive_knowledge_targets)",
+        "FAIL: test_resource_scale_uses_default_with_one_pre_decision_observation (test_strategy_outcome.TestUnifiedSolving.test_resource_scale_uses_default_with_one_pre_decision_observation)"
+      ],
+      "baseline_reproduced": true
+    },
+    {
+      "group": "material_regression",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none OR_HARNESS_WM_PREDICTION_MODE=independent python -m unittest test_history_feedback_budget test_context_redundancy test_stage_e_history_retrieval test_paired_feedback_material -q",
+      "tests_run": 113,
+      "status": "failed",
+      "issues": [
+        "FAIL: test_history_reduced_first_and_current_task_kept (test_history_feedback_budget.TestEndToEndPriority.test_history_reduced_first_and_current_task_kept)",
+        "FAIL: test_f150_slight_overflow_removes_only_one_whole_tail_case (test_context_redundancy.TestProgressiveGCRBudget.test_f150_slight_overflow_removes_only_one_whole_tail_case)",
+        "FAIL: test_new_prediction_accepts_only_the_four_active_dimensions (test_stage_e_history_retrieval.TestCFourDimensionContract.test_new_prediction_accepts_only_the_four_active_dimensions)",
+        "FAIL: test_cost_window_is_one_reference_with_covers_ids (test_stage_e_history_retrieval.TestEvidenceAttribution.test_cost_window_is_one_reference_with_covers_ids)"
+      ],
+      "baseline_reproduced": true
+    },
+    {
+      "group": "broader_semantic_regression",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none OR_HARNESS_WM_PREDICTION_MODE=independent python -m unittest test_c_candidate_window test_c_signal_review test_system_cost_window test_r_implementation_boundary test_r_solver_interface_base_rate test_hplus_binary test_hplus_prediction_semantics test_episode_closeout test_g_observation_v2 test_g_feedback_chain test_budget_stop test_execution_observations -q",
+      "tests_run": 184,
+      "status": "failed",
+      "issues": [
+        "ERROR: test_aggregate_8_tools_and_200_tokens_cannot_be_replaced_by_one_tool_and_zero_tokens (test_c_signal_review.TestHostMeterIntegrity.test_aggregate_8_tools_and_200_tokens_cannot_be_replaced_by_one_tool_and_zero_tokens)",
+        "ERROR: test_another_report_does_not_hide_a_conflict (test_c_signal_review.TestHostMeterIntegrity.test_another_report_does_not_hide_a_conflict)",
+        "ERROR: test_executor_lower_bound_rejects_zero_but_preserves_tokens (test_c_signal_review.TestHostMeterIntegrity.test_executor_lower_bound_rejects_zero_but_preserves_tokens)",
+        "ERROR: test_matching_summary_and_deduplicated_details_remain_actuals (test_c_signal_review.TestHostMeterIntegrity.test_matching_summary_and_deduplicated_details_remain_actuals)",
+        "ERROR: test_partial_details_are_bounds_not_complete_totals (test_c_signal_review.TestHostMeterIntegrity.test_partial_details_are_bounds_not_complete_totals)",
+        "ERROR: test_partial_ledger_lower_bound_can_refute_a_total (test_c_signal_review.TestHostMeterIntegrity.test_partial_ledger_lower_bound_can_refute_a_total)",
+        "ERROR: test_report_own_floor_is_a_per_dimension_unknown (test_c_signal_review.TestHostMeterIntegrity.test_report_own_floor_is_a_per_dimension_unknown)",
+        "ERROR: test_same_window_counter_mismatch_is_not_silently_preferred (test_c_signal_review.TestHostMeterIntegrity.test_same_window_counter_mismatch_is_not_silently_preferred)",
+        "ERROR: test_token_conflict_keeps_legitimate_tool_total (test_c_signal_review.TestHostMeterIntegrity.test_token_conflict_keeps_legitimate_tool_total)",
+        "ERROR: test_tool_only_details_do_not_prove_zero_tokens (test_c_signal_review.TestHostMeterIntegrity.test_tool_only_details_do_not_prove_zero_tokens)",
+        "ERROR: test_declared_round_window_excludes_other_rounds (test_episode_closeout.TestWindowScopeAggregation.test_declared_round_window_excludes_other_rounds)",
+        "FAIL: test_explicit_empty_complete_token_ledger_conflicts_with_positive_total (test_c_signal_review.TestHostMeterIntegrity.test_explicit_empty_complete_token_ledger_conflicts_with_positive_total)",
+        "FAIL: test_late_check_does_not_move_the_executors_proven_call (test_c_signal_review.TestHostMeterIntegrity.test_late_check_does_not_move_the_executors_proven_call)",
+        "FAIL: test_cost_compared_only_where_both_sides_measured (test_episode_closeout.TestEvaluationEligibility.test_cost_compared_only_where_both_sides_measured)",
+        "FAIL: test_confirmed_within_budget_is_a_framework_observation (test_episode_closeout.TestUnobservedIsNotALabel.test_confirmed_within_budget_is_a_framework_observation)",
+        "FAIL: test_failed_retry_is_included_in_window_cost (test_episode_closeout.TestWindowScopeAggregation.test_failed_retry_is_included_in_window_cost)",
+        "FAIL: test_window_cost_sums_all_attempts (test_episode_closeout.TestWindowScopeAggregation.test_window_cost_sums_all_attempts)"
+      ],
+      "baseline_reproduced": true
+    },
+    {
+      "group": "existing_prompt_assertions",
+      "command": "PYTHONPATH=src:tests/harness OR_EMBEDDING_BACKEND=none python -m unittest test_r_prediction_reasoning -q",
+      "tests_run": 3,
+      "status": "failed",
+      "issues": [
+        "FAIL: test_complexity_scope_and_probability_policy_reach_the_actual_provider (test_r_prediction_reasoning.TestRiskReasoningPrompt.test_complexity_scope_and_probability_policy_reach_the_actual_provider) (case='simple-lp')",
+        "FAIL: test_complexity_scope_and_probability_policy_reach_the_actual_provider (test_r_prediction_reasoning.TestRiskReasoningPrompt.test_complexity_scope_and_probability_policy_reach_the_actual_provider) (case='unpruned-enumeration')",
+        "FAIL: test_complexity_scope_and_probability_policy_reach_the_actual_provider (test_r_prediction_reasoning.TestRiskReasoningPrompt.test_complexity_scope_and_probability_policy_reach_the_actual_provider) (case='pruned-search')",
+        "FAIL: test_complexity_scope_and_probability_policy_reach_the_actual_provider (test_r_prediction_reasoning.TestRiskReasoningPrompt.test_complexity_scope_and_probability_policy_reach_the_actual_provider) (case='branch-and-bound')"
+      ],
+      "baseline_reproduced": true,
+      "current_and_baseline_same": true,
+      "command_note": "The same command was run on current code and on the git-archive baseline."
+    }
+  ],
+  "baseline_method": "Unmodified git archive of bb58749 under /tmp/or-build73-baseline.kLA5lr; reran the exact failing case IDs. No Build7.2 workspace or bank was changed.",
+  "checks": [
+    {
+      "command": "PYTHONPATH=src python references/examples/_check_docs.py",
+      "status": "passed"
+    },
+    {
+      "command": "python -m compileall -q src references/examples tests/harness/test_build73_*.py",
+      "status": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "status": "passed"
+    }
+  ],
+  "limits": [
+    "No live world-model endpoint or real forecast-quality evaluation was run.",
+    "No full experimental suite or formal Build7.3 bank generation was started.",
+    "Loopback HTTP tests required sandbox escalation; initial socket PermissionError was resolved, not skipped.",
+    "Existing failing tests were preserved and are not counted as passing."
+  ]
+}
