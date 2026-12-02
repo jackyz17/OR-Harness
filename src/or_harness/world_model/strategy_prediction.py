@@ -35,6 +35,7 @@ import copy
 import json
 import math
 import time
+import uuid
 from typing import Any, Dict, List, Optional, Sequence
 
 from or_harness.core.schema import (
@@ -75,6 +76,7 @@ from or_harness.world_model.contracts import (
 
 #: Version of this prediction protocol (request schema + output schema).
 STRATEGY_OUTCOME_PROTOCOL_VERSION = "wm-so/1"
+JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION = "wm-so-joint/1"
 
 #: Why a finished call produced no usable prediction. The set is deliberately
 #: small and DECIDABLE from what the adapter observed — never a guess about
@@ -790,7 +792,7 @@ def build_strategy_outcome_request(
         context: Any, candidate: CandidateRef,
         *, benefit_baseline_hint: Optional[Dict[str, Any]] = None,
         benefit_convention: Optional[Dict[str, Any]] = None,
-        provider: Any = None
+        provider: Any = None, finalize: bool = True
         ) -> Dict[str, Any]:
     """Assemble the provider request for one candidate under one context.
 
@@ -849,7 +851,8 @@ def build_strategy_outcome_request(
         }
     from or_harness.world_model.context import PredictionContext
     from or_harness.world_model.g_signal import select_conditional_g, requested_solving_conditions
-    view = (context.provider_view(g_candidate=candidate, g_convention=fixed_convention)
+    view = (context.provider_view(g_candidate=candidate, g_convention=fixed_convention,
+                                  apply_budgets=finalize)
             if isinstance(context, PredictionContext) else context.provider_view())
     if not isinstance(context, PredictionContext):
         view["strategy_outcome_calibration"] = select_conditional_g(
@@ -932,8 +935,61 @@ def build_strategy_outcome_request(
     if benefit_baseline_hint:
         request["benefit_baseline_hint"] = copy.deepcopy(
             benefit_baseline_hint)
-    return _finalize_request_size(request, STRATEGY_OUTCOME_SYSTEM_PROMPT,
-                                  provider=provider)
+    return (_finalize_request_size(request, STRATEGY_OUTCOME_SYSTEM_PROMPT,
+                                   provider=provider) if finalize else request)
+
+
+JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
+    "Return {\"predictions\":[{\"candidate_id\":...,\"candidate_digest\":..., "
+    "<prediction fields below>}, ...]}. Include every framework candidate "
+    "exactly once, echo its id and digest verbatim; order is immaterial. "
+    "The following field rules apply separately to each predictions item.\n"
+    + STRATEGY_OUTCOME_SYSTEM_PROMPT.replace("under the wm-so/1", "under the wm-so-joint/1")
+      .replace("and ONE candidate strategy", "and a set of candidate strategies")
+)
+
+
+def system_prompt_for_request(request):
+    return (JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
+            if request.get(PROTOCOL_REQUEST_KEY) == JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
+            else STRATEGY_OUTCOME_SYSTEM_PROMPT)
+
+
+def candidate_request_projection(request, candidate_id):
+    """Resolve only request-local data for candidate audit/binding; never store a copy."""
+    if request.get(PROTOCOL_REQUEST_KEY) != JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION:
+        return request
+    row = next(r for r in request["candidates"] if r["candidate_id"] == candidate_id)
+    return {**request, "candidate": row["candidate"],
+            "benefit_convention": row["benefit_convention"],
+            "prediction_context": {**request["prediction_context"], **row["prediction_context"]}}
+
+
+def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
+                                        benefit_convention=None):
+    """One frozen background, signal-specific selections, one measured request."""
+    from or_harness.world_model.conditions import digest
+    if not candidates:
+        raise ValueError("joint prediction requires at least one candidate")
+    singles = [build_strategy_outcome_request(context, c, provider=provider,
+               benefit_convention=benefit_convention, finalize=False) for c in candidates]
+    views = [s["prediction_context"] for s in singles]
+    shared = {key: value for key, value in views[0].items()
+              if all(key in v and v[key] == value for v in views[1:])}
+    request = {key: value for key, value in singles[0].items()
+               if key not in ("candidate", "prediction_context", "output_contract")}
+    request.update({PROTOCOL_REQUEST_KEY: JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION,
+        "request_kind": "joint_strategy_outcome_prediction", "prediction_context": shared,
+        "candidates": [{"candidate_id": "candidate_" + str(i),
+                        "candidate_digest": digest(c.to_dict()), "candidate": c.to_dict(),
+                        "benefit_convention": singles[i]["benefit_convention"],
+                        "prediction_context": {k: v for k, v in views[i].items() if k not in shared}}
+                       for i, c in enumerate(candidates)],
+        "output_contract": {"allowed_fields": ["predictions"],
+            "item_fields": ["candidate_id", "candidate_digest"] + singles[0]["output_contract"]["allowed_fields"],
+            "identity": "echo each framework candidate_id and candidate_digest exactly once",
+            "prediction_fields": singles[0]["output_contract"]}})
+    return _finalize_request_size(request, JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT, provider=provider)
 
 
 def _cap_displayed_pairs(request: Dict[str, Any]) -> None:
@@ -1657,6 +1713,127 @@ class StrategyOutcomeService:
         for key, value in self.model_identity.items():
             prediction.trace.model_info.setdefault(key, value)
 
+    def predict_joint(self, context, candidates, *, timeout_s=None,
+                      benefit_convention=None):
+        """One atomic candidate set and one real-call receipt, including failures.
+
+        Candidate records share wm_call_id. Only the receipt owner stores usage
+        and call_cost; siblings refer to its prediction id, never allocated tokens.
+        """
+        from or_harness.world_model.conditions import prepare_context, lease_context, digest
+        from or_harness.world_model.usage import usage_cost_vector
+        prepare_context(self.store, context)
+        with lease_context(self.store, context):
+            request_error = None
+            try:
+                request = build_joint_strategy_outcome_request(context, candidates,
+                    provider=self.provider, benefit_convention=benefit_convention)
+            except Exception as exc:
+                request_error = f"{type(exc).__name__}: {exc}"
+                from or_harness.world_model.contracts import R_CONVENTION
+                request = {PROTOCOL_REQUEST_KEY: JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION,
+                    "prediction_context": {}, "risk_convention": copy.deepcopy(R_CONVENTION),
+                    "cost_scope": copy.deepcopy(COST_SCOPE_CONVENTION),
+                    "benefit_convention": benefit_convention or copy.deepcopy(BENEFIT_CONVENTION),
+                    "candidates": [{"candidate_id": "candidate_" + str(i),
+                        "candidate_digest": digest(c.to_dict()), "candidate": c.to_dict(),
+                        "benefit_convention": benefit_convention or copy.deepcopy(BENEFIT_CONVENTION),
+                        "prediction_context": {}} for i, c in enumerate(candidates)]}
+            call_id = "wm_call_" + uuid.uuid4().hex[:16]
+            pending = [self._failed(context, c, "invalid", "joint call pending",
+                       failure={"kind": "in_flight", "state": "pending"}) for c in candidates]
+            owner_id = pending[0].prediction_id
+            started_at = time.time()
+
+            def save(predictions, *, called, state):
+                with self.store.transaction():
+                    for i, prediction in enumerate(predictions):
+                        prediction.prediction_id = pending[i].prediction_id
+                        prediction.trace.prediction_version = JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
+                        info = prediction.trace.model_info
+                        info.update(wm_call_id=call_id, call_cost_owner_prediction_id=owner_id,
+                            candidate_id=request["candidates"][i]["candidate_id"],
+                            candidate_digest=request["candidates"][i]["candidate_digest"],
+                            prediction_mode="joint", joint_candidate_count=len(candidates),
+                            call_state=state, provider_called=called, call_started_at=started_at)
+                        if state == "returned":
+                            info["call_ended_at"] = time.time()
+                        self._stamp_identity(prediction)
+                        self._save_with_conditions(prediction, context, request)
+                return predictions
+
+            save(pending, called=None, state="in_flight")
+            result = None
+            failure = None
+            called = False
+            if request_error:
+                failure = {"kind": "joint_request_construction", "detail": request_error}
+            elif (request.get("request_size") or {}).get("sendable") is False:
+                failure = {"kind": "request_over_budget", "detail": "joint request was not sent"}
+            else:
+                called = True
+                try:
+                    result = self.provider.predict(request, timeout_s=timeout_s)
+                except Exception as exc:
+                    result = getattr(exc, "provider_result", None)
+                    failure = diagnose_provider_failure(result, exc)
+            if isinstance(result, dict) and result.get("not_configured"):
+                called = False
+                failure = {"kind": "not_configured", "detail": result.get("error")}
+            if failure is None and (not isinstance(result, dict) or result.get("payload") is None):
+                failure = diagnose_provider_failure(result, None)
+            parsed = []
+            if failure is None:
+                try:
+                    payload = result["payload"]
+                    if not isinstance(payload, dict) or set(payload) != {"predictions"}:
+                        raise ValueError("joint payload must contain only predictions")
+                    rows = payload["predictions"]
+                    if not isinstance(rows, list):
+                        raise ValueError("predictions must be an array")
+                    expected = {r["candidate_id"]: r for r in request["candidates"]}
+                    by_id = {}
+                    for row in rows:
+                        if not isinstance(row, dict):
+                            raise ValueError("prediction item must be an object")
+                        cid = row.get("candidate_id")
+                        if not isinstance(cid, str) or cid not in expected:
+                            raise ValueError(f"unknown candidate_id: {cid!r}")
+                        if cid in by_id:
+                            raise ValueError(f"duplicate candidate_id: {cid}")
+                        if row.get("candidate_digest") != expected[cid]["candidate_digest"]:
+                            raise ValueError(f"candidate identity mismatch: {cid}")
+                        if set(row) - set(request["output_contract"]["item_fields"]):
+                            raise ValueError(f"unexpected prediction fields: {cid}")
+                        by_id[cid] = row
+                    if set(by_id) != set(expected):
+                        raise ValueError("missing candidate_id: " + str(sorted(set(expected) - set(by_id))))
+                    for i, c in enumerate(candidates):
+                        entry = request["candidates"][i]
+                        row = {k: v for k, v in by_id[entry["candidate_id"]].items()
+                               if k not in ("candidate_id", "candidate_digest")}
+                        prediction = parse_strategy_outcome_payload(row, c, context=context,
+                            benefit_convention=entry["benefit_convention"])
+                        if prediction.status == "invalid":
+                            raise ValueError(f"invalid candidate fields: {entry['candidate_id']}: {prediction.notes}")
+                        parsed.append(prediction)
+                except Exception as exc:
+                    failure = {"kind": "joint_response_invalid", "detail": f"{type(exc).__name__}: {exc}"}
+            if failure is not None:
+                parsed = [self._failed(context, c,
+                    "contract_only" if not called and failure["kind"] == "not_configured" else "invalid",
+                    str(failure.get("detail") or failure["kind"]), failure=failure,
+                    provider_configured=failure["kind"] != "not_configured") for c in candidates]
+            if called:
+                receipt = result if isinstance(result, dict) else {}
+                vector, breakdown = usage_cost_vector(receipt.get("usage"), receipt.get("latency_s"))
+                parsed[0].trace.call_cost = vector
+                if breakdown is not None:
+                    parsed[0].trace.model_info["call_usage"] = breakdown
+                if receipt.get("diagnostics"):
+                    parsed[0].trace.model_info["provider_diagnostics"] = copy.deepcopy(receipt["diagnostics"])
+            return save(parsed, called=called, state="returned")
+
     def predict(self, context: Any, candidate: CandidateRef,
                 *, timeout_s: Optional[float] = None,
                 benefit_baseline_hint: Optional[Dict[str, Any]] = None,
@@ -1752,7 +1929,8 @@ class StrategyOutcomeService:
                 prediction = self._failed(
                     context, candidate, "invalid",
                     f"{type(exc).__name__}: {exc}",
-                    failure=diagnose_provider_failure(None, exc))
+                    provider_result=getattr(exc, "provider_result", None),
+                    failure=diagnose_provider_failure(getattr(exc, "provider_result", None), exc))
                 save_result(prediction)
                 return prediction
             if result.get("not_configured"):
@@ -1879,7 +2057,8 @@ class StrategyOutcomeService:
         header_raw = self.store.get_prediction_context(context.context_id)
         header = self.store.loads(header_raw) if header_raw else {}
         refs = {row.get("identity"): row.get("value_ref") for row in header.get("evidence_versions", [])}
-        sent = request.get("prediction_context") or {}
+        projection = candidate_request_projection(request, info.get("candidate_id"))
+        sent = projection.get("prediction_context") or {}
         sent_history = sent.get("history_retrieval") or {}
         # The frozen context's history_retrieval.config is authoritative.
         # Its provider view is flat: copy the configuration ACTUALLY SENT,
@@ -1927,7 +2106,7 @@ class StrategyOutcomeService:
                            if profile.get("problem_id") and profile.get("family") else None),
             "g_execution_conditions": requested_solving_conditions(
                 prediction.candidate, context.execution_constraints),
-            "benefit_convention": copy.deepcopy(request.get("benefit_convention")),
+            "benefit_convention": copy.deepcopy(projection.get("benefit_convention")),
             "prediction_context_id": context.context_id,
             "prediction_context_version": context.version,
             "prediction_context_task_digest": context.task_digest,
@@ -1946,8 +2125,9 @@ class StrategyOutcomeService:
             from or_harness.world_model.hplus import freeze_signal
             if self._harness() is not None:
                 freeze_signal(self._harness(), prediction, context, request)
-            info["prompt_ref"] = put_value(conn, self.store, "prompt", {"system": STRATEGY_OUTCOME_SYSTEM_PROMPT})
-            info["prompt_version"] = "wm-so/1:" + digest(STRATEGY_OUTCOME_SYSTEM_PROMPT)
+            prompt = system_prompt_for_request(request)
+            info["prompt_ref"] = put_value(conn, self.store, "prompt", {"system": prompt})
+            info["prompt_version"] = request[PROTOCOL_REQUEST_KEY] + ":" + digest(prompt)
             self._save(prediction)
 
     def _save(self, prediction: StrategyOutcomePrediction) -> None:

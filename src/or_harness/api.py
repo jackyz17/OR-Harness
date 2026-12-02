@@ -2657,8 +2657,14 @@ class ORHarness:
             score_strategy_outcome_predictions,
         )
         from or_harness.world_model.strategy_prediction import (
-            STRATEGY_OUTCOME_PROTOCOL_VERSION,
+            STRATEGY_OUTCOME_PROTOCOL_VERSION, JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION,
         )
+        import os
+        prediction_mode = os.environ.get("OR_HARNESS_WM_PREDICTION_MODE", "joint").strip().lower()
+        if prediction_mode not in ("joint", "independent"):
+            raise ValueError("OR_HARNESS_WM_PREDICTION_MODE must be joint or independent")
+        from or_harness.world_model.provider import _truthy_env
+        allow_fallback = _truthy_env("OR_HARNESS_WM_INDEPENDENT_FALLBACK")
         task_id = str(task.get("task_id", ""))
         plan = PlanResult(plan_id=PlanResult.new_id(),
                           root_snapshot_id="",
@@ -2710,6 +2716,8 @@ class ORHarness:
             "select_strategy", task_id, episode_id, pre_snapshot=root,
             params={"kind": "plan_next", "protocol": "strategy-outcome",
                     "protocol_version": STRATEGY_OUTCOME_PROTOCOL_VERSION,
+                    "prediction_mode": prediction_mode,
+                    "independent_fallback_enabled": allow_fallback,
                     "benefit_convention": {
                         "kind": getattr(limits, "benefit_kind", None),
                         "metric": getattr(limits, "benefit_metric", None),
@@ -2762,9 +2770,14 @@ class ORHarness:
         planning_measured: set = set()
         wm_output_tokens = 0.0
         wm_output_complete = True
+        fallback_audit = None
 
         def _charge_call(prediction) -> None:
             nonlocal wm_output_tokens, wm_output_complete
+            prediction.trace.model_info["decision_action_id"] = decision.action_id
+            if prediction.trace.model_info.get("provider_called") is False:
+                self.strategy_predictions._save(prediction)
+                return
             # Keep provider completion usage separate from the existing
             # input-plus-output budget ledger. Missing usage is not zero.
             from or_harness.world_model.cost_signal import number
@@ -2775,7 +2788,6 @@ class ORHarness:
             else:
                 wm_output_tokens += completion
             # Association is independent of whether this call measured any spend.
-            prediction.trace.model_info["decision_action_id"] = decision.action_id
             if prediction.trace.call_cost is None:
                 self.strategy_predictions._save(prediction)
                 return
@@ -2792,51 +2804,92 @@ class ORHarness:
                 "charged_to_parent_action"] = decision.action_id
             self.strategy_predictions._save(prediction)
 
-        for spec in specs:
-            if calls_made >= limits.max_model_calls:
-                stop_reason = (f"model-call budget exhausted "
-                               f"({limits.max_model_calls})")
-                break
-            if time.monotonic() - started > limits.time_budget_s:
-                stop_reason = ("planning time budget exhausted "
-                               f"({limits.time_budget_s}s)")
-                break
-            if declared:
-                view = self.budget.view(task_id, episode_id, budget=declared)
-                if view["status"] == "exceeded":
-                    stop_reason = ("declared budget exceeded by real "
-                                   "consumption (including this planning's "
-                                   "own spend); no further model calls")
-                    break
-            remaining = limits.time_budget_s - (time.monotonic() - started)
-            if remaining <= 0:
-                stop_reason = ("planning time budget exhausted "
-                               f"({limits.time_budget_s}s)")
-                break
-            from or_harness.world_model.conditions import ContextExpired
+        def call_allowed(required_calls=1):
+            nonlocal stop_reason
+            if calls_made + required_calls > limits.max_model_calls:
+                stop_reason = f"model-call budget exhausted ({limits.max_model_calls})"
+                return False
+            if time.monotonic() - started >= limits.time_budget_s:
+                stop_reason = f"planning time budget exhausted ({limits.time_budget_s}s)"
+                return False
+            if declared and self.budget.view(task_id, episode_id, budget=declared)["status"] == "exceeded":
+                stop_reason = "declared budget exceeded by real consumption; no further model calls"
+                return False
+            return True
+
+        def retain(spec, prediction):
+            info = prediction.trace.model_info
+            info["execution_decision_required"] = True
+            if task.get("input_resources"):
+                info["input_resources"] = copy.deepcopy(task["input_resources"])
+            if spec.normalization_notes:
+                notes = info.get("config_normalized", [])
+                info["config_normalized"] = list(dict.fromkeys(notes + spec.normalization_notes))
+                prediction.notes.extend(n for n in spec.normalization_notes if n not in prediction.notes)
+            self.strategy_predictions._save(prediction)
+
+        from or_harness.world_model.conditions import ContextExpired
+        if prediction_mode == "joint" and call_allowed():
             try:
-                prediction = self.predict_strategy_outcome(
-                    task, CandidateRef.from_action_spec(spec), episode_id,
-                    context=plan_context,
-                    timeout_s=max(0.001, remaining),
+                joint = self.strategy_predictions.predict_joint(plan_context,
+                    [CandidateRef.from_action_spec(spec) for spec in specs],
+                    timeout_s=max(0.001, limits.time_budget_s - (time.monotonic() - started)),
                     benefit_convention=declared_convention)
             except ContextExpired as exc:
+                joint = []
                 stop_reason = str(exc)
-                break
-            calls_made += 1
-            # The decision already normalized these proposals. Reuse the
-            # canonical CandidateRef entry and retain the original diagnostics.
-            if spec.normalization_notes:
-                notes = prediction.trace.model_info.get("config_normalized", [])
-                prediction.trace.model_info["config_normalized"] = list(
-                    dict.fromkeys(notes + spec.normalization_notes))
-                prediction.notes.extend(note for note in spec.normalization_notes
-                                        if note not in prediction.notes)
-            # Charge THIS call's known spend immediately (failed calls
-            # included: their tokens are real) so the loop's own budget
-            # gate sees them before the next call is considered.
-            _charge_call(prediction)
-            predictions.append((spec, prediction))
+            if joint:
+                owner = joint[0]
+                calls_made += int(owner.trace.model_info.get("provider_called") is True)
+                _charge_call(owner)
+                for spec, prediction in zip(specs, joint):
+                    prediction.trace.model_info["decision_action_id"] = decision.action_id
+                    if owner.trace.model_info.get("provider_called") is True:
+                        prediction.trace.model_info["charged_to_parent_action"] = decision.action_id
+                    retain(spec, prediction)
+                joint_failed = any(p.trace.model_info.get("failure") for p in joint)
+                if joint_failed and allow_fallback:
+                    fallback_audit = {"requested": True, "from_call_id": owner.trace.model_info["wm_call_id"],
+                        "failure": copy.deepcopy(owner.trace.model_info.get("failure")),
+                        "failed_prediction_ids": [p.prediction_id for p in joint], "performed": False}
+                    # Reserve enough calls for a complete independent decision;
+                    # subsequent declared/time-budget gates can still stop it.
+                    if call_allowed(len(specs)):
+                        fallback_audit["performed"] = True
+                        prediction_mode = "independent_fallback"
+                    else:
+                        predictions.extend(zip(specs, joint))
+                else:
+                    predictions.extend(zip(specs, joint))
+
+        if prediction_mode in ("independent", "independent_fallback"):
+            independent = []
+            for spec in specs:
+                if not call_allowed():
+                    break
+                try:
+                    prediction = self.predict_strategy_outcome(
+                        task, CandidateRef.from_action_spec(spec), episode_id,
+                        context=plan_context,
+                        timeout_s=max(0.001, limits.time_budget_s - (time.monotonic() - started)),
+                        benefit_convention=declared_convention)
+                except ContextExpired as exc:
+                    stop_reason = str(exc)
+                    break
+                prediction.trace.model_info["prediction_mode"] = prediction_mode
+                calls_made += int(prediction.trace.model_info.get("provider_called") is True)
+                retain(spec, prediction)
+                _charge_call(prediction)
+                independent.append((spec, prediction))
+            # Never select a partial fallback set after a failed joint call.
+            if prediction_mode == "independent_fallback" and len(independent) != len(specs):
+                fallback_audit["completed"] = False
+                fallback_audit["incomplete_prediction_ids"] = [p.prediction_id for _, p in independent]
+                stop_reason = stop_reason or "independent fallback incomplete; no candidate selected"
+            else:
+                predictions.extend(independent)
+                if fallback_audit:
+                    fallback_audit["completed"] = True
         # Post-call deadline check: the LAST call's return may already be
         # over budget (a sync provider cannot be interrupted mid-call), and
         # no further iteration would catch it. That is reported as
@@ -2968,6 +3021,9 @@ class ORHarness:
             "suggestion_withheld": self.plan_mode == "shadow" or budget_exceeded,
             "status": plan.status, "truncation_reason": plan.truncation_reason,
             "model_calls_made": int(plan.model_calls_made),
+            "prediction_mode": prediction_mode,
+            "prediction_protocol_version": (JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION if prediction_mode == "joint" else STRATEGY_OUTCOME_PROTOCOL_VERSION),
+            "prediction_fallback": fallback_audit,
             "wm_output_tokens": wm_output_tokens if wm_output_complete else None,
             "planning_cost": copy.deepcopy(plan.planning_cost),
             "budget_confirmation": plan.budget_confirmation,
@@ -2988,7 +3044,7 @@ class ORHarness:
         result = plan.to_dict()
         result.update({key: decision_result[key] for key in (
             "prediction_context_id", "prediction_context_version", "protocol",
-            "candidates")})
+            "candidates", "prediction_mode", "prediction_protocol_version", "prediction_fallback")})
         return result
 
     def choose_next(self, decision_action_id: str, *,

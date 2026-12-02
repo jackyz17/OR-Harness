@@ -2019,7 +2019,8 @@ class PredictionContext:
         """How many pieces of evidence of each class the context carries."""
         return self.retrieval.evidence_classes()
 
-    def provider_view(self, *, g_candidate=None, g_convention=None) -> Dict[str, Any]:
+    def provider_view(self, *, g_candidate=None, g_convention=None,
+                      apply_budgets: bool = True) -> Dict[str, Any]:
         """The fragment of this context a provider is actually given.
 
         Kept as its own method so the test that asserts "the new joint
@@ -2203,8 +2204,12 @@ class PredictionContext:
         from or_harness.world_model.request_budget import (
             apply_provider_block_budgets,
         )
-        view = apply_provider_block_budgets(view)
-        return _bound_request(view)
+        if apply_budgets:
+            view = apply_provider_block_budgets(view)
+            return _bound_request(view)
+        # Joint planning selects all candidates before deduplication and a
+        # single request-level budget; never concatenate pre-trimmed prompts.
+        return view
 
 
     def to_dict(self) -> Dict[str, Any]:

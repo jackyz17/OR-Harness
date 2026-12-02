@@ -581,6 +581,9 @@ def subsequent_wm_output_tokens(actions, *, anchor, anchor_id, end, predictions=
             continue
         seen.add(prediction.prediction_id)
         info = prediction.trace.model_info or {}
+        owner = info.get("call_cost_owner_prediction_id")
+        if owner and owner != prediction.prediction_id:
+            continue
         parent = info.get("decision_action_id")
         if parent == anchor_id or parent in planning_ids or info.get("hypothetical"):
             continue

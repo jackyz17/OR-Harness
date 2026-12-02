@@ -41,6 +41,11 @@ class ProviderError(Exception):
     Carries whatever partial call cost is known — a failed call may still
     have consumed resources."""
 
+    def __init__(self, message, *, usage=None, latency_s=None):
+        super().__init__(message)
+        self.provider_result = {"usage": usage, "latency_s": latency_s,
+                                "error": str(message), "payload": None}
+
 
 _FENCE_RE = re.compile(
     r"^\s*```(?:json|JSON)?\s*\n(?P<body>.*?)\n?\s*```\s*$", re.DOTALL)
@@ -221,7 +226,7 @@ class HttpChatProvider(WorldModelProvider):
         # Archived predictions are inspected without invoking a provider.
         from or_harness.world_model.strategy_prediction import (
             STRATEGY_OUTCOME_PROTOCOL_VERSION,
-            STRATEGY_OUTCOME_SYSTEM_PROMPT,
+            JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION, system_prompt_for_request,
         )
         from or_harness.world_model.request_budget import (
             strip_request_diagnostics,
@@ -230,9 +235,9 @@ class HttpChatProvider(WorldModelProvider):
         # wire, whatever caller assembled the request.
         request = strip_request_diagnostics(request)
         protocol = request.get("prediction_protocol")
-        if protocol != STRATEGY_OUTCOME_PROTOCOL_VERSION:
-            raise ValueError("unsupported prediction protocol: only prediction_protocol=wm-so/1 is supported")
-        prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
+        if protocol not in (STRATEGY_OUTCOME_PROTOCOL_VERSION, JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION):
+            raise ValueError("unsupported prediction protocol: expected wm-so/1 or wm-so-joint/1")
+        prompt = system_prompt_for_request(request)
         body = {
             "model": self.model,
             "messages": [
@@ -281,16 +286,17 @@ class HttpChatProvider(WorldModelProvider):
             except Exception:
                 pass
             raise ProviderError(
-                f"HTTP {exc.code}: {detail or exc.reason}") from exc
+                f"HTTP {exc.code}: {detail or exc.reason}",
+                latency_s=time.monotonic() - started) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ProviderError(f"request failed: {exc}") from exc
+            raise ProviderError(f"request failed: {exc}", latency_s=time.monotonic() - started) from exc
         try:
             envelope = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise ProviderError(f"non-JSON response: {exc}") from exc
+            raise ProviderError(f"non-JSON response: {exc}", latency_s=latency) from exc
         choices = envelope.get("choices") or []
         if not choices:
-            raise ProviderError("response has no choices")
+            raise ProviderError("response has no choices", usage=envelope.get("usage"), latency_s=latency)
         first = choices[0]
         content = first.get("message", {}).get("content")
         # ``finish_reason`` is the AUTHORITATIVE evidence of how the answer

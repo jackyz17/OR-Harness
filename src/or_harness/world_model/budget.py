@@ -223,6 +223,9 @@ class BudgetLedger:
                     self.store.loads(row["payload"]))
             except Exception:
                 continue
+            owner = (pred.trace.model_info or {}).get("call_cost_owner_prediction_id")
+            if owner and owner != pred.prediction_id:
+                continue  # a joint sibling has no separate real-call receipt
             self._add_prediction_cost(
                 pred.prediction_id, pred.trace.call_cost,
                 pred.candidate.episode_id,
