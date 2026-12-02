@@ -2,11 +2,11 @@
 
 Use this reference to read a `plan-next` forecast and inspect the evidence behind it. See [strategy selection and execution binding](strategy_outcome.md) for how the planner scores and acts on the forecast.
 
-New predictions use `wm-so/1`. `inspect --bank predictions` reads archived M2 and retired knowledge-evolution records directly, without running their former prediction or feedback services.
+New plans default to `wm-so-joint/1`; independent predictions retain `wm-so/1`. `inspect --bank predictions` reads archived M2 and retired knowledge-evolution records directly, without running their former prediction or feedback services.
 
 ## 1. Prediction inputs
 
-`plan-next` builds one frozen `wm-context/4` context for a decision and shares it across the candidates. Each `wm-so/1` request supplies that context's provider view, the candidate's method, solver, configuration and scope, and the decision's benefit convention and cost window.
+`plan-next` builds one frozen `wm-context/4` context for a decision. The default joint request sends shared background once and each candidate's method, solver, configuration, scope, signal selections and applicable calibration. Identical same-signal facts use request-local references. All candidates retain the existing benefit and cost-window definitions. See [joint protocol and independent ablation](strategy_outcome.md).
 
 | Material | Where to read it | What it contributes |
 |---|---|---|

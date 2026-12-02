@@ -1,15 +1,41 @@
-# Strategy-outcome prediction service (wm-so/1)
+# Strategy-outcome prediction service
 
 Use this page for scored candidate selection, utility, and execution binding. Follow [SKILL.md](../SKILL.md) for the full solving flow.
 
-- Protocol: `wm-so/1`
+- Default plan protocol: `wm-so-joint/1`; independent protocol: `wm-so/1`
 - APIs: `ORHarness.predict_strategy_outcome` and `bind_strategy_outcome`
 - [Prediction inputs and output fields](world_model_contract.md)
 - Runnable examples: [scored CLI](examples/unified_solving.py), [Python forecasts](examples/strategy_outcome.py), and [binding attribution](examples/linkage_attribution.py)
 
 ## 1. Plan and select
 
-`plan-next` freezes one shared context and makes one forecast per candidate, including when only one is proposed. It records the score and permission. Stable ties preserve proposal order.
+`plan-next` freezes one shared context, selects G/C/R history for each candidate,
+and makes one joint provider call, including when only one is proposed. The
+response echoes framework candidate IDs and full identity digests; order is
+irrelevant. Missing, duplicate, unknown or mismatched identities invalidate the
+whole response. Each candidate retains its own prediction ID, score and H+.
+Stable utility ties preserve proposal order; proposal order can still influence
+the model's forecasts and must be tested experimentally.
+
+Shared background is sent once. Candidate `prediction_context` blocks overlay
+candidate-specific evidence and calibration. Request-local `history_ref` values
+resolve into `shared_history`; equality requires the same signal and full fact
+content, including observation windows. References are pruned with their last
+use and never enter the evidence bank. `trace.model_info.request_size` reports
+selection/delivery counts, deduplication, trimming and output reservation.
+
+`OR_HARNESS_WM_PREDICTION_MODE=independent` retains separate calls for controlled
+ablation. Default `joint` has no automatic retry. Setting
+`OR_HARNESS_WM_INDEPENDENT_FALLBACK=1` permits one explicitly audited independent
+decision after joint failure, only when the remaining call budget covers the
+complete candidate set. Time/declared-budget gates still apply; incomplete
+fallbacks authorize no execution. Failed calls remain charged. Normal runs
+execute one prediction mode only.
+
+One `wm_call_id` links joint candidate records. Only
+`call_cost_owner_prediction_id` carries the full real usage/cost receipt; other
+records do not allocate tokens. The decision ledger charges that receipt once.
+Missing usage remains unknown. Current planning spend stays outside candidate C.
 
 Read `result.selected_prediction_id`, `result.selected_score`, and the candidates' `prediction_status`, `execution_allowed`, `execution_refusal_reason`, and `score`. If no candidate is selected, use `result.plan.status`, `truncation_reason`, and the refusal details to adjust the proposal or configuration.
 
@@ -402,7 +428,7 @@ The action's `execution_config` contains what the executor observed and any scri
 
 ## 6. Compatibility
 
-Historical prediction records retain their original scope and metrics. See [historical records](snapshot_lifecycle.md#read-historical-records). `HttpChatProvider` selects its prompt using the request protocol, with `wm-so/1` selecting the current strategy-outcome prompt.
+Historical prediction records retain their original scope and metrics. See [historical records](snapshot_lifecycle.md#read-historical-records). `HttpChatProvider` selects the independent or joint prompt by its explicit request protocol. Joint comparison traces also retain the prompt's content hash.
 
 Current executions require a saved `wm-u-decision/1` selection. An interrupted adopted attempt retains its failure evidence and consumes the prediction. Repair by planning again.
 

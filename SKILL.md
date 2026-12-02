@@ -59,7 +59,7 @@ Original-task LP relaxations, subproblems, search/enumeration, column generation
 
 Put one or more concrete methods in `candidates.json` with `name`, `steps`, `solver`, and any execution `config`. Generate candidates from mathematical structure and execution requirements; solver display order carries no recommendation. When several reasonable, available paths compete, consider substantive differences in formulation, algorithm, interface, config or scope; avoid trivial variants around one interface. Missing interface history means uncertainty, and abundant history does not establish suitability. One reasonable candidate is sufficient; there is no fixed count or solver quota. Distinguish modelling interfaces (such as PuLP) from their actual engines.
 
-`plan-next` predicts G, C, R, and H+ and selects by `U = alpha*G - beta*C - gamma*R`. Single candidates go through the same decision.
+`plan-next` jointly predicts each candidate's G, C, R, and H+ in one world-model call under a shared frozen background, then selects by `U = alpha*G - beta*C - gamma*R`. Single candidates go through the same decision.
 
 ```bash
 orx --world-model URL::MODEL plan-next --task task.json --episode E --candidates candidates.json

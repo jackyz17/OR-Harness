@@ -944,6 +944,23 @@ JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "<prediction fields below>}, ...]}. Include every framework candidate "
     "exactly once, echo its id and digest verbatim; order is immaterial. "
     "The following field rules apply separately to each predictions item.\n"
+    "JOINT COMPARISON: prediction_context is the frozen common starting "
+    "background; each candidate's prediction_context overlays only its "
+    "applicable material. Resolve history_ref in shared_history to its "
+    "same-signal fact body; retain the candidate's match conditions. "
+    "Identify actual changes in method, interface, config, scope or reuse, "
+    "and propagate the decisive changes through mathematical validity, "
+    "implementation work, technical defects, repair/early termination and "
+    "verification. Determine which mechanisms apply here and which "
+    "countervailing conditions could change the comparison. Transfer "
+    "supported mechanisms from history; separate them from task-specific "
+    "conditions. Preserve the common initial state. Missing history means "
+    "a knowledge gap, not poor performance. Equivalent candidates or "
+    "insufficient discriminating evidence may tie. Keep the existing "
+    "faithful G, expected candidate-window C, technical-event R and binary "
+    "H+ definitions; impose no fixed correlation between signals. Use "
+    "existing basis/notes for decisive reasoning, without full trajectories "
+    "or pairwise matrices.\n"
     + STRATEGY_OUTCOME_SYSTEM_PROMPT.replace("under the wm-so/1", "under the wm-so-joint/1")
       .replace("and ONE candidate strategy", "and a set of candidate strategies")
 )
