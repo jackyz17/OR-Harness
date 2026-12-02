@@ -52,7 +52,7 @@ The CIR is an explicit, inspectable structured representation of *how* the compo
 
 ### When to use it
 
-Submit the CIR via `orx profile --task t.json` (the single analysis entry) **before choosing a strategy**. Describe the original task, rather than a candidate's formulation. The framework accepts older tasks without `coupling`, but the solving workflow must check and supply supported structure before the first profile. After the model is written, `orx profile` reports its structure as a diagnostic (`derivation.model_coupling`); it does not change the key.
+Use `orx profile --task t.json` before strategy selection. Original-task CIR fixes the shared structural key; a post-selection `model` is reported separately in `derivation.model_coupling`.
 
 ### Schema (domain-general — all `kind`/`type` fields are free-form strings)
 
@@ -265,4 +265,4 @@ Issues come back as `{layer, code, detail}` — e.g. `[L2] undefined_symbol: 'bu
 - **route_complexity** = fraction of variables indexed by a network set (arc/edge/road/link/route/leg).
 - **semantic_coupling** is NOT derived — business semantics are invisible to structure; supply it via `annotations.coupling.semantic_coupling` to keep it in the profile. It is understanding-level information: it never enters grouping keys or entry predicates (only the derived dimensions `resource_coupling` / `temporal_coupling` / `route_complexity` condition the statistics, so an unverifiable hand-typed number can never split the evidence or block a match).
 
-If you also supply coupling values and they contradict the derivation across a bin boundary, `orx profile` returns `coupling_warnings` — the structural measurement wins for grouping; your original values are preserved in annotations.
+Compare any model/coupling warnings with the original task. Its CIR/spec determines the shared structural key; `derivation.model_coupling` is a diagnostic, and supplied values remain in annotations.

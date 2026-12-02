@@ -31,7 +31,7 @@ REBUILD = {"name": "full integer enumeration", "steps": [
     "Check X+Y<=641 and X>=2Y+130, then compare 2X-5Y."]}
 
 
-def run(mode="single", home=None):
+def run(mode="single", home=None, *, installed_python=None, runtime_root=None):
     home = Path(home or tempfile.mkdtemp(prefix="orx-unified-"))
     home.mkdir(parents=True, exist_ok=True)
     work = home / "ws"
@@ -81,10 +81,14 @@ def run(mode="single", home=None):
 
     def cli(*args):
         args = list(map(str, args))
-        argv = [sys.executable, "-m", "or_harness.cli", "--home", str(home), *args]
+        argv = [str(installed_python or sys.executable), "-m", "or_harness.cli", "--home", str(home), *args]
         commands.append(shlex.join(argv))
         env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "OR_EMBEDDING_BACKEND": "local-hashing"}
-        proc = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True)
+        if installed_python:
+            env.pop("PYTHONPATH", None)
+            env.pop("PYTHONHOME", None)
+            env["PYTHONNOUSERSITE"] = "1"
+        proc = subprocess.run(argv, cwd=runtime_root or ROOT, env=env, capture_output=True, text=True)
         if proc.returncode:
             raise RuntimeError(f"{commands[-1]}\n{proc.stdout}\n{proc.stderr}")
         output = json.loads(proc.stdout)
@@ -100,17 +104,23 @@ def run(mode="single", home=None):
         "'variables':{'X':best[1],'Y':best[2]},'runtime_seconds':0.01,'method_performed':"+repr(METHOD)+"}\n"
         "r['method_performed']['action_id']=os.environ['OR_ACTION_ID']\n"
         "json.dump(r,open('result.json','w'))\n")
-    decisions, executions, closes, summaries = [], [], [], []
+    decisions, executions, closes, summaries, preparations, commitments = [], [], [], [], [], []
     try:
         for index, task_id in enumerate(("endpoint-source", "endpoint-covered")):
-            task = {"task_id": task_id, "family": "assignment", "text":
-                "Minimize 2X-5Y for nonnegative integers X,Y subject to X+Y<=641 and X>=2Y+130.",
-                "spec": {"linearity": "linear"}, "coupling": {
+            # Model a host-created task with no CIR, then complete the same file
+            # before the first profile. The original requirements never change.
+            task_file = work / f"{task_id}.json"
+            original = {"task_id": task_id, "family": "assignment", "text":
+                "Minimize 2X-5Y for nonnegative integers X,Y subject to X+Y<=641 and X>=2Y+130."}
+            task_file.write_text(json.dumps(original))
+            task = json.loads(task_file.read_text())
+            task.update({"spec": {"linearity": "linear"}, "coupling": {
                     "decisions": [{"name": name, "attrs": {"domain": "integer"}} for name in ("X", "Y")],
                     "constraints": [{"id": "C1", "kind": "capacity", "expr": "X+Y<=641"},
-                                    {"id": "C2", "kind": "balance", "expr": "X>=2Y+130"}]}}
-            task_file = work / f"{task_id}.json"
+                                    {"id": "C2", "kind": "balance", "expr": "X>=2Y+130"}]}})
+            assert all(task[key] == value for key, value in original.items())
             task_file.write_text(json.dumps(task))
+            preparations.append({"original": original, "effective": task, "file": str(task_file)})
             candidates = [{"strategy_id": "endpoint", "solver": "python", "method": METHOD}]
             if mode == "multi":
                 candidates.append({"strategy_id": "full-enumeration", "solver": "python", "method": REBUILD})
@@ -149,7 +159,13 @@ def run(mode="single", home=None):
                     "evidence_refs": ["artifacts.submitted_script", "artifacts.workspace_result"]}}
             checked, _ = cli("check-task", ex, "--check", json.dumps(check))
             assert checked["state"] == "passed", checked
+            assert checked.get("g_assessment_ref"), checked
             cli("record", "--from-staged", ex)
+            answer = work / f"{task_id}-committed-answer.json"
+            answer.write_text(json.dumps({"execution_id": ex, "objective_value": 90,
+                "variables": executed["execution"]["execution_features"]["solution_variables"],
+                "self_check": checked["state"], "g_assessment_ref": checked["g_assessment_ref"]}))
+            commitments.append(str(answer))
             closed, summary = cli("close-episode", "--task", task_id, "--episode", "E", "--terminal", "completed")
             summaries.append(summary)
             closes.append(closed)
@@ -180,6 +196,7 @@ def run(mode="single", home=None):
         assert status["completed"], status
         return {"mode": mode, "home": str(home), "provider_kind": "scripted wiring fixture",
             "provider_calls": len(requests), "decisions": decisions, "execution_ids": executions,
+            "task_preparations": preparations, "committed_answers": commitments, "closes": closes,
             "induction_receipt": receipt, "induction_status": status, "commands": commands, "summaries": summaries,
             "request_fragment": {k: requests[0][k] for k in (("candidates" if "candidates" in requests[0] else "candidate"), "benefit_convention", "prediction_context")}}
     finally:

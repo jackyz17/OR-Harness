@@ -1,0 +1,413 @@
+{
+  "baseline": "cf56bf1bc2ed2c204020923f8d90b474db29d957",
+  "branch": "build7.3-followup",
+  "p0_commit": "7f10850",
+  "p1_commit": "402f70a",
+  "push_performed": false,
+  "measurement": "UTF-8 text decoded to Python str; characters=len(text), lines=len(text.splitlines()); not tokens",
+  "before": {
+    "SKILL.md": {
+      "characters": 19717,
+      "lines": 307,
+      "bytes": 19722
+    },
+    "references/commands.md": {
+      "characters": 24576,
+      "lines": 300,
+      "bytes": 24602
+    },
+    "references/concepts.md": {
+      "characters": 10032,
+      "lines": 93,
+      "bytes": 10047
+    },
+    "references/episode_closeout.md": {
+      "characters": 43857,
+      "lines": 362,
+      "bytes": 43881
+    },
+    "references/examples/_check_docs.py": {
+      "characters": 16492,
+      "lines": 360,
+      "bytes": 16498
+    },
+    "references/examples/_result_keys.py": {
+      "characters": 5597,
+      "lines": 128,
+      "bytes": 5601
+    },
+    "references/examples/_unwrap_prose.py": {
+      "characters": 4415,
+      "lines": 139,
+      "bytes": 4419
+    },
+    "references/examples/_workflow.py": {
+      "characters": 4667,
+      "lines": 76,
+      "bytes": 4667
+    },
+    "references/examples/capability_followup.py": {
+      "characters": 467,
+      "lines": 12,
+      "bytes": 467
+    },
+    "references/examples/capability_gain.py": {
+      "characters": 457,
+      "lines": 12,
+      "bytes": 457
+    },
+    "references/examples/contract_roundtrip.py": {
+      "characters": 14594,
+      "lines": 307,
+      "bytes": 14602
+    },
+    "references/examples/end_to_end.py": {
+      "characters": 281,
+      "lines": 9,
+      "bytes": 281
+    },
+    "references/examples/episode_closeout.py": {
+      "characters": 14975,
+      "lines": 325,
+      "bytes": 15001
+    },
+    "references/examples/g_signal.py": {
+      "characters": 6194,
+      "lines": 104,
+      "bytes": 6316
+    },
+    "references/examples/linkage_attribution.py": {
+      "characters": 16996,
+      "lines": 364,
+      "bytes": 17010
+    },
+    "references/examples/method_evidence.py": {
+      "characters": 11889,
+      "lines": 249,
+      "bytes": 11899
+    },
+    "references/examples/no_catalog.py": {
+      "characters": 12658,
+      "lines": 257,
+      "bytes": 12664
+    },
+    "references/examples/prediction_context.py": {
+      "characters": 3303,
+      "lines": 68,
+      "bytes": 3303
+    },
+    "references/examples/strategy_outcome.py": {
+      "characters": 18165,
+      "lines": 402,
+      "bytes": 18175
+    },
+    "references/examples/task_check.py": {
+      "characters": 14778,
+      "lines": 308,
+      "bytes": 14800
+    },
+    "references/examples/unified_solving.py": {
+      "characters": 12279,
+      "lines": 204,
+      "bytes": 12279
+    },
+    "references/examples/usage_accounting.py": {
+      "characters": 12561,
+      "lines": 271,
+      "bytes": 12607
+    },
+    "references/examples/versioned_induction.py": {
+      "characters": 11503,
+      "lines": 181,
+      "bytes": 11503
+    },
+    "references/host_operations.md": {
+      "characters": 14807,
+      "lines": 178,
+      "bytes": 14811
+    },
+    "references/induction.md": {
+      "characters": 60144,
+      "lines": 739,
+      "bytes": 60192
+    },
+    "references/legacy_runtime_retirement.json": {
+      "characters": 10934,
+      "lines": 322,
+      "bytes": 10934
+    },
+    "references/legacy_runtime_retirement.md": {
+      "characters": 9342,
+      "lines": 145,
+      "bytes": 15302
+    },
+    "references/modeling.md": {
+      "characters": 19032,
+      "lines": 261,
+      "bytes": 19098
+    },
+    "references/self_check.md": {
+      "characters": 18496,
+      "lines": 147,
+      "bytes": 18547
+    },
+    "references/snapshot_lifecycle.md": {
+      "characters": 9255,
+      "lines": 111,
+      "bytes": 9255
+    },
+    "references/strategy_outcome.md": {
+      "characters": 37235,
+      "lines": 473,
+      "bytes": 37267
+    },
+    "references/world_model_contract.md": {
+      "characters": 31526,
+      "lines": 329,
+      "bytes": 31530
+    }
+  },
+  "after": {
+    "SKILL.md": {
+      "characters": 15002,
+      "lines": 186,
+      "bytes": 15010
+    },
+    "references/commands.md": {
+      "characters": 29271,
+      "lines": 346,
+      "bytes": 29301
+    },
+    "references/episode_closeout.md": {
+      "characters": 23038,
+      "lines": 179,
+      "bytes": 23064
+    },
+    "references/induction.md": {
+      "characters": 42109,
+      "lines": 550,
+      "bytes": 42161
+    },
+    "references/modeling.md": {
+      "characters": 18807,
+      "lines": 268,
+      "bytes": 18871
+    },
+    "references/self_check.md": {
+      "characters": 18328,
+      "lines": 145,
+      "bytes": 18379
+    },
+    "references/strategy_outcome.md": {
+      "characters": 24692,
+      "lines": 272,
+      "bytes": 24718
+    },
+    "references/world_model_contract.md": {
+      "characters": 17831,
+      "lines": 150,
+      "bytes": 17837
+    }
+  },
+  "relocations": {
+    "references/concepts.md": "docs/concepts.md",
+    "references/snapshot_lifecycle.md": "docs/world_model/snapshot_lifecycle.md",
+    "references/host_operations.md": "docs/world_model/host_operations.md",
+    "references/legacy_runtime_retirement.md": "docs/validation/legacy_runtime_retirement.md",
+    "references/legacy_runtime_retirement.json": "docs/validation/legacy_runtime_retirement.json",
+    "references/examples/_check_docs.py": "docs/validation/examples/_check_docs.py",
+    "references/examples/_result_keys.py": "docs/validation/examples/_result_keys.py",
+    "references/examples/_unwrap_prose.py": "docs/validation/examples/_unwrap_prose.py",
+    "references/examples/_workflow.py": "docs/validation/examples/_workflow.py",
+    "references/examples/capability_followup.py": "docs/validation/examples/capability_followup.py",
+    "references/examples/capability_gain.py": "docs/validation/examples/capability_gain.py",
+    "references/examples/contract_roundtrip.py": "docs/validation/examples/contract_roundtrip.py",
+    "references/examples/end_to_end.py": "docs/validation/examples/end_to_end.py",
+    "references/examples/episode_closeout.py": "docs/validation/examples/episode_closeout.py",
+    "references/examples/g_signal.py": "docs/validation/examples/g_signal.py",
+    "references/examples/linkage_attribution.py": "docs/validation/examples/linkage_attribution.py",
+    "references/examples/method_evidence.py": "docs/validation/examples/method_evidence.py",
+    "references/examples/no_catalog.py": "docs/validation/examples/no_catalog.py",
+    "references/examples/prediction_context.py": "docs/validation/examples/prediction_context.py",
+    "references/examples/strategy_outcome.py": "docs/validation/examples/strategy_outcome.py",
+    "references/examples/task_check.py": "docs/validation/examples/task_check.py",
+    "references/examples/unified_solving.py": "docs/validation/examples/unified_solving.py",
+    "references/examples/usage_accounting.py": "docs/validation/examples/usage_accounting.py",
+    "references/examples/versioned_induction.py": "docs/validation/examples/versioned_induction.py"
+  },
+  "totals": {
+    "runtime_before": {
+      "files": 32,
+      "characters": 491224,
+      "lines": 7543
+    },
+    "runtime_after": {
+      "files": 8,
+      "characters": 189078,
+      "lines": 2096
+    },
+    "core_eight_before": {
+      "characters": 254583,
+      "lines": 2918
+    }
+  },
+  "checks": [
+    {
+      "name": "P0 changes, production chain, joint, material, anchors, published observation join",
+      "tests": 37,
+      "status": "passed",
+      "log": "/tmp/build73-followup-p0-regression.log"
+    },
+    {
+      "name": "Documentation guidance and result contracts (independent)",
+      "tests": 56,
+      "status": "passed",
+      "log": "/tmp/build73-followup-docs-tests.log"
+    },
+    {
+      "name": "Result contracts (default joint)",
+      "tests": 16,
+      "status": "passed",
+      "log": "/tmp/build73-followup-result-joint.log"
+    },
+    {
+      "name": "Runtime package, CLI, documentation surface",
+      "tests": 24,
+      "status": "passed",
+      "log": "/tmp/build73-followup-cli-runtime-final.log"
+    },
+    {
+      "name": "Developer examples",
+      "examples": 14,
+      "status": "passed",
+      "details": [
+        {
+          "path": "docs/validation/examples/no_catalog.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-no_catalog.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/task_check.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-task_check.log",
+          "failure": null,
+          "validation": "Rerun after correcting baseline-stale assertions: all assertions passed."
+        },
+        {
+          "path": "docs/validation/examples/episode_closeout.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-episode_closeout.log",
+          "failure": null,
+          "validation": "Rerun after correcting baseline-stale assertions: all assertions passed."
+        },
+        {
+          "path": "docs/validation/examples/strategy_outcome.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-strategy_outcome.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/prediction_context.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-prediction_context.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/contract_roundtrip.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-contract_roundtrip.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/method_evidence.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-method_evidence.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/linkage_attribution.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-linkage_attribution.log",
+          "failure": null,
+          "validation": "Rerun after correcting baseline-stale assertions: all assertions passed."
+        },
+        {
+          "path": "docs/validation/examples/usage_accounting.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-usage_accounting.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/capability_gain.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-capability_gain.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/capability_followup.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-capability_followup.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/end_to_end.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-end_to_end.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/unified_solving.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-unified_solving.log",
+          "failure": null
+        },
+        {
+          "path": "docs/validation/examples/g_signal.py",
+          "exit_code": 0,
+          "log": "/tmp/build73-followup-example-g_signal.log",
+          "failure": null
+        }
+      ]
+    },
+    {
+      "name": "Runtime documentation checker",
+      "commands_with_result_coverage": 13,
+      "actual_result_mentions": 29,
+      "declared_top_level_keys": 92,
+      "status": "passed"
+    },
+    {
+      "name": "skill-creator quick_validate",
+      "status": "passed",
+      "interpreter": "/data/home/zhanyiqi/miniforge3/envs/vllm/bin/python"
+    }
+  ],
+  "baseline_checks": [
+    {
+      "name": "New production chain tests on cf56bf1",
+      "tests": 4,
+      "failures": 1,
+      "errors": 2,
+      "passed": 1,
+      "log": "/tmp/build73-followup-baseline-p0.log"
+    },
+    {
+      "name": "Old documentation guidance and result fixtures on cf56bf1",
+      "tests": 55,
+      "failures": 7,
+      "errors": 10,
+      "log": "/tmp/build73-followup-baseline-docs-tests.log"
+    },
+    {
+      "name": "Old task_check/episode_closeout/linkage_attribution examples on cf56bf1",
+      "failed": 3
+    }
+  ],
+  "limitations": [
+    "No real WM calls, no official bank build, no full experiment suite.",
+    "Scripted CLI/static checks prove resources, interfaces and data flow; no weak-model Agent performance claim.",
+    "Attempt metadata requires retained original predictions/evaluations, action associations and live executions; unavailable evidence is skipped.",
+    "External deployment machines/scripts were not modified."
+  ]
+}

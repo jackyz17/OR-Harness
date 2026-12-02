@@ -33,7 +33,7 @@ The action log and execution records supply the observed results for each bound 
 
 - **Benefit** uses the prediction's declared metric, unit, and scope. A strategy window uses the last qualified in-scope attempt for its solution observation. The original-task check is reported under `evaluations[].benefit.task_check` alongside solver quality.
 - **Cost** uses `ExpectedCost.scope`. Add cumulative resource measurements once per attempt, including failed attempts. Current remaining-scope `retries` counts started corrective rounds from the decision anchor with complete host coverage, rather than summing execution increments. Read `n_measured` and `complete` before comparing a value.
-- **Risk** uses the observation unit for each [risk event](#the-risk-event-vocabulary-wm-events4). Implementation R reads the selected candidate window; timeout/environment R read the bound formal attempt.
+- **Risk** uses the observation unit for each [risk event](#technical-r-observations). Implementation R reads the selected candidate window; timeout/environment R read the bound formal attempt.
 
 | Cost scope | Measurements |
 |---|---|
@@ -144,7 +144,7 @@ Closeout publishes versioned facts for later predictions. New inputs use only ev
 
 Submit `g_attribution` once as a **top-level** key inside `check-task EX --check check.json` (API: `check_task_result(EX, check)`). This is the single submission interface. It is an assessment of the captured execution and check, not part of `acceptance_rule.spec`, and is not submitted through `action --report verify`. Misplaced or invalid declarations are rejected before the check/action is written; the error identifies the field or unresolved reference. A generic check may omit attribution and leaves G Unknown.
 
-A successful submission returns `g_assessment_ref`. The world-model log owns that immutable assessment under `wm-g-assessment/1`; the verify action's `outcome.g_assessment_ref` and Evaluation's `benefit.attribution_ref` point to it. The assessment binds the task, episode, execution, producing action, available prediction ID, verify action and check signature; method fingerprints and resolved artifact hashes prevent reuse for another attempt. Read an Evaluation through `inspect --bank evaluations` to resolve its attribution. The generic task-check report and acceptance-rule fingerprint deliberately exclude G-specific assessment content.
+A successful submission returns `g_assessment_ref`, bound to this execution and check revision. The verify action's `outcome.g_assessment_ref` and Evaluation's `benefit.attribution_ref` identify the immutable assessment. Use `inspect --bank evaluations` to resolve it; it cannot be reused for a different attempt or check.
 
 Compare the frozen prediction with the actual method, captured script, result, logs, and check differences. Identify the affected premise, step, or execution condition only when those sources support it. Distinguish a confirmed cause from a hypothesis still to check and from an unknown cause; do not force `failure_source`. Solver `optimal`, a self-authored check passing, or disagreement with a reference alone establishes neither semantic correctness nor a failure cause.
 

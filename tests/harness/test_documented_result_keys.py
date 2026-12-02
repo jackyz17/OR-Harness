@@ -93,7 +93,14 @@ class StubProvider(WorldModelProvider):
         self.requests.append(request)
         import copy
         payload=copy.deepcopy(self.payload)
-        payload['benefit'].update({k:request['benefit_convention'][k] for k in ('kind','metric','unit')})
+        from or_harness.experiments import scripted_prediction_payload
+        def forecast(item):
+            import copy
+            row = copy.deepcopy(payload)
+            row['benefit'].update({k:item['benefit_convention'][k] for k in ('kind','metric','unit')})
+            row['capability_gain'] = {'decision': 0, 'basis': ['Result-key wiring fixture.']}
+            return row
+        payload = scripted_prediction_payload(request, forecast)
         return {"payload": payload,
                 "usage": {"prompt_tokens": 900, "completion_tokens": 100},
                 "error": None, "latency_s": 0.01}
@@ -238,10 +245,11 @@ class TestDocumentedResultKeys(DocumentedKeysCase):
         self.assert_required("inspect", self.run_cli(
             "inspect", "--bank", "experience", "--task", "t_docs"))
 
-    def test_inspect_capability(self):
-        # The online-gain view is always present, even with no gain claimed.
-        self.assert_required("inspect", self.run_cli(
-            "inspect", "--bank", "capability"))
+    def test_context(self):
+        self.assert_required("context", self.run_cli("context", "--task", str(self.task_path)))
+
+    def test_induction_status(self):
+        self.assert_required("induction-status", self.run_cli("induction-status"))
 
     def test_induction_material(self):
         self.assert_required("induction-material",
@@ -258,24 +266,13 @@ class TestTheMapStaysHonest(unittest.TestCase):
         self.assertEqual(unknown, [],
                          f"_result_keys.py names unknown command(s) {unknown}")
 
-    def test_skill_table_commands_are_all_covered(self):
-        """Every command the Skill cites a result key for is in the map, so
-        the static check cannot silently skip one."""
-        skill = (REPO / "SKILL.md").read_text(encoding="utf-8")
-        row = re.compile(r"^\|\s*[^|]+\|\s*`orx\s+([a-z][a-z0-9-]+)[^`]*`\s*"
-                         r"\|[^|]*\|([^|]*)\|", re.MULTILINE)
-        uncovered = set()
-        for match in row.finditer(skill):
-            command, column = match.group(1), match.group(2)
-            if "result." not in column:
-                continue
-            if command not in DOCUMENTED_RESULT_KEYS:
-                uncovered.add(command)
-        self.assertEqual(
-            sorted(uncovered), [],
-            f"SKILL.md cites result keys for {sorted(uncovered)}, which "
-            "_result_keys.py does not cover — add them so they can be "
-            "guarded")
+    def test_current_command_sections_have_nonempty_result_coverage(self):
+        from _result_keys import result_mentions, RESULT_DOC_SECTIONS
+        coverage, problems = result_mentions(REPO)
+        self.assertEqual(problems, [])
+        self.assertEqual(set(coverage), set(RESULT_DOC_SECTIONS))
+        self.assertGreaterEqual(len(coverage), 10)
+        self.assertTrue(all(coverage.values()), coverage)
 
     def test_required_keys_are_a_subset_of_declared(self):
         for command, entry in DOCUMENTED_RESULT_KEYS.items():

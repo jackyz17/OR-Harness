@@ -161,7 +161,7 @@ G=0.9、技术 R=0.1；同一候选同维度使用同一尺度的 C 和 U 保持
 - [docs/validation/examples/_check_docs.py](examples/_check_docs.py)
 - [docs/validation/examples/_result_keys.py](examples/_result_keys.py)
 - [docs/validation/examples/_workflow.py](examples/_workflow.py)
-- [references/examples/capability_evolution.py](../../references/examples/capability_evolution.py)
+- The former `references/examples/capability_evolution.py` demo is retired; use [the current scored workflow](examples/unified_solving.py).
 - [docs/validation/examples/capability_followup.py](examples/capability_followup.py)
 - [docs/validation/examples/capability_gain.py](examples/capability_gain.py)
 - [docs/validation/examples/end_to_end.py](examples/end_to_end.py)

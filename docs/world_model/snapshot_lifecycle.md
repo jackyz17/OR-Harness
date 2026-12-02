@@ -37,7 +37,7 @@ published calibration and original evaluations remain complete and independent.
 
 ## Read historical records
 
-Read the saved record's version and original conditions. New `wm-context/4` contexts reference compact conditions. Old `wm-context/3` and complete legacy snapshots use their saved content. Reading a compact snapshot receipt reports `coverage.conditions_only=true`. Missing historical knowledge, task text or measurements are reported as gaps. Archived calibration uses its own [retention rules](../../references/episode_closeout.md#6-retention-three-separate-scopes).
+Read the saved record's version and original conditions. New `wm-context/4` contexts reference compact conditions. Old `wm-context/3` and complete legacy snapshots use their saved content. Reading a compact snapshot receipt reports `coverage.conditions_only=true`. Missing historical knowledge, task text or measurements are reported as gaps. Archived calibration uses its own [retention rules](snapshot_lifecycle_implementation.md#6-retention-three-separate-scopes).
 
 | Stored item | How to interpret it |
 |---|---|
@@ -96,11 +96,11 @@ Rebuild embedding indexes after setup, an embedding-model change, deferred index
 
 ### `orx archive-calibration [--dry-run]`
 
-Archive out-of-window calibration detail under `<home>/archive/calibration/`. Close-out also runs archive maintenance. Read `pending_migration` in a preview and use `calibration --rebuild` or an archive pass when migration is needed. See [archive limits and late-check grace](../../references/episode_closeout.md#6-retention-three-separate-scopes).
+Archive out-of-window calibration detail under `<home>/archive/calibration/`. Close-out also runs archive maintenance. Read `pending_migration` in a preview and use `calibration --rebuild` or an archive pass when migration is needed. See [archive limits and late-check grace](snapshot_lifecycle_implementation.md#6-retention-three-separate-scopes).
 
 ### `orx enforce-window [--window-episodes N] [--open-grace-days D] [--dry-run]`
 
-Enforce the whole-episode execution evidence window. Defaults are 800 episodes (`OR_EVIDENCE_WINDOW_EPISODES`) and 30 days of unclosed grace (`OR_EVIDENCE_OPEN_GRACE_DAYS`). Calibration-window episodes and episodes in late-check grace are protected. Use `--dry-run` to preview evictions. See [evidence retention](../../references/episode_closeout.md#the-evidence-window-bounding-the-raw-evidence-bank).
+Enforce the whole-episode execution evidence window. Defaults are 800 episodes (`OR_EVIDENCE_WINDOW_EPISODES`) and 30 days of unclosed grace (`OR_EVIDENCE_OPEN_GRACE_DAYS`). Calibration-window episodes and episodes in late-check grace are protected. Use `--dry-run` to preview evictions. See [evidence retention](snapshot_lifecycle_implementation.md#the-evidence-window-bounding-the-raw-evidence-bank).
 
 ### Input lifecycle and fixed-memory maintenance
 

@@ -245,8 +245,11 @@ def main() -> int:
     ctx2 = h.build_prediction_context(task, "ep2")
     calibration = ctx2.strategy_calibration
     from or_harness.world_model.episode_closeout import OBSERVATION_RULE_VERSION
-    group = calibration["groups"][
-        "strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|" + OBSERVATION_RULE_VERSION]
+    prefix = "strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|" + OBSERVATION_RULE_VERSION + "|"
+    # Current keys additionally distinguish R and corrective-round conventions.
+    matching = [value for key, value in calibration["groups"].items() if key.startswith(prefix)]
+    assert len(matching) == 1, calibration["groups"]
+    group = matching[0]
     print(f"episode-2 context      : {ctx2.context_id}")
     print(f"calibration samples    : {group['n_samples']} "
           f"({group['n_distinct_episodes']} distinct episode, "

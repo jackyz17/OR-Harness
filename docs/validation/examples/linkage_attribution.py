@@ -329,13 +329,15 @@ def main() -> int:
             "bound_action_id") is not None
     # The failed scored decision stays consumed. A repair gets a fresh plan.
     prediction6 = planned_prediction(h,TASK,{"strategy_id":"S07","solver":"highs"},"ep6")
-    # The retry is a SEPARATE attempt and cannot claim a proven zero.
+    # The retry is a separate formal attempt: its measured increment is one.
+    # This is independent of candidate-window corrective-round coverage.
     retry = execute_scored(h,TASK, "S07", str(script6), str(work6),
                       solver="highs", episode_id="ep6",
                       prediction_id=prediction6.prediction_id)
     print(f"retry retries measured  : "
-          f"{'retries' in retry.cost.measured_dims()} (should be False)")
-    assert "retries" not in retry.cost.measured_dims()
+          f"{'retries' in retry.cost.measured_dims()} (formal increment one)")
+    assert "retries" in retry.cost.measured_dims()
+    assert retry.cost.retries == 1
     h.record(retry)
     # The occurrence tally is WINDOW-wide, so compare the episode's own
     # contribution: the failure adds ONE unit and the retry adds another.

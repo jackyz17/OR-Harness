@@ -48,9 +48,7 @@ Read `result.selected_prediction_id` (P), `result.selected_score`, and each cand
 
 C covers planning completion through the next planning start or task end, including current-candidate checks and repairs. It excludes later independent candidates and planning calls. The host reports Agent usage; Harness adds independent in-window world-model output once. See [C observations](references/episode_closeout.md#c-observations) for the shared boundary.
 
-Carry any `capability_gain.verification_conditions` from the selected row into
-the solve. If planning returns a refusal, resolve its cause and plan again. See
-[strategy_outcome.md](references/strategy_outcome.md) for scoring and settings.
+Carry the selected `capability_gain.verification_conditions` into the solve. See [strategy_outcome.md](references/strategy_outcome.md) for scoring and settings.
 
 ### 3a. Write the solve code and execute
 
@@ -115,10 +113,7 @@ Read `result.state`:
 - `insufficient`: neither a pass nor a failure, and not by itself a reason for a
   complete re-solve.
 
-A failed or errored verification is evidence, not a pass. Attach your own
-verification with `--verification`: it is captured as `agent_reported` evidence
-on the same execution, separate from the framework checks, and creates no
-solving attempt.
+A failed or errored verification is evidence, not a pass. `--verification` attaches `agent_reported` evidence to the same EX without creating a solving attempt.
 
 Record verification artifacts and actual cost through the existing verify action or host usage report. A new solving method or substantially revised answer returns to plan-next and execute; verification cannot bypass binding/retry limits.
 
@@ -177,8 +172,6 @@ When unsure about the input, optionally add `--dry-run` to the same submission c
 After completing the required reviews, start the next task in the same memory directory. The next `plan-next` can use applicable calibration, recalled rules, and completed reviews.
 
 
-
-The complete task/CIR example is in [modeling.md](references/modeling.md#complete-task-and-cir-example).
 
 ## References
 

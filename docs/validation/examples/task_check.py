@@ -182,7 +182,7 @@ def main() -> int:
     assert "WHOLE NUMBER" in material["task_text"]
     # The framework did not rebuild anything and did not touch the task:
     # the agent decides, and the task is never relaxed to fit a reference.
-    assert "not classify" in material["guidance"]
+    assert "a failed check does not prove the model is wrong" in material["guidance"]
 
     # ------------------------------------------------------------------
     print()

@@ -101,7 +101,7 @@ Keep the existing verified / insufficient / refuted semantics and publication fl
 - a technical fact observed in a single run: keep it as a scoped technical fact;
 - an unverified generalisation: keep it as a hypothesis, not a verified rule.
 
-A single observation may be retained as evidence but must not be advertised as a proven cross-task advantage. Finite integer enumeration establishes a finite search, not a measured speed advantage over MILP. Independent optima may have different solution points: check feasibility and the same optimal objective, not equality of the entire solution vector. Continuous-LP vertex arguments and integer enumeration require different premises and proofs. When a cheap certificate already suffices, do not demand a second complete solve; use further checks only for an unresolved claim. Keep the existing multi-task evidence, verification and publication standards.
+A single observation may be retained as evidence but must not be advertised as a proven cross-task advantage. Finite integer enumeration establishes a finite search, not a measured speed advantage over MILP. Independent optima may have different solution points: check feasibility and the same optimal objective, not equality of the entire solution vector. Continuous-LP vertex arguments and integer enumeration require different premises and proofs. A complete re-solve is not the default; an affordable small-scale enumeration, original-versus-reduced comparison or targeted reproduction can test a specific mechanism. When a cheap certificate already suffices, do not demand a second complete solve; use further checks only for an unresolved claim. Keep the existing multi-task evidence, verification and publication standards.
 
 ## Minimal submissions
 
@@ -191,12 +191,7 @@ orx induce --induction-id J \
   }'
 ```
 
-When a revision omits `effect_scope` or machine `predicates`, both inherit
-the selected prior version; an explicit `predicates:{}` in the legacy
-advanced form clears the old machine conditions, and an explicit
-`effect_scope` replaces it. A new rule with no prior version still gets the
-`task_check` default. The compact interface does not expose predicates, so its
-revisions inherit them from the version being revised.
+Compact revisions inherit prior `effect_scope` and machine `predicates`; the compact interface does not expose predicates. A new rule defaults to `task_check`. Legacy explicit replacements follow the selected prior version; do not confuse publication with verification.
 
 When the existing rule already covers the executed method, cite the frozen
 rule/scope and the actual fact, and write no rule:
@@ -260,7 +255,7 @@ orx induction-material --induction-id J --cursor CURSOR_FROM_BUDGET
 | `induction_gate` | The frozen hypothesis, verification conditions, `source_fact_ref`, and prediction-time `baseline_snapshot_ref`. |
 | `budget.next_cursor` | The next page of current-task controls. |
 
-Use `--purpose modelling` for model structure or `--purpose implementation` for code and repairs. Compare retries to diagnose a failure and independent cases to test how the method travels. Pending reviews retain delivered execution facts. The default response budget is 32,000 characters (`OR_HARNESS_INDUCTION_MATERIAL_CHARS`). Follow `inspect_hint` to open a compact or reference-only case.
+Compare retries to diagnose failures and independent cases to test transfer. Pending reviews retain delivered execution facts. The default response budget is 32,000 characters (`OR_HARNESS_INDUCTION_MATERIAL_CHARS`). Follow `inspect_hint` to open a compact or reference-only case.
 
 ```bash
 orx inspect --bank experience --execution EX1

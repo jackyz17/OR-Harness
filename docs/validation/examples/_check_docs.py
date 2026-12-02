@@ -22,13 +22,10 @@ from or_harness.cli import build_parser  # noqa: E402
 #: The documents an outer agent loads at runtime. These must stay free of
 #: development history and must only name commands that really exist.
 AGENT_FACING_DOCS = [
-    "SKILL.md", "README.md", "README_zh.md",
-    "references/commands.md", "docs/concepts.md",
-    "references/induction.md", "references/modeling.md",
-    "references/self_check.md",
-    "references/world_model_contract.md",
-    "references/strategy_outcome.md",
-    "references/episode_closeout.md", "docs/world_model/snapshot_lifecycle.md",
+    "SKILL.md", "references/commands.md", "references/modeling.md",
+    "references/strategy_outcome.md", "references/self_check.md",
+    "references/episode_closeout.md", "references/world_model_contract.md",
+    "references/induction.md",
 ]
 
 #: Runnable examples the docs may point at. They are scripts, not prose, so
@@ -188,6 +185,8 @@ def _documented_orx_commands(text: str) -> set:
 def _check_frontmatter(path: Path) -> list:
     """The Skill frontmatter must be minimal and well-formed."""
     failures = []
+    if not path.is_file():
+        return [f"{path.name} is missing"]
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
         return [f"{path.name} does not start with YAML frontmatter"]
@@ -216,47 +215,123 @@ def _check_frontmatter(path: Path) -> list:
     return failures
 
 
-def _check_skill_result_table() -> list:
-    """Cross-check the Skill's command tables against the declared keys.
+def _check_skill_result_table(root=ROOT) -> list:
+    """Check current explicit sections, including nonempty command coverage."""
+    from _result_keys import result_mentions
+    return result_mentions(root)[1]
 
-    The tables in ``SKILL.md`` section 4/5 have a fixed shape::
 
-        | 5 | `orx execute --task ... --prediction <id> ...` | input | \
-          `result.execution_id`, `result.prediction_binding` | next |
+def _anchors(text):
+    # Fenced code can contain Python comments which are not Markdown headings.
+    text = re.sub(r"(?ms)^(```|~~~).*?^\1[^\n]*$", "", text)
+    found, duplicates = set(), {}
+    for heading in re.findall(r"(?m)^#{1,6} (.+)$", text):
+        slug = re.sub(r"[^\w\s-]", "", heading.lower()).strip().replace(" ", "-")
+        suffix = duplicates.get(slug, 0)
+        duplicates[slug] = suffix + 1
+        found.add(slug + (f"-{suffix}" if suffix else ""))
+    return found
 
-    The third column lists the result paths the agent should read. Every
-    ``result.<key>`` there must be declared for the command named in the
-    first column. A key that belongs to a DIFFERENT command is the exact
-    failure this catches: a result path belongs to its own command.
-    """
-    from _result_keys import declared_keys
-    problems: list = []
-    text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-    # `orx <command> ...` — the FIRST token after ``orx`` is the
-    # command; a later flag value must never be read as one.
-    row = re.compile(r"^\|\s*[^|]+\|\s*`orx\s+([a-z][a-z0-9-]+)"
-                     r"[^`]*`\s*\|[^|]*\|([^|]*)\|", re.MULTILINE)
-    for match in row.finditer(text):
-        command, result_column = match.group(1), match.group(2)
-        allowed = declared_keys(command)
-        for key in re.findall(r"result\.([a-z_][a-z0-9_]*)", result_column):
-            if key in ("json", "path"):
+
+# Critical, complementary operating material; these are resources, not prose style.
+RUNTIME_REQUIRED = {
+    "SKILL.md": ["### 1. Prepare", "### 2. Select", "### 3a.", "### 3b.",
+                 "### 4. Commit", "### 5. Run offline induction"],
+    "references/modeling.md": ["## Complete task and CIR example", "### Evidence levels", "### Shape contract",
+        "### Validation", "### Health", "## File input and isolation", "## Optional GAMS-style model syntax"],
+    "references/self_check.md": ["### Layer 1", "### Layer 2", "### B018", "### 0087", "### 0312",
+        "### A failed verification script", "## Failed, insufficient and erroneous checks", "### Independent verification payload"],
+    "references/episode_closeout.md": ["### G attribution evidence", "method_fidelity", "failure_source", "acceptance_scope",
+        "acceptance_id", "source", "assessment", "evidence_refs", "evidence_status", "agent_insufficient", "invalid_standard"],
+    "references/world_model_contract.md": ["## 1. Prediction inputs", "## 4. Inspect a prediction", "## Context reuse and expiry",
+        "ContextExpired", "history_released", "degraded.reason"],
+    "references/strategy_outcome.md": ["## 1. Plan and select", "## 2. Propose candidates", "## 3. Score",
+        "## 4. Budgets", "## 5. Associating", "execution_refusal_reason"],
+    "references/induction.md": ["## Take a required review", "### Review decisions", "### Keep the hypothesis outcome",
+        "### Durable knowledge", "### Match the verification claim", "## Minimal submissions", "## Read material",
+        "### Generalize", "### Induce implementation", "### Modeling example · Fixed setup costs in SIRL IndustryOR",
+        "### New or substantively revised", "### Already covered", "### Insufficient material", "## Existing-entry use and utility",
+        "new_rule", "revision", "evidence_added", "already_covered", "no_new_knowledge", "insufficient_evidence"],
+}
+
+
+def check_runtime_docs(root=ROOT):
+    """Validate links/anchors and the complete eight-file runtime boundary."""
+    import json
+    from urllib.parse import unquote
+    root = Path(root).resolve()
+    allowed = {(root / name).resolve() for name in AGENT_FACING_DOCS}
+    failures = []
+    for name in AGENT_FACING_DOCS:
+        path = root / name
+        if not path.is_file():
+            failures.append(f"missing runtime file: {name}")
+            continue
+        text = path.read_text()
+        for marker in RUNTIME_REQUIRED.get(name, []):
+            if marker not in text:
+                failures.append(f"{name}: missing required runtime contract {marker}")
+        # No fallback to repository documentation or development executables.
+        if re.search(r"(?:docs/|src/|tests/|README(?:_zh)?\.md|references/examples/|host_operations\.md|snapshot_lifecycle\.md|concepts\.md)", text):
+            failures.append(f"{name}: development resource dependency in runtime text")
+        for target in re.findall(r"\]\(([^)\s]+)\)", text):
+            if "://" in target or target.startswith("mailto:"):
                 continue
-            if not allowed:
-                problems.append(
-                    f"SKILL.md cites `result.{key}` for `orx {command}`, "
-                    "which _result_keys.py does not cover — add it so the "
-                    "runtime test can guard it (or fix the path)")
+            file, _, anchor = unquote(target).partition("#")
+            resolved = (path.parent / file).resolve() if file else path.resolve()
+            if resolved not in allowed:
+                failures.append(f"{name}: link leaves runtime package: {target}")
+            elif not resolved.is_file():
+                failures.append(f"{name}: missing link target: {target}")
+            elif anchor and anchor not in _anchors(resolved.read_text()):
+                failures.append(f"{name}: missing heading anchor: {target}")
+        for block in re.findall(r"(?ms)^```json\n(.*?)^```", text):
+            try:
+                json.loads(block)
+            except ValueError as error:
+                failures.append(f"{name}: invalid JSON example: {error}")
+    references = root / "references"
+    if references.exists():
+        extra = [p.relative_to(root).as_posix() for p in references.rglob("*")
+                 if p.is_file() and "__pycache__" not in p.parts and p.resolve() not in allowed]
+        if extra:
+            failures.append(f"unexpected runtime reference files: {sorted(extra)}")
+    return failures
+
+
+def check_documented_cli(root, parser):
+    """Check command names and flags in explicit CLI headings."""
+    failures = []
+    real = _all_commands(parser)
+    globals = {o for a in parser._actions for o in a.option_strings}
+    for doc in AGENT_FACING_DOCS:
+        path = Path(root) / doc
+        if not path.exists():
+            continue
+        text = path.read_text()
+        for command in _documented_orx_commands(text) - real:
+            failures.append(f"{doc}: unknown orx command {command}")
+        for heading in re.findall(r"(?m)^#{2,4} `(orx .+)`", text):
+            words = re.findall(r"[a-z][a-z0-9-]*", heading)
+            command = next((word for word in words if word in real), None)
+            if not command:
+                failures.append(f"{doc}: no installed command in {heading}")
                 continue
-            if key not in allowed:
-                problems.append(
-                    f"SKILL.md cites `result.{key}` for `orx {command}`, "
-                    f"which declares only {sorted(allowed)}")
-    return problems
+            flags = set(re.findall(r"--[a-z][a-z0-9-]*", heading))
+            unknown = flags - _command_flags(parser, command) - globals
+            if unknown:
+                failures.append(f"{doc}: {command} unknown flags {sorted(unknown)}")
+    return failures
 
 
 def main() -> int:
-    failures = []
+    import argparse
+    options = argparse.ArgumentParser(description=__doc__)
+    options.add_argument("--runtime-root", type=Path, default=ROOT,
+                         help="validate only the deployed SKILL.md/references package")
+    args = options.parse_args()
+    runtime = args.runtime_root.resolve()
+    failures = check_runtime_docs(runtime)
     parser = build_parser()
     globals_present = {opt for action in parser._actions
                        for opt in action.option_strings}
@@ -281,14 +356,14 @@ def main() -> int:
         print(f"{module_name:40s} {len(symbols):2d} symbols OK")
 
     # The Skill frontmatter must be minimal and well-formed.
-    for problem in _check_frontmatter(ROOT / "SKILL.md"):
+    for problem in _check_frontmatter(runtime / "SKILL.md"):
         failures.append(problem)
     print("SKILL.md frontmatter                       OK")
 
     # Every `orx <command>` the agent-facing docs mention must exist.
     real_commands = _all_commands(parser)
     for doc in AGENT_FACING_DOCS:
-        path = ROOT / doc
+        path = runtime / doc
         if not path.exists():
             continue
         named = _documented_orx_commands(path.read_text(encoding="utf-8"))
@@ -306,7 +381,7 @@ def main() -> int:
         r"\bM[0-9]\s+note\b|\bdeferred to\s+M[0-9]\b|"
         r"\bwaits for\s+M[0-9]\b|\blands in\s+M[0-9]\b)")
     for doc in AGENT_FACING_DOCS:
-        path = ROOT / doc
+        path = runtime / doc
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
@@ -319,7 +394,7 @@ def main() -> int:
 
     # Every markdown link target in the agent-facing docs must exist.
     for doc in AGENT_FACING_DOCS:
-        path = ROOT / doc
+        path = runtime / doc
         if not path.exists():
             failures.append(f"{doc} is missing")
             continue
@@ -330,12 +405,15 @@ def main() -> int:
                 failures.append(f"{doc} links to missing {target}")
         print(f"{doc:44s} links OK")
 
-    # The Skill's ONLINE-OPS table is the machine-readable contract: one row
-    # per step, with the command and the exact `result.*` paths to read.
-    # Checking THAT table (rather than every `result.*` mention in prose)
+    # Explicit command sections and workflow stages identify result ownership.
+    # Checking mapped command sections and actual workflow stages
     # keeps the check precise: a key cited for a command must be declared for
     # that command, and the runtime half proves the command really emits it.
-    failures.extend(_check_skill_result_table())
+    failures.extend(_check_skill_result_table(runtime))
+    failures.extend(check_documented_cli(runtime, parser))
+    from _result_keys import result_mentions
+    coverage, _ = result_mentions(runtime)
+    print(f"result coverage: {len(coverage)} commands, {sum(map(len, coverage.values()))} actual mentions")
     from _result_keys import declared_keys as _declared_for, \
         all_declared_keys as _all_keys
     print(f"documented result keys ({len(_all_keys())})            OK")

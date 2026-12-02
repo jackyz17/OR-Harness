@@ -54,7 +54,7 @@ Find related execution evidence and strategic knowledge. `--top` caps returned h
 | `evidence_candidates[]`, `vector_recall.suggested_candidates[]` | Past methods to consider |
 | `available_solver_families`, `solver_advisories` | Solver families and observed advisories |
 
-Check a rule's premises and `rule.view_version` before adoption. `structural_match` is `applies|conflicts|unknown`; similarity is cosine similarity. Empty or unknown predicates are not structural matches. Semantic-only rules require vector retrieval. Adapt `method.actual` rather than merely `method.planned`; cite the cases with `--adapted-from`. Use `inspect_hint` for missing details.
+Read `result.recommendations`, `result.recommendations_basis` and the available retrieval/degradation fields. Check a rule's premises and `rule.view_version` before adoption. `structural_match` is `applies|conflicts|unknown`; similarity is cosine similarity. Empty or unknown predicates are not structural matches. Semantic-only rules require vector retrieval. Adapt `method.actual` rather than merely `method.planned`; cite the cases with `--adapted-from`. Use `inspect_hint` for missing details.
 
 If retrieval is degraded, read `degraded.reason` and `recall_budget.omitted_without_machine_support`. Report backend/index problems to the host; do not treat withheld rules as structural matches or rebuild the official index during solving. See [retrieval modes and configuration](world_model_contract.md#recall-and-embedding-configuration).
 
@@ -64,7 +64,7 @@ See [retrieval diagnostics and host configuration](world_model_contract.md#embed
 
 ### `orx context --task t.json [--episode ep1] [--top 3] [--cir cir.json] [--math JSON] [--include-unverified] [--no-persist]`
 
-Build and save a frozen prediction input for inspection or explicit reuse. `plan-next` builds its own shared context. Use `--no-persist` to preview or `orx context --context-id CTX_ID` to read an existing context. Read `context_id`, `joint.math`, `joint.unknowns`, `missing` and `degraded[]`. See [input identity and context reuse](world_model_contract.md#1-prediction-inputs).
+Build and save a frozen prediction input for inspection or explicit reuse. `plan-next` builds its own shared context. Use `--no-persist` to preview or `orx context --context-id CTX_ID` to read an existing context. Read `result.context_id`, `joint.math`, `joint.unknowns`, `missing` and `degraded[]`. See [input identity and context reuse](world_model_contract.md#1-prediction-inputs).
 
 ## 4. Plan and inspect predictions
 
@@ -174,11 +174,11 @@ Read `result.state`, `report.checks[]`, `report.diffs[]`, `report.scope.{basis,u
 - `failed`: locate the cause before acting.
 - `insufficient`: the check could not decide; not a failure or a reason by itself to re-solve.
 
-Correct check/evidence errors on the SAME execution. A real model or implementation change requires new planning and execution. Reuse the returned original task, method, solution, artifacts and prior-attempt references; do not reread an entire chain unnecessarily. An empty `unchecked` list is not complete task coverage.
+A failed or errored verification is not a pass. Check model-to-statement correspondence before trusting solver agreement. Correct check/evidence errors on the SAME execution. A real model or implementation change requires new planning and execution. Reuse the returned original task, method, solution, artifacts and prior-attempt references; do not reread an entire chain unnecessarily. An empty `unchecked` list is not complete task coverage.
 
 Use `--verification` to attach independent verification (JSON or file, including script/output/result). It is agent-reported evidence on the same execution, not a new attempt or framework verdict. Script errors and assertion violations are not passes. See [verification payload](self_check.md#independent-verification-payload).
 
-For H+=1, `hplus_verification` may record the frozen knowledge hypothesis's verification conditions. Reuse sufficient evidence or report `not_checked`/`unavailable`. Do not add a full solve just to complete these conditions.
+These conditions are not an extra task requirement. For H+=1, `hplus_verification` may record the frozen knowledge hypothesis's verification conditions. Reuse sufficient evidence or report `not_checked`/`unavailable`. Do not add a full solve just to complete these conditions.
 
 Submit G attribution only through this interface, not `action --report verify`. Honest Unknown is valid; do not repeat checks or solves to force a numeric label. Invalid declarations are rejected before writing. External benchmark reference comparisons are after commitment, outside the retry loop. See [check and reference contracts](self_check.md#cli-check-contract).
 
@@ -196,7 +196,7 @@ orx record --from-staged EX [--usage-file JSON_OR_PATH] [--used-entry-ids ENTRY@
 
 Save the original attempt with its check and receipts, including failures. `--method`, `--method-actual` and `--used-entry-ids` fill missing fields, not existing declarations. Supply missing adoption metadata through `record --from-staged EX --used-entry-ids ENTRY@VERSION`; do not repeat an otherwise valid solve merely to fill it. An explicit declaration of no adoption is not a missing field. Save attempts even if cost measurements are incomplete. Use `amend-cost` for late observations.
 
-Read `recorded`, `prediction_checks[]`, `cost_completeness`, `cost_feedback`, `index_sync` and `unrecorded_staged_executions[]`. Only declared adoptions support entry prediction checks; an observation without an entry prediction has `hit=null`.
+Read `result.recorded`, `result.prediction_checks[]`, `result.cost_completeness`, `cost_feedback`, `index_sync` and `unrecorded_staged_executions[]`. Only declared adoptions support entry prediction checks; an observation without an entry prediction has `hit=null`.
 
 `--execution JSON_OR_FILE` imports an actual record; `--discard-staged EX` discards a pending item. `--method`, `--method-actual` and `--used-entry-ids` fill missing declarations, without overwriting captured run facts.
 
@@ -250,7 +250,7 @@ Read `status`, `exceeded_dims`, `episode_exhausted`, `attempt_limited`; `--decla
 
 Close with the actual terminal state after commitment. Evaluate bound predictions, publish calibration and schedule H+ reviews. Link a recorded finish with `--finish-action`.
 
-Read `closeout`, `task_checks`, `cost_completeness_warnings`, `entry_usage`, and `induction_schedule.pending_ids`. Resolve `unfinished_actions` before closing again. Review actual adoptions, including H+=0, through `entry_usage.entries[]` and `entry_usage.effect_review.pending`.
+Read `result.closeout`, `result.task_checks`, `cost_completeness_warnings`, `entry_usage`, and `induction_schedule.pending_ids`. Resolve `unfinished_actions` before closing again. Review actual adoptions, including H+=0, through `entry_usage.entries[]` and `entry_usage.effect_review.pending`.
 
 `--attribute-effect '{"entry_id":"N","execution_id":"EX_USED","verdict":"helped|neutral|unrelated|refuting","note":"...","lifecycle_action":"keep|demote|promote"}'` is repeatable. Judgements require evidence; `refuting` keeps its default pause unless explicitly managed. Publication, adoption and effect are distinct. See [existing-entry utility](induction.md#existing-entry-use-and-utility).
 
@@ -262,13 +262,13 @@ Read published `wm-calib/3` statistics by model, metric, unit and scope. Read ea
 
 ### `orx induction-material [--induction-id J] [--strategy S] [--task T] [--episode E] [--limit N] [--cursor C] [--related-top-k K] [--purpose modelling|implementation] [--query TEXT] [--executions EX1,EX2] [--view compact|detail]`
 
-Read the scheduled review and comparable evidence. Choose modelling or implementation purpose; use `--query`/`--executions` to select comparisons. Read `material[]`, `related_history.executions[]`, `existing_knowledge`, `comparison_table` and `budget.next_cursor`. Use `inspect_hint` for full cases and `--cursor` for more material. See [choosing comparisons](induction.md#read-material-and-choose-comparisons).
+Read the scheduled review and comparable evidence. Choose modelling or implementation purpose; use `--query`/`--executions` to select comparisons. Read `result.material[]`, `related_history.executions[]`, `existing_knowledge`, `comparison_table` and `budget.next_cursor`. Use `inspect_hint` for full cases and `--cursor` for more material. See [choosing comparisons](induction.md#read-material-and-choose-comparisons).
 
 ### `orx induce --induction-id J --submission JSON_OR_FILE [--dry-run] [--force]`
 
-Submit one review object: `result` (`new_rule|revision|evidence_added|already_covered|no_new_knowledge|insufficient_evidence`), `rule` (when/do/expect, when writing a rule), `basis` (kind/refs/analysis), optional `publication`. Read `induction_receipt`, `relations[].publication`, `committed`, `index_sync`.
+Submit one review object: `result` (`new_rule|revision|evidence_added|already_covered|no_new_knowledge|insufficient_evidence`), `rule` (when/do/expect, when writing a rule), `basis` (kind/refs/analysis), optional `publication`. Read `result.induction_receipt`, `result.relations[].publication`, `committed`, `index_sync`.
 
-`--dry-run` previews without settling J; remove it for actual submission. `--force` is for a justified override of the cold archive veto. The legacy advanced interface cannot be mixed with `--submission`. See [minimal submissions](induction.md#minimal-submissions) and [legacy interface](induction.md#legacy-advanced-interface).
+`--dry-run` previews without settling J; remove it for actual submission. `--force` is for a justified override of the cold archive veto. The legacy advanced interface cannot be mixed with `--submission`. See [minimal submissions](induction.md#minimal-submissions) and the existing-entry operations below.
 
 ### `orx induction-status [--task T] [--episode E]`
 
@@ -285,6 +285,8 @@ Read `solvers[].api_hint`, `executor`, `memory` and `retrieval_index` as needed.
 Construct or inspect a strategy-outcome contract; not itself a prediction. Read `status` and `prediction_made`. See [contract CLI example](world_model_contract.md#contract-cli).
 
 ### `orx inspect --bank experience|strategic|archive|actions|snapshots|predictions|texts|evaluations|retention [--task ID] [--strategy S] [--status candidate] [--episode EP] [--evaluation ID] [--prediction ID]`
+
+Read `result.bank` and the matching payload below.
 
 Prefer specific IDs rather than whole-bank queries.
 

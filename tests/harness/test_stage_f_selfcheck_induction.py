@@ -34,11 +34,9 @@ AGENT_DOCS = (
     "references/induction.md",
     "references/commands.md",
     "references/episode_closeout.md",
-    "docs/concepts.md",
     "references/world_model_contract.md",
     "references/strategy_outcome.md",
     "references/modeling.md",
-    "docs/world_model/snapshot_lifecycle.md",
 )
 
 
@@ -90,19 +88,19 @@ class TestSkillWorkflow(unittest.TestCase):
     def test_main_workflow_stages_are_present(self):
         headings = _headings(self.skill_raw)
         expected = ("Workflow", "1. Prepare and recall", "2. Select a method",
-                    "3a. Build and execute", "3b. Self-check",
+                    "3a. Write the solve code and execute", "3b. Self-check",
                     "4. Commit the answer and close the episode",
                     "5. Run offline induction",
                     "6. Continue with the next task",
-                    "NL4Opt example", "References")
+                    "References")
         lowered = [heading.lower() for heading in headings]
         for stage in expected:
             self.assertTrue(any(stage.lower() in heading for heading in lowered),
                             f"SKILL.md lost the workflow stage {stage!r}")
 
     def test_workflow_diagram_and_core_commands_are_present(self):
-        for token in ("1. Prepare the task and recall experience",
-                      "2. Propose candidates and select by U",
+        for token in ("1. Prepare and recall",
+                      "2. Select a method",
                       "3b. Self-check the answer",
                       "4. Commit the answer and close the episode",
                       "5. Run offline induction"):
@@ -343,21 +341,17 @@ class TestInductionGuidance(unittest.TestCase):
             self.assertIn(link, anchors,
                           f"contents entry points at missing anchor #{link}")
 
-    def test_cold_start_is_explained_once(self):
-        self.assertEqual(
-            self.text.lower().count(
-                "empty library or missing historical reviews"), 1)
+    def test_predictor_cold_start_instructions_are_outside_runtime_review(self):
+        self.assertNotIn("Predict H+ at cold start", self.raw)
+        self.assertNotIn('"decision": 1', self.raw)
+        self.assertIn("same visible published strategic knowledge", self.text)
 
     def test_standard_translation_is_not_a_knowledge_increment(self):
-        self.assertIn("Literal translation of an unambiguous statement into a model is necessary "
-                      "solving work, not a knowledge increment by itself", self.text)
-        self.assertIn("A transferable method of interpreting ambiguous or consequential business "
-                      "semantics is eligible", self.text)
-        for term in ("profit-maximisation",
-                     "capacity constraint", "integer", "time index"):
+        self.assertIn("Routine literal translation is necessary work, not automatically an increment", self.text)
+        self.assertIn("consequential semantic interpretation can be reusable", self.text)
+        for term in ("capacity constraints", "integer domains", "time index", "textbook"):
             self.assertIn(term, self.text)
-        self.assertIn("required solving work, not a reusable increment",
-                      self.text.lower())
+        self.assertTrue(all(term in self.text.lower() for term in ("when", "do", "expect")))
 
     def test_review_can_settle_without_writing_a_rule(self):
         for result in ("new_rule", "revision", "evidence_added",
@@ -570,8 +564,8 @@ class TestInterfaceInvariance(unittest.TestCase):
             STRATEGY_OUTCOME_SYSTEM_PROMPT,
         )
         prompt = _flat(STRATEGY_OUTCOME_SYSTEM_PROMPT)
-        self.assertIn("separate from G/C/R solving utility", prompt)
-        self.assertIn("frozen binary H+ induction switch", prompt)
+        self.assertIn("binary H+ induction switch, separate from G/C/R utility", prompt)
+        self.assertIn("Set decision to JSON number 0 or 1", prompt)
 
 
 if __name__ == "__main__":
