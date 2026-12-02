@@ -43,19 +43,26 @@ def run(mode="single", home=None):
             envelope = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             request = json.loads(envelope["messages"][-1]["content"])
             requests.append(request)
-            candidate = request["candidate"]
-            reuse = candidate["method"]["name"] == METHOD["name"]
-            covered = "covered" in json.dumps(request.get("prediction_context", {}).get("problem", request))
-            payload = {"benefit": {
-                **{k: request["benefit_convention"][k] for k in ("kind", "metric", "unit")},
-                "value": .9, "baseline": {"kind": "unknown", "note": "Scripted wiring example."},
-                "notes": ["The objective increases with X at fixed Y, so the lower feasible endpoint preserves each Y's minimum."]},
-                "cost": {"tool_calls": 3 if reuse else 30},
-                "risk": {"events": [{"event":"implementation_failure", "probability": .1}]},
-                "capability_gain": {"decision": 0 if covered else 1,
-                    "claim": "The lower endpoint complements a maximum-only endpoint rule.",
-                    "basis": ["Compare the captured endpoint solution with a full enumeration."],
-                    "verification_conditions": [{"condition": "Full enumeration gives the same objective 90."}]}}
+            def forecast(item):
+                candidate = item["candidate"]
+                reuse = candidate["method"]["name"] == METHOD["name"]
+                covered = "covered" in json.dumps(request.get("prediction_context", {}).get("problem", request))
+                payload = {"benefit": {
+                    **{k: item["benefit_convention"][k] for k in ("kind", "metric", "unit")},
+                    "value": .9, "baseline": {"kind": "unknown", "note": "Scripted wiring example."},
+                    "notes": ["The objective increases with X at fixed Y, so the lower feasible endpoint preserves each Y's minimum."]},
+                    "cost": {"tool_calls": 3 if reuse else 30},
+                    "risk": {"events": [{"event":"implementation_failure", "probability": .1}]},
+                    "capability_gain": {"decision": 0 if covered else 1,
+                        "claim": "The lower endpoint complements a maximum-only endpoint rule.",
+                        "basis": ["Compare the captured endpoint solution with a full enumeration."],
+                        "verification_conditions": [{"condition": "Full enumeration gives the same objective 90."}]}}
+                return payload
+            from or_harness.world_model.strategy_prediction import candidate_request_projection
+            payload = ({"predictions": [{"candidate_id": row["candidate_id"],
+                "candidate_digest": row["candidate_digest"],
+                **forecast(candidate_request_projection(request, row["candidate_id"]))}
+                for row in request["candidates"]]} if "candidates" in request else forecast(request))
             data = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}],
                                "usage": {"prompt_tokens": 10, "completion_tokens": 10}}).encode()
             self.send_response(200)
@@ -97,7 +104,11 @@ def run(mode="single", home=None):
     try:
         for index, task_id in enumerate(("endpoint-source", "endpoint-covered")):
             task = {"task_id": task_id, "family": "assignment", "text":
-                "Minimize 2X-5Y for nonnegative integers X,Y subject to X+Y<=641 and X>=2Y+130."}
+                "Minimize 2X-5Y for nonnegative integers X,Y subject to X+Y<=641 and X>=2Y+130.",
+                "spec": {"linearity": "linear"}, "coupling": {
+                    "decisions": [{"name": name, "attrs": {"domain": "integer"}} for name in ("X", "Y")],
+                    "constraints": [{"id": "C1", "kind": "capacity", "expr": "X+Y<=641"},
+                                    {"id": "C2", "kind": "balance", "expr": "X>=2Y+130"}]}}
             task_file = work / f"{task_id}.json"
             task_file.write_text(json.dumps(task))
             candidates = [{"strategy_id": "endpoint", "solver": "python", "method": METHOD}]
@@ -164,13 +175,13 @@ def run(mode="single", home=None):
             entry_ref = f"{saved['saved']}@{saved['version']}"
             repeated, _ = cli("close-episode", "--task", task_id, "--episode", "E")
             assert repeated["induction_schedule"]["pending_ids"] == []
-        assert len(requests) == 2 * (1 if mode == "single" else 2)
+        assert len(requests) == (2 if "candidates" in requests[0] else 2 * (1 if mode == "single" else 2))
         status, _ = cli("induction-status")
         assert status["completed"], status
         return {"mode": mode, "home": str(home), "provider_kind": "scripted wiring fixture",
             "provider_calls": len(requests), "decisions": decisions, "execution_ids": executions,
             "induction_receipt": receipt, "induction_status": status, "commands": commands, "summaries": summaries,
-            "request_fragment": {k: requests[0][k] for k in ("candidate", "benefit_convention", "prediction_context")}}
+            "request_fragment": {k: requests[0][k] for k in (("candidates" if "candidates" in requests[0] else "candidate"), "benefit_convention", "prediction_context")}}
     finally:
         server.shutdown()
         server.server_close()

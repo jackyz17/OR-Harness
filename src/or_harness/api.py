@@ -2607,12 +2607,9 @@ class ORHarness:
         task = prepare_task_inputs(task, self.home)
         limits = (limits if isinstance(limits, PlanLimits)
                   else PlanLimits.from_dict(limits))
-        # ONE protocol: the wm-so/1 macro strategy comparison. The legacy
-        # OutcomePrediction rollout (and its horizon-2 imagination tree)
-        # was REMOVED rather than left reachable: two protocols behind one
-        # entry point meant two prediction logs, two scoring rules and an
-        # agent that had to know which one it was in. Re-planning after the
-        # real observation replaces the second imagined step.
+        # Both request formats use the same candidate contracts and U.
+        # Legacy OutcomePrediction rollouts stay retired. Replanning follows
+        # the chosen step's real observation, never an imagined second step.
         if limits.horizon != 1:
             raise ValueError(
                 f"planning supports horizon=1 only (got "
@@ -2715,7 +2712,8 @@ class ORHarness:
         decision = self.actions.begin_action(
             "select_strategy", task_id, episode_id, pre_snapshot=root,
             params={"kind": "plan_next", "protocol": "strategy-outcome",
-                    "protocol_version": STRATEGY_OUTCOME_PROTOCOL_VERSION,
+                    "protocol_version": (JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
+                        if prediction_mode == "joint" else STRATEGY_OUTCOME_PROTOCOL_VERSION),
                     "prediction_mode": prediction_mode,
                     "independent_fallback_enabled": allow_fallback,
                     "benefit_convention": {
@@ -2768,6 +2766,7 @@ class ORHarness:
         # one is allowed.
         planning_total: Dict[str, float] = {}
         planning_measured: set = set()
+        planning_missing_dims: set = set()
         wm_output_tokens = 0.0
         wm_output_complete = True
         fallback_audit = None
@@ -2778,6 +2777,14 @@ class ORHarness:
             if prediction.trace.model_info.get("provider_called") is False:
                 self.strategy_predictions._save(prediction)
                 return
+            measured = (prediction.trace.call_cost.measured_dims()
+                        if prediction.trace.call_cost is not None else set())
+            planning_missing_dims.update(set(COST_DIMENSIONS) - set(measured))
+            # The action's values retain measured lower bounds, while this
+            # mask prevents partial multi-call usage from claiming completeness.
+            action = self.actions.get(decision.action_id)
+            action.outcome["planning_missing_cost_dims"] = sorted(planning_missing_dims)
+            self.actions._update(action)
             # Keep provider completion usage separate from the existing
             # input-plus-output budget ledger. Missing usage is not zero.
             from or_harness.world_model.cost_signal import number
@@ -2938,7 +2945,8 @@ class ORHarness:
                 f"R={best.risk_effective if best.risk_effective is not None else 'omitted'}; "
                 f"cost dimensions={best.scoring_basis.get('cost_dimensions')}; "
                 f"weights alpha/beta/gamma={limits.alpha}/{limits.beta}/{limits.gamma}; "
-                f"{len(comparable)} candidate(s) ranked under {STRATEGY_OUTCOME_PROTOCOL_VERSION} "
+                f"{len(comparable)} candidate(s) ranked under "
+                f"{JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION if prediction_mode == 'joint' else STRATEGY_OUTCOME_PROTOCOL_VERSION} "
                 f"from context {plan_context.context_id}; benefit convention "
                 f"{convention['kind']}/{convention['metric']} (source={convention['source']}); "
                 "omitted terms incur no candidate-specific penalty")
@@ -2953,6 +2961,7 @@ class ORHarness:
                 "cost": {d: round(planning_total[d], 4)
                          for d in sorted(planning_measured)},
                 "measured": sorted(planning_measured),
+                "incomplete_dimensions": sorted(planning_missing_dims),
                 "note": ("REAL spend of the planning model calls (failed "
                          "calls included), charged to the decision action "
                          "as own cost AS EACH CALL RETURNED — sunk, never "
@@ -3008,7 +3017,8 @@ class ORHarness:
         decision_result = {
             "kind": "plan_next_evaluation", "plan_id": plan.plan_id,
             "protocol": "strategy-outcome",
-            "protocol_version": STRATEGY_OUTCOME_PROTOCOL_VERSION,
+            "protocol_version": (JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
+                if prediction_mode == "joint" else STRATEGY_OUTCOME_PROTOCOL_VERSION),
             "root_snapshot_id": plan.root_snapshot_id,
             "n_candidates": len(candidate_rows),
             "execution_contract": "wm-u-decision/1",
@@ -3026,6 +3036,7 @@ class ORHarness:
             "prediction_fallback": fallback_audit,
             "wm_output_tokens": wm_output_tokens if wm_output_complete else None,
             "planning_cost": copy.deepcopy(plan.planning_cost),
+            "planning_missing_cost_dims": sorted(planning_missing_dims),
             "budget_confirmation": plan.budget_confirmation,
             "benefit_convention": copy.deepcopy(plan.benefit_convention),
             "prediction_context_id": plan_context.context_id,

@@ -37,7 +37,7 @@ capability improved: one closed episode is one sample.
 """
 from __future__ import annotations
 
-from _workflow import bind_legacy, import_legacy_execution, planned_prediction
+from _workflow import scripted_payload, bind_legacy, import_legacy_execution, planned_prediction
 
 import json
 import os
@@ -88,7 +88,7 @@ class StubProvider(WorldModelProvider):
 
     def predict(self, request, timeout_s=None):
         self.requests.append(request)
-        return {"payload": self.payload,
+        return {"payload": scripted_payload(request, lambda item: self.payload),
                 "usage": {"prompt_tokens": 100, "completion_tokens": 50},
                 "error": None, "latency_s": 0.02}
 

@@ -4,7 +4,7 @@ PYTHONPATH=src python references/examples/g_signal.py > /tmp/g-request.json
 The JSON is an excerpt of a request actually delivered to the stub provider.
 """
 
-from _workflow import execute_scored, planned_prediction
+from _workflow import execute_scored, planned_prediction, scripted_payload
 import copy
 import json
 import tempfile
@@ -22,17 +22,19 @@ class Provider(WorldModelProvider):
 
     def predict(self, request, timeout_s=None):
         self.requests.append(copy.deepcopy(request))
+        return {"payload": scripted_payload(request, self.payload), "usage": {}, "latency_s": 0.001}
+
+    def payload(self, request):
         steps = " ".join(request["candidate"]["method"]["steps"])
         reasoning = ("原题要求 BE 和 CFC 同厂，候选分别选厂后直接合并，预计可能产生跨厂解。"
             if "separately" in steps else
             "原题要求 BE 和 CFC 同厂，候选共同选厂并保留该约束，预计能满足同厂验收。")
-        return {"payload": {
+        return {
             "benefit": {**FAITHFUL_G_CONVENTION, "value": 0.7,
                 "baseline": {"kind": "unknown", "note": "no comparable prior cases"},
                 "notes": [reasoning]},
             "cost": {"remaining_latency_s": 0.1, "tool_calls": 1},
-            "risk": {"events": [{"event": "implementation_failure", "probability": 0.2}]}},
-            "usage": {}, "latency_s": 0.001}
+            "risk": {"events": [{"event": "implementation_failure", "probability": 0.2}]}}
 
 
 def main():
@@ -81,7 +83,9 @@ def main():
                     "label_eligibility": benefit["label_eligibility"], "reason": benefit.get("reason")})
             planned_prediction(h,task, {"action_type": "execute_strategy",
                 "strategy_id": "S04", "method": joint}, "next", benefit_convention=FAITHFUL_G_CONVENTION)
-            actual = provider.requests[-1]
+            from or_harness.world_model.strategy_prediction import candidate_request_projection
+            raw = provider.requests[-1]
+            actual = candidate_request_projection(raw, "candidate_0") if "candidates" in raw else raw
             context = actual["prediction_context"]
             excerpt = {key: actual[key] for key in (
                 "prediction_protocol", "request_kind", "candidate", "benefit_convention")}

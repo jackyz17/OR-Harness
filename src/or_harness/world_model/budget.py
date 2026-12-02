@@ -141,6 +141,7 @@ class BudgetLedger:
         actions = task_actions
         if episode_id is not None:
             actions = [a for a in actions if a.episode_id == episode_id]
+        partial_dimensions = set()
         for act in actions:
             if act.rollup == "reference":
                 continue  # reference costs are counted on the child
@@ -157,11 +158,18 @@ class BudgetLedger:
                 continue
             measured = act.cost.measured_dims()
             accumulate_measured_costs([act.cost], total, n_measured)
+            partial = measured.intersection((act.outcome or {}).get("planning_missing_cost_dims") or [])
+            # Keep the measured spend as a lower bound, but one unmetered
+            # provider call makes the aggregate incomplete for that dimension.
+            for dim in partial:
+                n_measured[dim] -= 1
+            partial_dimensions.update(partial)
             action_costs.append({
                 "action_id": act.action_id,
                 "action_type": act.action_type,
                 "cost": act.cost.to_dict(),
-                "cost_measured": sorted(measured),
+                "cost_measured": sorted(measured - partial),
+                **({"partial_lower_bound_dimensions": sorted(partial)} if partial else {}),
             })
 
         # World-model call costs with NO parent action: the prediction
@@ -302,12 +310,13 @@ class BudgetLedger:
             "unattributed_prediction_costs":
                 unattributed_prediction_costs or None,
             "unattributed": unattributed_summary,
-            "total_cost": {d: (round(total[d], 4) if n_measured[d] > 0
+            "total_cost": {d: (round(total[d], 4) if n_measured[d] > 0 or d in partial_dimensions
                                else None)
                            for d in COST_DIMENSIONS
                            if d not in NON_CUMULATIVE_DIMENSIONS},
             "n_measured": n_measured,
             "unknown_dims": unknown_dims,
+            "partial_lower_bound_dimensions": sorted(partial_dimensions),
             "unknown_dim_reasons": unknown_dim_reasons,
             "token_basis": bases or None,
             "token_basis_mixed": len(bases) > 1,
@@ -514,7 +523,7 @@ class BudgetLedger:
             for d in COST_DIMENSIONS:
                 if d not in budget or d == "latency_s":
                     continue
-                if consumption["n_measured"].get(d, 0) > 0 \
+                if (consumption["n_measured"].get(d, 0) > 0 or d in consumption.get("partial_lower_bound_dimensions", [])) \
                         and consumption["total_cost"].get(d) is not None \
                         and consumption["total_cost"][d] > budget[d]:
                     exceeded_dims.append({

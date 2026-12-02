@@ -40,9 +40,10 @@ def planned_prediction(h,task,candidate,episode_id=None,*,benefit_convention=Non
 class ExecutionFixtureProvider(WorldModelProvider):
     name='scored-execution-test-fixture'
     def predict(self,request,timeout_s=None):
-        return {'payload':{'benefit':{**{k:request['benefit_convention'][k] for k in ('kind','metric','unit')},
+        from or_harness.experiments import scripted_prediction_payload
+        return {'payload':scripted_prediction_payload(request, lambda item: {'benefit':{**{k:item['benefit_convention'][k] for k in ('kind','metric','unit')},
             'value':.8,'baseline':{'kind':'unknown','note':'Fixture tests execution behavior, not forecast discrimination.'}},
-            'capability_gain':{'decision':0,'basis':['No new induction in this execution fixture.']}},
+            'capability_gain':{'decision':0,'basis':['No new induction in this execution fixture.']}}),
             'usage':None,'latency_s':0}
 
 

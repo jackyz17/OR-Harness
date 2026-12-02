@@ -38,7 +38,7 @@ is injected).
 """
 from __future__ import annotations
 
-from _workflow import bind_legacy, execute_scored, planned_prediction
+from _workflow import scripted_payload, bind_legacy, execute_scored, planned_prediction
 
 import json
 import sys
@@ -79,7 +79,7 @@ class StubProvider(WorldModelProvider):
     name = "example-linkage-stub"
 
     def predict(self, request, timeout_s=None):
-        return {"payload": PAYLOAD,
+        return {"payload": scripted_payload(request, lambda item: PAYLOAD),
                 "usage": {"prompt_tokens": 100, "completion_tokens": 50},
                 "error": None, "latency_s": 0.02}
 

@@ -2420,12 +2420,18 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
 
     def consequence(row):
         from or_harness.world_model.g_signal import _pair_g_observation
-        g, _ = _pair_g_observation(row)
+        from or_harness.world_model.contracts import R_EVENTS, R_OBSERVATION_VERSION, R_FORMAL_OBSERVATION_VERSION
+        g, fact = _pair_g_observation(row)
+        if fact.get("metric") != FAITHFUL_G_METRIC or fact.get("observation_rule_version") != FAITHFUL_G_OBSERVATION_VERSION:
+            g = None
         return {"execution_status": row.get("execution_status"),
                 "faithful_g_observed": g,
                 "technical_events": [{"event": event.get("event"), "label": event.get("label"),
                     "observation_rule_version": event.get("observation_rule_version")}
-                    for event in row.get("risk_actual") or [] if event.get("label") in (0, 1, "occurred", "not_occurred")],
+                    for event in row.get("risk_actual") or [] if event.get("label") in (0, 1, "occurred", "not_occurred")
+                    and event.get("event") in R_EVENTS
+                    and event.get("observation_rule_version") == (
+                        R_OBSERVATION_VERSION if event["event"] == "implementation_failure" else R_FORMAL_OBSERVATION_VERSION)],
                 "cost": "refer to the separate candidate-window C facts; no attempt-cost delta inferred"}
 
     for seed in sorted(seeds, key=lambda eid: (-seeds[eid], eid)):
@@ -2475,6 +2481,11 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
             records = [harness.bank.get(eid) for eid in ids]
             if (any(not r or r.source != "executed" or r.created_at > context.created_at for r in records)
                     or not records[0].task_text_digest or records[0].task_text_digest != records[1].task_text_digest):
+                continue
+            # ExecutionRecord.action_id is transient and deliberately absent
+            # from storage. Pair.action_id + ActionRecord.linked_execution_id
+            # already establish the durable association above.
+            if any(str(record.task_id) != str(task_id) for record in records):
                 continue
             # Explicit correction/resubmission links already appear in R's
             # implementation evidence. Reuse that view, not a second summary.

@@ -1,8 +1,8 @@
 """Training-free OR strategy-consequence prediction (world-model M3).
 
 This module implements the STRATEGY OUTCOME prediction SERVICE: it takes one
-FROZEN :class:`~or_harness.world_model.context.PredictionContext` and one
-candidate, asks the configured provider for the candidate's predicted
+FROZEN :class:`~or_harness.world_model.context.PredictionContext` and a
+candidate set (or one independent candidate), asks the configured provider for each predicted
 benefit / cost / risk / uncertainty under the NEW protocol, parses the
 answer into a :class:`~or_harness.world_model.contracts
 .StrategyOutcomePrediction`, and persists it so it can later be bound to the
@@ -10,8 +10,8 @@ real execution.
 
 Design boundaries (the reason this is a separate module):
 
-- **One protocol, one prompt.** The request is assembled under the
-  ``wm-so/1`` protocol: the framework fixes the candidate and the input
+- **Explicit protocol, shared signal contracts.** Joint plans use
+  ``wm-so-joint/1``; independent calls retain ``wm-so/1``. The framework fixes candidate and input
   identity; the model fills ONLY the allowed prediction content. It cannot
   rewrite the task, the candidate, the scope or the evidence sources.
 - **The provider receives CONTENT, not ids.** The joint problem
@@ -23,8 +23,8 @@ Design boundaries (the reason this is a separate module):
   types, and "measured" claims with no evidence each produce a
   distinguishable result. A failed call keeps whatever usage it consumed —
   unknown is never free, and never a default success.
-- **No retries, no defaults.** One call per prediction. A failed prediction
-  is a recorded failure, not a retry loop.
+- **No hidden retries or defaults.** A failed joint set is recorded atomically;
+  the planner alone may explicitly allow one complete independent fallback.
 - **Historical audit.** Archived predictions are read without invoking a
   service; an old payload is never passed off as a new prediction.
 """
@@ -883,8 +883,9 @@ def build_strategy_outcome_request(
                                if fixed_convention is not None
                                else copy.deepcopy(BENEFIT_CONVENTION)),
         # The SHARED cost scope every candidate of this decision predicts
-        # under: ONE anchor (the decision point) and ONE end (the end of the
-        # task). Travels in the request so the model cannot pick a different
+        # under: planning COMPLETION through the next planning START or task
+        # termination, excluding both planning calls themselves.
+        # Travels in the request so the model cannot pick a different
         # anchor per candidate, and so a reader sees which span a predicted
         # cost measures. The framework measures the real remaining span at
         # close-out; this block only FIXES the definition.
@@ -1778,6 +1779,7 @@ class StrategyOutcomeService:
         """
         from or_harness.world_model.conditions import prepare_context, lease_context, digest
         from or_harness.world_model.usage import usage_cost_vector
+        deadline = time.monotonic() + timeout_s if timeout_s is not None else None
         prepare_context(self.store, context)
         with lease_context(self.store, context):
             request_error = None
@@ -1826,17 +1828,22 @@ class StrategyOutcomeService:
                 failure = {"kind": "joint_request_construction", "detail": request_error}
             elif (request.get("request_size") or {}).get("sendable") is False:
                 failure = {"kind": "request_over_budget", "detail": "joint request was not sent"}
+            elif deadline is not None and time.monotonic() >= deadline:
+                failure = {"kind": "planning_timeout", "detail": "planning deadline elapsed before provider invocation"}
             else:
                 called = True
                 try:
-                    result = self.provider.predict(request, timeout_s=timeout_s)
+                    result = self.provider.predict(request, timeout_s=(
+                        max(.001, deadline - time.monotonic()) if deadline is not None else None))
                 except Exception as exc:
                     result = getattr(exc, "provider_result", None)
                     failure = diagnose_provider_failure(result, exc)
             if isinstance(result, dict) and result.get("not_configured"):
                 called = False
                 failure = {"kind": "not_configured", "detail": result.get("error")}
-            if failure is None and (not isinstance(result, dict) or result.get("payload") is None):
+            if failure is None and not isinstance(result, dict):
+                failure = {"kind": "provider_result_invalid", "detail": "provider result must be an object"}
+            if failure is None and result.get("payload") is None:
                 failure = diagnose_provider_failure(result, None)
             parsed = []
             if failure is None:

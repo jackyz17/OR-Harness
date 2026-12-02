@@ -172,15 +172,18 @@ def integer_fixture(output,seed=7,positive_min=False):
     class Provider(WorldModelProvider):
         name='scripted-hplus-protocol-fixture'
         def predict(self,request,timeout_s=None):
+            from or_harness.experiments import scripted_prediction_payload
+            return {'payload':scripted_prediction_payload(request,self.payload),'usage':None,'latency_s':0.001}
+
+        def payload(self,request):
             decision=1 if request['candidate']['task_id'] in ('review-max','learn-min') else 0
-            return {'payload':{'cost':{'tool_calls':2},
+            return {'cost':{'tool_calls':2},
                 'benefit':{k:v for k,v in request['benefit_convention'].items() if k in ('kind','metric','unit')}|{'value':0.8,'baseline':{'kind':'unknown'}},
                 'capability_gain':{'decision':decision,
                     'claim':'This run may add a new signed-endpoint boundary.' if decision else '',
                     'basis':['Scripted experimental stance; deliberately includes a covered positive and a missed minimization opportunity.'],
                     'applies_to':['integer interval elimination'],
-                    'verification_conditions':[{'condition':'Check endpoint direction and the independent integer optimum.'}] if decision else []}},
-                'usage':None,'latency_s':0.001}
+                    'verification_conditions':[{'condition':'Check endpoint direction and the independent integer optimum.'}] if decision else []}}
 
     def propose(h,t):
         return {'strategy_id':'endpoint','solver':'python','method':{'name':'integer interval enumeration','steps':[GENERAL_RULE['do']]}}

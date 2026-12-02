@@ -133,8 +133,10 @@ from or_harness.world_model.state import (
 )
 from or_harness.world_model.strategy_prediction import (
     STRATEGY_OUTCOME_PROTOCOL_VERSION,
+    JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION,
     StrategyOutcomeService,
     build_strategy_outcome_request,
+    build_joint_strategy_outcome_request,
     parse_strategy_outcome_payload,
 )
 from or_harness.world_model.episode_closeout import (
@@ -183,8 +185,10 @@ __all__ = [
     "verified_knowledge_view",
     # strategy-outcome prediction service (M3, wm-so/1)
     "STRATEGY_OUTCOME_PROTOCOL_VERSION",
+    "JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION",
     "StrategyOutcomeService",
     "build_strategy_outcome_request",
+    "build_joint_strategy_outcome_request",
     "parse_strategy_outcome_payload",
     # episode close-out and experience calibration (M4)
     "CALIBRATION_SUMMARY_VERSION",

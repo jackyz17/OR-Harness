@@ -628,7 +628,7 @@ def problem_class(profile: "ProblemProfile") -> str:
     tc = getattr(profile, "temporal_coupling", None)
     rx = getattr(profile, "route_complexity", None)
 
-    if n_int is not None:
+    if n_int is not None and math.isfinite(float(n_int)) and float(n_int) >= 0:
         has_int = float(n_int) > 0
     else:
         has_int = None  # unknown integer structure

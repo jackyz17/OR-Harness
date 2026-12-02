@@ -21,7 +21,7 @@ offline hashing backend is injected). It demonstrates, in order:
 """
 from __future__ import annotations
 
-from _workflow import execute_scored, planned_prediction
+from _workflow import scripted_payload, execute_scored, planned_prediction
 
 import json
 import os
@@ -103,7 +103,7 @@ class StubProvider(WorldModelProvider):
     def predict(self, request, timeout_s=None):
         self.requests.append(request)
         sid = (request.get("candidate") or {}).get("strategy_id")
-        return {"payload": self.payloads.get(sid),
+        return {"payload": scripted_payload(request, lambda item: self.payloads.get((item.get("candidate") or {}).get("strategy_id"))),
                 "usage": {"prompt_tokens": 100, "completion_tokens": 50},
                 "error": None, "latency_s": 0.02}
 
@@ -143,9 +143,9 @@ def _http_stub(payloads):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")
             seen.append(body)
-            sid = (json.loads(body["messages"][1]["content"])
-                   .get("candidate") or {}).get("strategy_id")
-            content = json.dumps(payloads.get(sid))
+            request = json.loads(body["messages"][1]["content"])
+            content = json.dumps(scripted_payload(request,
+                lambda item: payloads.get((item.get("candidate") or {}).get("strategy_id"))))
             data = json.dumps({
                 "choices": [{"message": {"content": content}}],
                 "usage": {"prompt_tokens": 100,
@@ -380,12 +380,12 @@ def main() -> int:
         user = json.loads(seen[0]["messages"][1]["content"])
         print(f"HTTP model             : {seen[0]['model']}")
         print(f"system prompt selects  : "
-              f"{'wm-so/1' in system}")
+              f"{user['prediction_protocol'] in system}")
         print(f"user request protocol  : {user['prediction_protocol']}")
         print(f"prediction over HTTP   : status={p.status}, "
               f"G={p.benefit.value}")
-        assert "wm-so/1" in system
-        assert user["prediction_protocol"] == "wm-so/1"
+        assert user["prediction_protocol"] in system
+        assert user["prediction_protocol"] in ("wm-so/1", "wm-so-joint/1")
         assert p.status == "valid"
     finally:
         server.shutdown()

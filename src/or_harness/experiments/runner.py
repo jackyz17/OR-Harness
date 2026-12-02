@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from or_harness.api import ORHarness
+from or_harness.experiments import scripted_prediction_payload
 from or_harness.core.schema import COST_DIMENSIONS
 from or_harness.world_model.provider import WorldModelProvider
 
@@ -40,11 +41,13 @@ class SimulationDecisionProvider(WorldModelProvider):
     name = "synthetic-memory-ablation"
 
     def predict(self, request, timeout_s=None):
-        return {"payload": {"benefit": {
+        return {"payload": scripted_prediction_payload(request, self._payload), "usage": None, "latency_s": 0}
+
+    def _payload(self, request):
+        return {"benefit": {
             **{k: request["benefit_convention"][k] for k in ("kind", "metric", "unit")},
             "value": 0.8, "baseline": {"kind": "unknown", "note": "Synthetic plumbing forecast."}},
-            "capability_gain": {"decision": 0, "basis": ["This memory ablation collects execution facts."]}},
-            "usage": None, "latency_s": 0}
+            "capability_gain": {"decision": 0, "basis": ["This memory ablation collects execution facts."]}}
 
 
 def _execute_planned(harness, task, strategy_id, script, workdir):

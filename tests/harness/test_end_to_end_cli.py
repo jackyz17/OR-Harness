@@ -70,9 +70,11 @@ class TestEndToEndCLI(HarnessTestCase):
         import importlib.util
         spec=importlib.util.spec_from_file_location('unified_solving',REPO/'references/examples/unified_solving.py')
         example=importlib.util.module_from_spec(spec);spec.loader.exec_module(example)
-        for mode,calls in [('single',2),('multi',4)]:
+        for mode,calls in [('single',2),('multi',2)]:
             with self.subTest(mode=mode):
-                result=example.run(mode,Path(self.home)/mode)
+                from unittest.mock import patch
+                with patch.dict(os.environ, {'OR_HARNESS_WM_PREDICTION_MODE':'joint'}):
+                    result=example.run(mode,Path(self.home)/mode)
                 self.assertEqual(result['provider_calls'],calls)
                 for decision in result['decisions']:
                     self.assertIsNotNone(decision['selected_score']['utility'])

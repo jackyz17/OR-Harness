@@ -1,6 +1,7 @@
 """Joint WM identity, atomic failures, real-call accounting and selection."""
 import copy
 import json
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -56,7 +57,7 @@ class TestBuild73Joint(HarnessTestCase):
         return self.h.plan_next(self.task, "E", candidates=self.candidates, limits=limits)
 
     def test_multi_candidate_one_call_unique_predictions_one_receipt(self):
-        plan = self.plan()
+        plan = self.plan(max_model_calls=1)
         self.assertEqual(plan["model_calls_made"], 1)
         self.assertEqual(len(self.provider.requests), 1)
         self.assertEqual(plan["prediction_protocol_version"], JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION)
@@ -143,6 +144,23 @@ class TestBuild73Joint(HarnessTestCase):
         self.assertEqual(self.plan(max_model_calls=0)["model_calls_made"], 0)
         self.assertEqual(len(self.provider.requests), 1)
 
+    def test_partial_usage_across_calls_remains_a_lower_bound(self):
+        original = self.provider.predict
+        def partial(request, timeout_s=None):
+            response = original(request, timeout_s)
+            if len(self.provider.requests) == 2:
+                response["usage"] = None
+            return response
+        self.provider.predict = partial
+        with patch.dict("os.environ", {"OR_HARNESS_WM_PREDICTION_MODE": "independent"}):
+            plan = self.plan()
+        self.assertEqual(plan["planning_cost"]["cost"]["llm_tokens"], 300)
+        ledger = self.h.budget.consumption("joint", "E")
+        self.assertEqual(ledger["total_cost"]["llm_tokens"], 300)
+        self.assertIn("llm_tokens", ledger["unknown_dims"])
+        self.assertEqual(self.h.budget.view("joint", "E", budget={"llm_tokens": 250})["status"], "exceeded")
+        self.assertEqual(self.h.budget.view("joint", "E", budget={"llm_tokens": 400})["status"], "unconfirmed")
+
     def test_explicit_independent_and_complete_budgeted_fallback(self):
         with patch.dict("os.environ", {"OR_HARNESS_WM_PREDICTION_MODE": "independent"}):
             plan = self.plan()
@@ -165,6 +183,7 @@ class TestBuild73Joint(HarnessTestCase):
         self.assertEqual(plan["model_calls_made"], 1)
 
     def test_execute_selected_prediction_and_unselected_stays_unobserved(self):
+        from or_harness.world_model.contracts import COST_CANDIDATE_SCOPE
         plan = self.plan()
         selected = self.h.get_strategy_outcome_prediction(plan["selected_prediction_id"])
         workspace = Path(self.home) / "solve"
@@ -176,10 +195,80 @@ class TestBuild73Joint(HarnessTestCase):
                                 code_path=str(script), workspace=str(workspace), episode_id="E")
         self.assertEqual(record.strategy_id, selected.candidate.strategy_id)
         self.h.record(record)
-        self.h.report_action("finish_task", self.task, "E")
+        decision = self.h.actions.get(plan["decision_action_id"])
+        execution = self.h.actions.get(record.action_id)
+        end = time.time()
+        self.h.report_action("finish_task", self.task, "E", started_at=end, ended_at=end, host_usage={
+            "schema": "or-host-usage/1", "host": "test-host", "model": "scripted-host",
+            "scope": COST_CANDIDATE_SCOPE, "report_id": "joint-c-window",
+            "window": {"started_at": decision.ended_at, "ended_at": end,
+                       "complete": True, "end_event": "finish_task"},
+            "call_details": [{"id": "model-work", "kind": "model", "started_at": decision.ended_at + .0001,
+                "ended_at": decision.ended_at + .0002, "prompt_tokens": 10, "completion_tokens": 11},
+                {"id": "execute-work", "kind": "tool", "started_at": execution.started_at, "ended_at": execution.ended_at}],
+            "call_details_complete": ["tool_calls", "llm_tokens", "output_tokens"],
+            "provenance": {d: "provider_usage" for d in ("tool_calls", "llm_tokens", "output_tokens")},
+            "measured": ["tool_calls", "llm_tokens", "output_tokens"]})
         result = self.h.close_episode("joint", "E")
         for row in result["evaluations"]:
             if row["prediction_id"] != selected.prediction_id:
                 self.assertNotEqual(row["state"], "evaluated")
+        selected_evaluation = next(row for row in result["evaluations"] if row["prediction_id"] == selected.prediction_id)
+        observed = selected_evaluation["cost"]["observed_fact"]
+        self.assertEqual(observed["values"]["output_tokens"], 11)  # excludes shared planning's 50
+        self.assertGreaterEqual(observed["window"]["anchor"], decision.ended_at)
         self.assertEqual(self.h.get_strategy_outcome_prediction(selected.prediction_id).trace.model_info[
             "decision_action_id"], plan["decision_action_id"])
+
+    def test_positive_unselected_hplus_stays_unobserved_and_failed_positive_schedules(self):
+        from or_harness.world_model.hplus import jobs
+        def positive(rows):
+            for row in (rows[0], rows[-1]):
+                row["capability_gain"] = {"decision": 1, "claim": "test a reusable mechanism"}
+        self.provider.mutate = positive
+        plan = self.plan()
+        workspace = Path(self.home) / "failed"
+        workspace.mkdir()
+        script = workspace / "solve.py"
+        script.write_text("raise RuntimeError('scripted technical failure')\n")
+        record = self.h.execute(self.task, prediction_id=plan["selected_prediction_id"],
+                                code_path=str(script), workspace=str(workspace), episode_id="E")
+        self.h.record(record)
+        closed = self.h.close_episode("joint", "E", terminal_state="failed")
+        pending = [job for job in jobs(self.h) if job["state"] == "pending"]
+        self.assertEqual([job["prediction_id"] for job in pending], [plan["selected_prediction_id"]])
+        self.assertIn(plan["candidates"][0]["prediction_id"], closed["induction_schedule"]["unobserved_prediction_ids"])
+
+    def test_cli_joint_http_wire_and_prompt(self):
+        import contextlib
+        import io
+        from or_harness.cli import main
+        seen = []
+        def response(http_request, timeout=None):
+            body = json.loads(http_request.data)
+            request = json.loads(body["messages"][1]["content"])
+            seen.append((body, request))
+            result = self.provider.predict(request)
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(result["payload"])},
+                "finish_reason": "stop"}], "usage": result["usage"]}).encode())
+        out = io.StringIO()
+        with patch("urllib.request.urlopen", side_effect=response), patch.dict("os.environ", {"OR_WM_API_KEY": "test-key"}), contextlib.redirect_stdout(out):
+            code = main(["--home", str(Path(self.home) / "cli-home"), "--world-model", "https://scripted.invalid/v1::fixture",
+                "plan-next", "--task", json.dumps(self.task), "--episode", "CLI",
+                "--candidates", json.dumps(self.candidates)])
+        self.assertEqual(code, 0)
+        self.assertIsNotNone(json.loads(out.getvalue())["result"]["selected_prediction_id"])
+        self.assertEqual(len(seen), 1)
+        body, request = seen[0]
+        self.assertEqual(request["prediction_protocol"], JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION)
+        self.assertIn("JOINT COMPARISON", body["messages"][0]["content"])
+        self.assertNotIn("request_size", request)
+        self.assertNotIn("request_diagnostics", request)
+
+    def test_builtin_synthetic_provider_supports_joint_without_extra_usage(self):
+        from or_harness.experiments.runner import SimulationDecisionProvider
+        self.h.strategy_predictions.provider = SimulationDecisionProvider()
+        plan = self.plan()
+        self.assertIsNotNone(plan["selected_prediction_id"])
+        self.assertEqual(plan["model_calls_made"], 1)
+        self.assertNotIn("llm_tokens", plan["planning_cost"]["cost"])

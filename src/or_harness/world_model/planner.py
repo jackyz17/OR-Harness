@@ -33,7 +33,7 @@ class PlanLimits:
     verbatim into every plan for later sensitivity analysis and ablation).
 
     ``max_model_calls`` caps the number of world-model invocations of the
-    whole decision (one prediction per retained candidate). ``time_budget_s`` caps the
+    whole decision (one joint call normally, one per candidate in independent mode). ``time_budget_s`` caps the
     wall-clock of the evaluation phase. alpha/beta/gamma and cost_weights
     are the evaluation yardstick for THIS comparison — configurable, never
     re-tuned here, and always echoed into the plan record."""

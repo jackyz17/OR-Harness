@@ -80,6 +80,14 @@ class TestAttemptChanges(HarnessTestCase):
         changes = local_attempt_changes(self.h, self.context, self.views)
         self.assertEqual([g["executions_in_time_order"] for g in changes["groups"]], [["ex1", "ex2"]])
 
+    def test_legacy_labels_do_not_become_faithful_g_or_current_r(self):
+        self.pairs[0]["benefit"] = {"metric": "old_acceptance", "observed": 1, "observation_rule_version": "old"}
+        self.pairs[0]["risk_actual"] = [{"event": "implementation_failure", "label": 1,
+                                        "observation_rule_version": "legacy/event-classification"}]
+        result = local_attempt_changes(self.h, self.context, self.views)["groups"][0]["observed_results"][0]
+        self.assertIsNone(result["faithful_g_observed"])
+        self.assertEqual(result["technical_events"], [])
+
     def test_joint_view_is_request_only_and_feature_can_be_disabled(self):
         before = json.dumps(self.context.to_dict(), sort_keys=True)
         writes = self.h.store.conn.total_changes

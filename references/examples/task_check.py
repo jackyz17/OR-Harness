@@ -38,7 +38,7 @@ declared scope).
 """
 from __future__ import annotations
 
-from _workflow import bind_legacy, import_legacy_execution, planned_prediction
+from _workflow import scripted_payload, bind_legacy, import_legacy_execution, planned_prediction
 
 import json
 import sys
@@ -95,7 +95,7 @@ class StubProvider(WorldModelProvider):
         self.payload = payload
 
     def predict(self, request, timeout_s=None):
-        return {"payload": self.payload,
+        return {"payload": scripted_payload(request, lambda item: self.payload),
                 "usage": {"prompt_tokens": 100, "completion_tokens": 50},
                 "error": None, "latency_s": 0.02}
 

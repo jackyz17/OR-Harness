@@ -5,6 +5,7 @@ current execution calls the public planner and executor. Normal agents configure
 their own provider. Legacy binding samples below model imported historical data.
 """
 from or_harness.world_model.provider import WorldModelProvider
+from or_harness.experiments import scripted_prediction_payload as scripted_payload
 
 LEGACY_CONVENTION={'kind':'solution_quality','metric':'normalized_objective_gap','unit':'1-gap'}
 
@@ -12,9 +13,9 @@ LEGACY_CONVENTION={'kind':'solution_quality','metric':'normalized_objective_gap'
 class ExampleProvider(WorldModelProvider):
     name='explicit-example-substitute'
     def predict(self,request,timeout_s=None):
-        return {'payload':{'benefit':{**{k:request['benefit_convention'][k] for k in ('kind','metric','unit')},
+        return {'payload':scripted_payload(request, lambda item: {'benefit':{**{k:item['benefit_convention'][k] for k in ('kind','metric','unit')},
             'value':.8,'baseline':{'kind':'unknown','note':'A scripted example forecast.'}},
-            'capability_gain':{'decision':0,'basis':['This fixture is not a learning recommendation.']}},
+            'capability_gain':{'decision':0,'basis':['This fixture is not a learning recommendation.']}}),
             'usage':None,'latency_s':0}
 
 
