@@ -1,6 +1,8 @@
 """Immutable local attempt artifacts, outside SQLite JSON payloads."""
 import hashlib
+import os
 from pathlib import Path
+import uuid
 
 from or_harness.core.storage import StorageError
 
@@ -12,12 +14,22 @@ def capture(home, data, *, kind, source):
     relative = Path("artifacts") / version[:2] / version
     target = Path(home) / relative
     target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{version}.{uuid.uuid4().hex}.tmp")
+    created = False
     try:
-        with target.open("xb") as output:
+        with temporary.open("xb") as output:
+            created = True
             output.write(data)
-    except FileExistsError:
-        if hashlib.sha256(target.read_bytes()).hexdigest() != version:
-            raise StorageError(f"immutable artifact integrity failure: {relative}")
+        try:
+            # Publish only closed, complete content. link() never replaces
+            # an existing target; concurrent identical writers can reuse it.
+            os.link(temporary, target)
+        except FileExistsError:
+            if hashlib.sha256(target.read_bytes()).hexdigest() != version:
+                raise StorageError(f"immutable artifact integrity failure: {relative}")
+    finally:
+        if created:
+            temporary.unlink(missing_ok=True)
     return {"path": relative.as_posix(), "sha256": version, "bytes": len(data),
             "kind": kind, "source": source}
 
