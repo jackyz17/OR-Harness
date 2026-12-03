@@ -34,6 +34,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Sequence
@@ -61,6 +62,7 @@ from or_harness.world_model.contracts import (
     ExpectedCost,
     INTERVAL_KINDS,
     PredictionTrace,
+    parse_cost_basis,
     normalize_text_list,
     R_AGGREGATION_NOTE,
     R_EVENT_DEFINITIONS,
@@ -196,8 +198,8 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "2. You predict WHAT WOULD HAPPEN IF the candidate runs. You have NOT "
     "run it. Do NOT solve the problem: no objective value, no solution, no "
     "decision values anywhere in your output.\n"
-    "3. Prediction fields are OPTIONAL except capability_gain.decision, "
-    "which must follow the binary H+ rules below. If you lack evidence for "
+    "3. Prediction fields are OPTIONAL except capability_gain.decision "
+    "(binary H+ rules below) and cost_basis for any predicted cost dimensions. If you lack evidence for "
     "an optional field, OMIT it entirely — never write null, \"unknown\", -1 or a guess as a "
     "placeholder. An omitted field is an honest unknown.\n"
     "4. All numbers must be valid JSON numbers (not strings, never NaN or "
@@ -290,80 +292,102 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "and do not present a narrow probability range as if it bounded one "
     "run. Reporting an interval without a kind leaves the semantics "
     "unstated, and the framework will say so.\n"
-    "- cost: object of the FOUR active candidate-window resource dimensions "
-    "you have evidence for, each a non-negative number: "
-    "{remaining_latency_s, output_tokens, tool_calls, retries}. Include ONLY "
-    "dimensions you actually predict; an omitted dimension is unknown, never "
-    "zero. output_tokens may also be null for unknown; put its reason in "
-    "unsupported_fields, outside cost.\n"
-    "  COST SCOPE: all candidates share completion of THIS planning decision "
-    "as the anchor. Predict ONLY the implementation of THIS candidate, "
-    "through its necessary checks, repair, completion or abandonment, stopping "
-    "at the next planning decision's start or actual task termination. "
-    "Do not predict future independent candidates or their planning costs. "
-    "Exclude the current planning call and post-task induction/publication.\n"
+    "- cost: object of the FOUR active candidate-window resource dimensions you "
+    "have evidence for, each a non-negative number: {remaining_latency_s, "
+    "output_tokens, tool_calls, retries}. Include ONLY dimensions you actually "
+    "predict; an omitted dimension is unknown, never zero. output_tokens may also "
+    "be null for unknown; put its reason in unsupported_fields, outside cost.\n"
+    "  COST SCOPE: all candidates share completion of THIS planning decision as the "
+    "anchor. Predict ONLY the implementation of THIS candidate, through its "
+    "necessary checks, repair, completion or abandonment, stopping at the next "
+    "planning decision's start or actual task termination. Do not predict future "
+    "independent candidates or their planning costs. Exclude the current planning "
+    "call and post-task induction/publication.\n"
     "  COST TARGET: for each dimension predict its conditional EXPECTED actual "
     "consumption if this candidate is selected under the current task, artifacts "
-    "and Agent/Harness capabilities. Average over plausible normal completion, "
-    "local repair and early abandonment within this window, not just a clean "
-    "successful run or a typical/median case. Include necessary validation and "
-    "the expected resource burden of correction; do not assume that every "
-    "possible defect occurs, or charge work after a new decision.\n"
+    "and Agent/Harness capabilities, over the execution paths within this window, "
+    "not only a clean success, typical value or median.\n"
     "    * `remaining_latency_s` is the wall-clock span of this candidate "
-    "implementation, including modelling, solving, checks, repairs and "
-    "failure analysis before the next plan;\n"
-    "    * `output_tokens` counts generated tokens of the solving Agent and "
-    "any independent WM calls within this implementation window. Exclude "
-    "all current/next plan-next generation and input tokens. Raw usage/budget "
+    "implementation, including modelling, solving, checks, repairs and failure "
+    "analysis before the next plan;\n"
+    "    * `output_tokens` counts generated tokens of the solving Agent and any "
+    "independent WM calls within this implementation window. Exclude all "
+    "current/next plan-next generation and input tokens. Raw usage/budget "
     "`llm_tokens` is input plus output, not output_tokens;\n"
-    "    * `tool_calls` counts solving-Agent tool invocations started within "
-    "this implementation window. Exclude the current and next plan-next; "
-    "do not count their internal functions or model calls;\n"
-    "    * `retries` is the expected count of distinct corrective/retry rounds "
-    "STARTED within THIS candidate implementation, not later independent candidates. "
-    "Initial implementation is not a retry, and a candidate proposed after a "
-    "failure is still that new candidate's first implementation. Count actual substantive repair/reimplementation "
-    "after a defect, failed execute or failed acceptance, including environment/framework "
-    "rework. Do not count ordinary API probes, planned algorithm substeps, successful "
-    "checks, duplicate logs, individual edits within one round, or errors without started "
-    "correction. Failure, local repair and formal resubmission in one continuous round "
-    "count once. Use candidate complexity, API and variable-domain compatibility, reusable "
-    "code, known conditions, related failure/repair facts, this Agent's implementation "
-    "experience and foreseeable diagnostics/rework. Use a nonnegative expected count, "
-    "including fractions or zero, or omit when unknown; no fixed 0.1 default, floor or "
-    "solver-specific preset. Formal execution retry limits remain separate.\n"
-    "  COST REASONING: derive each dimension from the work this candidate "
-    "actually requires. Identify normal modelling, coding, solving and "
-    "verification work; extra work caused by its specific constraints, "
-    "algorithm or interface; work saved by genuinely reusable artifacts; "
-    "and expected additional correction work. Consider wall-clock waiting "
-    "and solver effort for latency, generation effort for output tokens, "
-    "actual invocations for tool calls, and the likelihood and number of "
-    "started corrective rounds for retries. Distinct dimensions need not "
-    "move together. Estimate both the chance of correction and the workload "
-    "if it occurs, grounded in current implementation obstacles and recorded "
-    "Agent experience; an R event probability alone is not a retry count, "
-    "and a failure can end the candidate without a correction. Account for "
-    "the shorter work of plausible early abandonment rather than assuming "
-    "full completion plus all possible repair costs.\n"
-    "  When multiple candidates are supplied, compare their concrete work "
-    "requirements and reuse opportunities; otherwise assess this candidate "
-    "on its own merits. Shared task context or a shared historical reference "
-    "does not establish equal cost. Allow equal estimates when the evidence "
-    "supports equal work or cannot distinguish it; do not fabricate "
-    "differences, extra precision, or solver-specific premiums. This is "
-    "a reasoning procedure, not new output fields or an extra solve.\n"
-    "  DO NOT predict `latency_s` or `solver_runtime_s`: they are "
-    "EXECUTION OBSERVATIONS (one attempt's sandbox wall-clock and the "
-    "solver's inner runtime), not candidate-window costs. They are never "
-    "renamed into `remaining_latency_s`, never added to it, and a new "
-    "prediction containing either is rejected as a contract error. Historical "
-    "observations of them remain visible only as execution diagnostics. "
-    "Do not mix scopes. When a number does NOT measure the whole candidate implementation "
-    "window, state which scope it measures in `unsupported_fields` — NEVER add "
-    "a justification inside `cost`. The `cost` object must contain ONLY the "
-    "four numeric dimension keys listed above: a key such as `basis` or "
-    "`notes` is NOT a dimension and invalidates the WHOLE prediction.\n"
+    "    * `tool_calls` counts solving-Agent tool invocations started within this "
+    "implementation window. Exclude the current and next plan-next; do not count "
+    "their internal functions or model calls;\n"
+    "    * `retries` is the expected count of distinct substantive "
+    "corrective/reimplementation rounds STARTED within this candidate after a "
+    "defect, failed execution or failed acceptance, including environment/framework "
+    "rework. Initial implementation and later independent candidates are not "
+    "retries. Ordinary API probes, planned substeps, successful checks, duplicate "
+    "logs, edits within one round and errors without started correction do not "
+    "count. Failure, local repair and formal resubmission in one continuous round "
+    "count once. Fractions and zero are allowed; omit when unknown. Formal "
+    "execution retry limits remain separate.\n"
+    "  COST REASONING (four steps, all within COST SCOPE):\n"
+    "  1. Reconstruct remaining work. Predict the current solving Agent's actual "
+    "work under these Harness conditions, not mathematical difficulty or the "
+    "solver's computation alone. Start at planning completion: identify "
+    "candidate-specific analysis/modelling, code generation, data handling, tool interaction, "
+    "execution, result inspection and necessary validation. Exclude work already "
+    "done; credit only genuinely reusable artifacts, code or knowledge. Identify "
+    "work added by this method's algorithm, constraints, data, interfaces and "
+    "verification requirements. Organize by actual needs, not a fixed phase "
+    "template. A simple problem or fast solver need not imply low Agent cost.\n"
+    "  2. Quantify that work. Turn analysis, thinking, coding and other generation "
+    "into output tokens; generation time, tool execution, waiting and other work "
+    "into remaining latency; required invocations into tool calls; substantive "
+    "correction into started retry rounds. Do not stop at labels such as 'write "
+    "code' or 'verify': estimate the resource amounts. Prefer same-scope observed "
+    "`cost_evidence.cases`, checking method steps, interface, structure, conditions "
+    "and reuse for comparability. Map shared, added and saved work to each "
+    "dimension's actual cost, not its old forecast. If strict cases are "
+    "weak/absent, use supported broader history and global statistics with their "
+    "limitations. With no usable history, estimate from current work and uncertain "
+    "conditions, explicitly stating the limitation; invent no historical facts. "
+    "Missing historical dimensions are unknown, never zero.\n"
+    "  3. Consider meaningful branches. From concrete implementation obstacles, "
+    "checks and historical execution facts, assess normal completion, local "
+    "correction, greater rework or early abandonment/next planning as applicable. "
+    "Estimate their relative likelihoods and four-dimensional resource burdens to "
+    "form a conditional expectation; neither every branch nor a full probability "
+    "table is required. R event probability is not retries: a defect may trigger no "
+    "correction and end the candidate early. Historical totals already include "
+    "their checks and actual corrections; adjust only differences in workload, "
+    "never add a full implementation or rework cost again. Do not assume all "
+    "defects occur or charge work after the next plan.\n"
+    "  4. Check and compare. Check the expected amounts against comparable "
+    "historical actuals, supplied local numerical anchors and "
+    "`cost_evidence.global_cost` (support, n/p50/p90 and errors where available). "
+    "P50, quantile midpoints and averaged quantiles are not expectations; include "
+    "costly plausible paths. Explain material departures by supported work "
+    "differences. Persistent underprediction calls for checking omitted Agent "
+    "thinking, tool interaction, validation or correction, not uniform inflation. "
+    "For multiple candidates, compare concrete work and its resource consequences, "
+    "not solver names, mathematical complexity or strategy labels; allow equal "
+    "costs when supported or indistinguishable. The four dimensions need not move "
+    "together. No fixed solver coefficient, retry prior, cost floor or uniform "
+    "multiplier.\n"
+    "  DO NOT predict `latency_s` or `solver_runtime_s`: they are EXECUTION "
+    "OBSERVATIONS (one attempt's sandbox wall-clock and the solver's inner "
+    "runtime), not candidate-window costs. They are never renamed into "
+    "`remaining_latency_s`, never added to it, and a new prediction containing "
+    "either is rejected as a contract error. Historical observations remain "
+    "execution diagnostics. Do not mix scopes. Put unsupported scope explanations "
+    "in `unsupported_fields`. The `cost` object accepts ONLY the four numeric "
+    "dimension keys above; `basis` or `notes` inside it invalidates the prediction.\n"
+    "- cost_basis: separate object mapping each actually predicted cost dimension "
+    "to 1-2 concise sentences explaining its number: main work sources, current "
+    "conditions or observed references used, and how shared/added/saved work or "
+    "execution branches affect the estimate. Cite used historical cases/statistics "
+    "by their visible identifiers or material paths as `[ref:<id or path>]`; cite "
+    "only material supplied for THIS candidate. Without history, state the "
+    "current-work basis and uncertain conditions; no invented citation is required. Explain "
+    "resource amounts, not just complexity or definitions. No full chain of "
+    "thought, stage-cost table or execution trajectory. This annotation never "
+    "changes numeric cost or utility.\n"
     "- risk: object {\"events\": [{\"event\": a short name of the risk "
     "EVENT, \"probability\": number in [0,1] or omitted when you have no "
     "basis, \"severity\": number or omitted, \"severity_unit\": text, "
@@ -594,37 +618,6 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "outcome was historically BETTER than predicted (this model "
     "under-predicts benefit); NEGATIVE means it over-predicts. Neither sign "
     "is an instruction to change this candidate's G.\n"
-    "  * For C, use `cost_evidence.cases` as numerical references to actual "
-    "costs in the SAME candidate implementation scope, not one sandbox "
-    "attempt. Prefer genuinely comparable strict cases, checking their "
-    "method steps, solver/interface, structure, known differences and "
-    "reusable artifacts against THIS candidate. Use broader references "
-    "with their stated differences when strict evidence is weak or absent. "
-    "Read observed cost, not the old predicted number, as the reference. "
-    "A missing dimension is unknown, never zero.\n"
-    "  * Transfer the historical work, not just its number: for each "
-    "dimension, identify which work is shared, which work is added or "
-    "saved, and how the expected correction burden differs. Historical "
-    "totals already contain the work, checks and actual corrections of "
-    "that case; estimate only differences in those burdens rather than "
-    "adding the whole implementation or repair cost again. An expensive "
-    "case is not automatically comparable and a cheap successful case "
-    "does not represent all plausible outcomes. If there is no suitable "
-    "local reference, reason from current work and use supported broader "
-    "or global evidence as a weaker reference.\n"
-    "  * `cost_evidence.global_cost` supplies pre-decision n/p50/p90 and "
-    "historical error information where available. Use these as a "
-    "reasonableness check, not a compulsory anchor, floor or multiplier. "
-    "Persistent underprediction is evidence to re-examine omitted work, "
-    "especially checking and expected correction, rather than ignore "
-    "the observed costs or blindly inflate every estimate. For comparable "
-    "cases, contrast historical predicted and actual values where "
-    "available; do not reproduce a previously underestimated forecast "
-    "without a candidate-specific reason. P50 describes a median, not "
-    "the expected cost; consider costly plausible outcomes even when "
-    "most cases are cheap. Judge deviations by evidence about the "
-    "candidate, not by a fixed ratio to a global statistic. No solving "
-    "phase classification is used.\n"
     "  * `basis: insufficient_evidence` means too few independent episodes "
     "to say anything: do NOT treat such a group as calibration.\n"
     "  * these are measured PAST errors, not a promise about this "
@@ -891,9 +884,13 @@ def build_strategy_outcome_request(
         # close-out; this block only FIXES the definition.
         "cost_scope": copy.deepcopy(COST_SCOPE_CONVENTION),
         "output_contract": {
-            "allowed_fields": ["benefit", "cost", "risk", "uncertainty",
+            "allowed_fields": ["benefit", "cost", "cost_basis", "risk", "uncertainty",
                                "capability_gain", "evidence_basis",
                                "unsupported_fields"],
+            "cost_basis": {"keys": list(PREDICTED_COST_DIMENSIONS),
+                           "values": "1-2 concise sentences for each predicted dimension",
+                           "references": "[ref:<visible id or material path>]",
+                           "on_error": "diagnostic only; numeric predictions remain usable"},
             "fixed_by_framework": ["task", "candidate", "scope", "anchor",
                                    "evidence sources", "benefit convention"],
             "note": ("the model fills prediction content only; it may not "
@@ -939,11 +936,8 @@ def build_strategy_outcome_request(
     if "numerical_anchor_aux" in (view.get("cost_evidence") or {}):
         request["experimental_features"] = {"numerical_anchors": "wm-numerical-anchors/1"}
         request["numerical_anchor_guidance"] = (
-            "Anchor expected C in observed comparable work, then assess added/saved steps and "
-            "plausible low/typical/high work scenarios with their relative likelihood. Output only "
-            "the existing four-dimensional expected cost: P50, range midpoints and averaged "
-            "quantiles are not expectations. Historical totals already include repairs; high R "
-            "does not mechanically increase C. R intervals describe uncertainty in the same "
+            "For C, apply COST REASONING to the supplied numerical anchors and cite used "
+            "material in cost_basis. R intervals describe uncertainty in the same "
             "historical counts, not extra independent evidence, a single-run range or a candidate "
             "guarantee. Use mechanism-supported adjustments without fixed probability shifts.")
     if finalize:
@@ -972,7 +966,7 @@ JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "insufficient discriminating evidence may tie. Keep the existing "
     "faithful G, expected candidate-window C, technical-event R and binary "
     "H+ definitions; impose no fixed correlation between signals. Use "
-    "existing basis/notes for decisive reasoning, without full trajectories "
+    "cost_basis for C and existing basis/notes for other signals, without full trajectories "
     "or pairwise matrices.\n"
     + STRATEGY_OUTCOME_SYSTEM_PROMPT.replace("under the wm-so/1", "under the wm-so-joint/1")
       .replace("and ONE candidate strategy", "and a set of candidate strategies")
@@ -1379,6 +1373,11 @@ def parse_strategy_outcome_payload(
             unsupported["cost"] = ("no recognized cost dimension was "
                                    "predicted")
 
+    # An explanatory annotation cannot invalidate numerical G/C/R/H+.
+    cost_basis, basis_diagnostics = parse_cost_basis(
+        payload.get("cost_basis"),
+        predicted_dimensions=cost.measured if cost is not None else [])
+
     # -- risk ---------------------------------------------------------------
     risk: Optional[RiskStatement] = None
     raw_risk = payload.get("risk")
@@ -1615,11 +1614,14 @@ def parse_strategy_outcome_payload(
                           or getattr(context, "task_digest", "") or ""),
         prediction_version=STRATEGY_OUTCOME_PROTOCOL_VERSION,
         evidence_basis=evidence_basis,
+        cost_basis=cost_basis,
         unsupported_fields=unsupported,
         comparable=False,
         not_comparable_reasons=["the candidate has not been executed: no "
                                 "real window exists to score against"],
     )
+    if basis_diagnostics:
+        trace.model_info["cost_basis_diagnostics"] = basis_diagnostics
     from or_harness.world_model.contracts import R_CONVENTION
     trace.model_info["risk_convention"] = copy.deepcopy(R_CONVENTION)
     from or_harness.world_model.hplus import signal_from_payload
@@ -1685,6 +1687,50 @@ def parse_strategy_outcome_payload(
             prediction.notes.extend(f"validation: {p}"
                                     for p in contract_problems)
     return prediction
+
+
+def _cost_basis_reference_diagnostics(basis, request, candidate_id):
+    """Check citation existence in sent candidate material, never its truth.
+
+    Request-local joint references are expanded only when reachable from this
+    candidate's overlay. No history query, extra model call or context feedback.
+    """
+    material = request.get("prediction_context") or {}
+    if request.get(PROTOCOL_REQUEST_KEY) == JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION:
+        row = next(row for row in request["candidates"] if row["candidate_id"] == candidate_id)
+        material = {**material, **row["prediction_context"]}
+    table = request.get("shared_history") or {}
+    visible = set()
+
+    def visit(value, path=""):
+        if value is None:
+            return
+        if path:
+            visible.update((path, "prediction_context." + path))
+        if isinstance(value, dict):
+            ref = value.get("history_ref")
+            if isinstance(ref, str) and ref in table:
+                visible.add(ref)
+                visit(table[ref]["value"], path)
+            for key, item in value.items():
+                if (key.endswith(("_id", "_ref")) or key == "identity") and isinstance(item, str):
+                    if key != "history_ref":
+                        visible.add(item)
+                elif key.endswith(("_ids", "_refs")) and isinstance(item, list):
+                    visible.update(x for x in item if isinstance(x, str))
+                visit(item, f"{path}.{key}" if path else key)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                visit(item, f"{path}[{index}]")
+
+    visit(material)
+    diagnostics = []
+    for dim, text in basis.items():
+        for ref in dict.fromkeys(x.strip() for x in re.findall(r"\[ref:([^\]\n]*)\]", text)):
+            if ref not in visible:
+                diagnostics.append({"code": "unavailable_reference", "field": f"cost_basis.{dim}",
+                                    "reference": ref, "detail": "not in this candidate's sent material"})
+    return diagnostics
 
 
 def _is_capability_gain_problem(problem: str) -> bool:
@@ -2122,6 +2168,12 @@ class StrategyOutcomeService:
         refs = {row.get("identity"): row.get("value_ref") for row in header.get("evidence_versions", [])}
         projection = candidate_request_projection(request, info.get("candidate_id"))
         sent = projection.get("prediction_context") or {}
+        if prediction.trace.cost_basis:
+            diagnostics = _cost_basis_reference_diagnostics(
+                prediction.trace.cost_basis, request, info.get("candidate_id"))
+            if diagnostics:
+                saved = info.setdefault("cost_basis_diagnostics", [])
+                saved.extend(item for item in diagnostics if item not in saved)
         sent_history = sent.get("history_retrieval") or {}
         # The frozen context's history_retrieval.config is authoritative.
         # Its provider view is flat: copy the configuration ACTUALLY SENT,

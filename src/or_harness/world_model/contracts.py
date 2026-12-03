@@ -481,6 +481,38 @@ class EvidenceRef:
                    note=(str(data["note"]) if data.get("note") else None))
 
 
+def parse_cost_basis(data: Any, *, predicted_dimensions=None
+                     ) -> Tuple[Dict[str, str], List[Dict[str, str]]]:
+    """Read explanatory C annotations without invalidating numeric signals.
+
+    ``None`` for predicted_dimensions means an archived trace is being read;
+    it must not acquire new missing-basis requirements retroactively.
+    """
+    basis: Dict[str, str] = {}
+    diagnostics: List[Dict[str, str]] = []
+    if data is not None and not isinstance(data, dict):
+        diagnostics.append({"code": "invalid_object", "field": "cost_basis",
+                            "detail": "expected an object of dimension -> nonempty text"})
+    elif isinstance(data, dict):
+        for dim, text in data.items():
+            if dim not in PREDICTED_COST_DIMENSIONS:
+                diagnostics.append({"code": "unknown_dimension", "field": f"cost_basis.{dim}"})
+            elif not isinstance(text, str) or not text.strip():
+                diagnostics.append({"code": "invalid_text", "field": f"cost_basis.{dim}",
+                                    "detail": "expected nonempty text"})
+            else:
+                basis[dim] = text.strip()
+    if predicted_dimensions is not None:
+        predicted = set(predicted_dimensions)
+        diagnosed = {item["field"] for item in diagnostics}
+        for dim in PREDICTED_COST_DIMENSIONS:
+            if dim in predicted and dim not in basis and f"cost_basis.{dim}" not in diagnosed:
+                diagnostics.append({"code": "missing", "field": f"cost_basis.{dim}"})
+            elif dim in basis and dim not in predicted:
+                diagnostics.append({"code": "unpredicted_dimension", "field": f"cost_basis.{dim}"})
+    return basis, diagnostics
+
+
 @dataclass
 class PredictionTrace:
     """The traceability block shared by both prediction modules.
@@ -517,9 +549,12 @@ class PredictionTrace:
     #: comparable, and the reasons say why.
     comparable: bool = False
     not_comparable_reasons: List[str] = field(default_factory=list)
+    #: Candidate-specific explanations only. Never part of ExpectedCost,
+    #: normalization, utility, or historical feedback material.
+    cost_basis: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out = {
             "prediction_kind": self.prediction_kind,
             "input_snapshot_id": self.input_snapshot_id,
             "input_version": self.input_version,
@@ -537,6 +572,10 @@ class PredictionTrace:
             "comparable": bool(self.comparable),
             "not_comparable_reasons": list(self.not_comparable_reasons),
         }
+        # Preserve the serialized shape of pre-basis records when absent.
+        if self.cost_basis:
+            out["cost_basis"] = dict(self.cost_basis)
+        return out
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PredictionTrace":
@@ -552,6 +591,12 @@ class PredictionTrace:
         if kind not in PREDICTION_KINDS:
             raise ValueError(
                 f"trace.prediction_kind must be one of {PREDICTION_KINDS}")
+        cost_basis, basis_diagnostics = parse_cost_basis(data.get("cost_basis"))
+        model_info = copy.deepcopy(dict(data.get("model_info") or {}))
+        if basis_diagnostics:
+            previous = model_info.get("cost_basis_diagnostics")
+            model_info["cost_basis_diagnostics"] = (
+                previous if isinstance(previous, list) else []) + basis_diagnostics
         return cls(
             prediction_kind=kind,
             input_snapshot_id=str(data.get("input_snapshot_id") or ""),
@@ -568,11 +613,12 @@ class PredictionTrace:
             unsupported_fields={str(k): str(v) for k, v in
                                 (data.get("unsupported_fields") or {}).items()},
             call_cost=call_cost,
-            model_info=copy.deepcopy(dict(data.get("model_info") or {})),
+            model_info=model_info,
             comparable=bool(data.get("comparable", False)),
             not_comparable_reasons=normalize_text_list(
                 data.get("not_comparable_reasons"),
                 field="PredictionTrace.not_comparable_reasons"),
+            cost_basis=cost_basis,
         )
 
 
