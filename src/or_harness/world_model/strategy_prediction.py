@@ -32,6 +32,7 @@ Design boundaries (the reason this is a separate module):
 from __future__ import annotations
 
 import copy
+from collections import Counter
 import json
 import math
 import re
@@ -946,12 +947,36 @@ def build_strategy_outcome_request(
                                    provider=provider) if finalize else request)
 
 
+JOINT_OUTPUT_FORMAT_INSTRUCTIONS = (
+    "JOINT OUTPUT FORMAT: first identify the complete candidate set in request.candidates. "
+    "Return exactly ONE raw JSON object whose ONLY root field is predictions. "
+    "predictions MUST be a JSON array of exactly N items, where N is the number of "
+    "request.candidates (output_contract.candidate_count). Each item is ONE independent, "
+    "flat candidate prediction object. Include every requested candidate exactly once: "
+    "never omit, duplicate or merge candidates. Copy its candidate_id and candidate_digest "
+    "verbatim from the request; array order is immaterial. Do not nest other candidates "
+    "inside an item or use candidate IDs as JSON field names. Item fields must belong "
+    "to output_contract.item_fields. The benefit, cost, cost_basis, risk, uncertainty, "
+    "capability_gain, evidence_basis and unsupported_fields definitions below apply "
+    "separately to EACH item, never to the root object.\n"
+    "Preserve joint comparison and counterfactual reasoning, then put each candidate's "
+    "forecast in its own item. Before returning, check complete candidate coverage, "
+    "identity equality and allowed field sets internally; output no check steps or new fields.\n"
+    "STRUCTURE-ONLY EXAMPLE with two placeholder identities, NOT actual predictions "
+    "for this request:\n"
+    '{"predictions":[{"candidate_id":"PLACEHOLDER_CANDIDATE_A",'
+    '"candidate_digest":"PLACEHOLDER_DIGEST_A"},{"candidate_id":"PLACEHOLDER_CANDIDATE_B",'
+    '"candidate_digest":"PLACEHOLDER_DIGEST_B"}]}\n'
+    "The example illustrates identity/array organization only. Identity-only items are "
+    "NOT complete predictions: fill actual items under the existing signal contracts, "
+    "including their required fields, optionality and missing-value semantics. Use the "
+    "request's actual candidate count and identities, never these placeholders.\n"
+)
+
+
 JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
-    "Return {\"predictions\":[{\"candidate_id\":...,\"candidate_digest\":..., "
-    "<prediction fields below>}, ...]}. Include every framework candidate "
-    "exactly once, echo its id and digest verbatim; order is immaterial. "
-    "The following field rules apply separately to each predictions item.\n"
-    "JOINT COMPARISON: prediction_context is the frozen common starting "
+    JOINT_OUTPUT_FORMAT_INSTRUCTIONS
+    + "JOINT COMPARISON: prediction_context is the frozen common starting "
     "background; each candidate's prediction_context overlays only its "
     "applicable material. Resolve history_ref in shared_history to its "
     "same-signal fact body; retain the candidate's match conditions. "
@@ -1027,6 +1052,7 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
                         "prediction_context": {k: v for k, v in views[i].items() if k not in shared}}
                        for i, c in enumerate(candidates)],
         "output_contract": {"allowed_fields": ["predictions"],
+            "candidate_count": len(candidates),
             "item_fields": ["candidate_id", "candidate_digest"] + singles[0]["output_contract"]["allowed_fields"],
             "identity": "echo each framework candidate_id and candidate_digest exactly once",
             "prediction_fields": singles[0]["output_contract"]}})
@@ -1825,6 +1851,8 @@ class StrategyOutcomeService:
         """
         from or_harness.world_model.conditions import prepare_context, lease_context, digest
         from or_harness.world_model.usage import usage_cost_vector
+        from or_harness.world_model.provider import _take_final_answer, _truthy_env
+        dump_failed = _truthy_env("OR_WM_DUMP_FAILED_RESPONSE")
         deadline = time.monotonic() + timeout_s if timeout_s is not None else None
         prepare_context(self.store, context)
         with lease_context(self.store, context):
@@ -1884,6 +1912,7 @@ class StrategyOutcomeService:
                 except Exception as exc:
                     result = getattr(exc, "provider_result", None)
                     failure = diagnose_provider_failure(result, exc)
+            final_answer = _take_final_answer(result)
             if isinstance(result, dict) and result.get("not_configured"):
                 called = False
                 failure = {"kind": "not_configured", "detail": result.get("error")}
@@ -1893,27 +1922,42 @@ class StrategyOutcomeService:
                 failure = diagnose_provider_failure(result, None)
             parsed = []
             if failure is None:
+                expected = {r["candidate_id"]: r for r in request["candidates"]}
+                response_info = {"expected_count": len(expected), "received_count": None}
                 try:
                     payload = result["payload"]
+                    rows = payload.get("predictions") if isinstance(payload, dict) else None
+                    if isinstance(rows, list):
+                        ids = [row["candidate_id"] for row in rows if isinstance(row, dict)
+                               and isinstance(row.get("candidate_id"), str)]
+                        response_info.update(received_count=len(rows),
+                            missing_candidate_ids=sorted(set(expected) - set(ids)),
+                            duplicate_candidate_ids=sorted(cid for cid, n in Counter(ids).items() if n > 1),
+                            unknown_candidate_ids=sorted(set(ids) - set(expected)))
                     if not isinstance(payload, dict) or set(payload) != {"predictions"}:
                         raise ValueError("joint payload must contain only predictions")
-                    rows = payload["predictions"]
                     if not isinstance(rows, list):
                         raise ValueError("predictions must be an array")
-                    expected = {r["candidate_id"]: r for r in request["candidates"]}
                     by_id = {}
                     for row in rows:
                         if not isinstance(row, dict):
                             raise ValueError("prediction item must be an object")
                         cid = row.get("candidate_id")
-                        if not isinstance(cid, str) or cid not in expected:
+                        if not isinstance(cid, str):
+                            raise ValueError(f"candidate_id must be a string; received type={type(cid).__name__}")
+                        if cid not in expected:
+                            response_info["candidate_id"] = cid
                             raise ValueError(f"unknown candidate_id: {cid!r}")
                         if cid in by_id:
+                            response_info["candidate_id"] = cid
                             raise ValueError(f"duplicate candidate_id: {cid}")
                         if row.get("candidate_digest") != expected[cid]["candidate_digest"]:
+                            response_info["candidate_id"] = cid
                             raise ValueError(f"candidate identity mismatch: {cid}")
-                        if set(row) - set(request["output_contract"]["item_fields"]):
-                            raise ValueError(f"unexpected prediction fields: {cid}")
+                        unexpected = sorted(set(row) - set(request["output_contract"]["item_fields"]))
+                        if unexpected:
+                            response_info.update(candidate_id=cid, unexpected_fields=unexpected)
+                            raise ValueError(f"unexpected prediction fields for {cid}: {unexpected}")
                         by_id[cid] = row
                     if set(by_id) != set(expected):
                         raise ValueError("missing candidate_id: " + str(sorted(set(expected) - set(by_id))))
@@ -1924,10 +1968,13 @@ class StrategyOutcomeService:
                         prediction = parse_strategy_outcome_payload(row, c, context=context,
                             benefit_convention=entry["benefit_convention"])
                         if prediction.status == "invalid":
+                            response_info["candidate_id"] = entry["candidate_id"]
                             raise ValueError(f"invalid candidate fields: {entry['candidate_id']}: {prediction.notes}")
                         parsed.append(prediction)
                 except Exception as exc:
-                    failure = {"kind": "joint_response_invalid", "detail": f"{type(exc).__name__}: {exc}"}
+                    failure = {"kind": "joint_response_invalid",
+                        "detail": f"{type(exc).__name__}: {exc}; expected={len(expected)}; "
+                                  f"received={response_info['received_count']}", **response_info}
             if failure is not None:
                 parsed = [self._failed(context, c,
                     "contract_only" if not called and failure["kind"] == "not_configured" else "invalid",
@@ -1941,6 +1988,22 @@ class StrategyOutcomeService:
                     parsed[0].trace.model_info["call_usage"] = breakdown
                 if receipt.get("diagnostics"):
                     parsed[0].trace.model_info["provider_diagnostics"] = copy.deepcopy(receipt["diagnostics"])
+            if dump_failed and failure is not None and final_answer is not None:
+                try:
+                    from or_harness.world_model.failed_responses import dump_failed_response
+                    dump_failed_response(self.store.home, call_id=call_id,
+                        candidates=request["candidates"], failure=failure,
+                        receipt=result, final_answer=final_answer)
+                except Exception as exc:
+                    # Diagnostic I/O is secondary: never replace the original
+                    # failure, expose a host path/raw answer, or alter usage.
+                    error = {"error_type": type(exc).__name__}
+                    if isinstance(exc, ValueError):
+                        error["detail"] = str(exc)[:200]
+                    if isinstance(exc, OSError):
+                        error["errno"] = exc.errno
+                    parsed[0].trace.model_info["failed_response_dump_error"] = error
+            final_answer = None
             return save(parsed, called=called, state="returned")
 
     def predict(self, context: Any, candidate: CandidateRef,

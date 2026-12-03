@@ -367,7 +367,9 @@ class TestCMechanismPrompt(unittest.TestCase):
 
     def test_total_system_prompts_are_no_longer_than_before(self):
         self.assertLessEqual(len(STRATEGY_OUTCOME_SYSTEM_PROMPT), 37400)
-        self.assertLessEqual(len(JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT), 38773)
+        # Joint-only format strengthening gets 1500 characters; the shared
+        # signal body and its semantic/hash protections remain unchanged.
+        self.assertLessEqual(len(JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT), 38773 + 1500)
 
     def test_actual_http_system_prompt_contains_the_same_c_program_for_both_protocols(self):
         with patch.dict('os.environ', {'OR_WM_ENABLE_THINKING': '', 'OR_WM_THINKING_TOKEN_BUDGET': ''}):

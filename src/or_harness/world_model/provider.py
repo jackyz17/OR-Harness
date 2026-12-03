@@ -47,6 +47,20 @@ class ProviderError(Exception):
                                 "error": str(message), "payload": None}
 
 
+class _DiagnosticChatResult(dict):
+    # A private in-memory attribute, deliberately NOT a mapping item:
+    # ordinary JSON serialization cannot accidentally expose the raw answer.
+    __slots__ = ("_final_answer_text",)
+
+
+def _take_final_answer(result):
+    if isinstance(result, _DiagnosticChatResult):
+        content = result._final_answer_text
+        result._final_answer_text = None
+        return content
+    return None
+
+
 _FENCE_RE = re.compile(
     r"^\s*```(?:json|JSON)?\s*\n(?P<body>.*?)\n?\s*```\s*$", re.DOTALL)
 
@@ -366,7 +380,7 @@ class HttpChatProvider(WorldModelProvider):
             content_kind = "empty" if not content.strip() else "text"
         else:
             content_kind = type(content).__name__
-        return {
+        result = {
             "payload": payload,
             # The FULL usage object is passed through: the token口径
             # (prompt + completion, with reasoning/cached as sub-facts) is
@@ -400,3 +414,9 @@ class HttpChatProvider(WorldModelProvider):
                 },
             },
         }
+        if (protocol == JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
+                and _truthy_env("OR_WM_DUMP_FAILED_RESPONSE")
+                and isinstance(content, str) and content.strip()):
+            result = _DiagnosticChatResult(result)
+            result._final_answer_text = content
+        return result
