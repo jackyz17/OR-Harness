@@ -2869,9 +2869,10 @@ class OutcomePrediction:
 
 
 def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
-    """Model payload structure; the existing parser still owns signal semantics.
+    """Joint schema-mode payload; the parser still owns signal semantics.
 
-    Optional/nullable components stay unknown, not zero. Conditional baseline,
+    The existing prompt requires an explicit binary H+ decision. G/C/R retain
+    their optional/unknown semantics; legacy parsing is unchanged. Conditional baseline,
     interval ordering, G attribution, duplicate R events and H+ hypothesis
     consistency are deliberately left to parse_strategy_outcome_payload and
     validate_strategy_outcome. No all-fields-required OpenAI subset is imposed.
@@ -2955,10 +2956,11 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
     change["type"] = condition["type"] = "object"
     gain = record(CapabilityGain, {
         "assessment": {"type": "string", "enum": ["", *CAPABILITY_GAIN_ASSESSMENTS]},
-        "decision": {"type": ["number", "null"], "enum": [0, 1, None]},
+        "decision": {"type": "number", "enum": [0, 1]},
         "claim": text, "applies_to": texts, "expected_changes": {"type": ["array", "null"], "items": change},
         "evidence_required": texts, "verification_conditions": {"type": ["array", "null"], "items": condition},
-        "degradation_risk": risk, "uncertainty": texts, "basis": texts, "notes": texts})
+        "degradation_risk": risk, "uncertainty": texts, "basis": texts, "notes": texts}, ("decision",))
+    gain["type"] = "object"
     # CapabilityGain.to_dict exposes this computed annotation too. It grants
     # no authority: the original parser recomputes the actual claimed state.
     gain["properties"]["claimed"] = {"type": "boolean"}
@@ -2971,4 +2973,4 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
         "unsupported_fields": reasons}
     if set(properties) != set(STRATEGY_OUTCOME_PAYLOAD_FIELDS):
         raise ValueError("JSON schema fields diverged from prediction payload vocabulary")
-    return obj(properties, nullable=False)
+    return obj(properties, ("capability_gain",), nullable=False)

@@ -36,6 +36,16 @@ except ImportError:
     jsonschema = None
 
 
+def invalid_hplus_mutations():
+    return [
+        ("missing", lambda row: row.pop("capability_gain")),
+        ("null", lambda row: row.update(capability_gain=None)),
+        ("no_decision", lambda row: row.update(capability_gain={"assessment": "insufficient_basis"})),
+        *[(repr(value), lambda row, value=value: row.update(capability_gain={"decision": value}))
+          for value in (None, True, False, "0", "1", 2, -1, .5)],
+    ]
+
+
 class MockHttp(HttpChatProvider):
     def __init__(self, **kwargs):
         super().__init__("https://synthetic.invalid/v1", "Qwen3.8-27B", "private-key-sentinel",
@@ -153,6 +163,26 @@ class TestSchemaConfiguration(SchemaCase):
         self.assertNotIn("response_wire_format", request)
         self.assertNotIn("response_format", request)
 
+    def test_json_object_preserves_missing_and_invalid_hplus_diagnostics(self):
+        with patch.dict(os.environ, {"OR_WM_RESPONSE_FORMAT": "json_object"}):
+            provider = MockHttp()
+        self.h.world_model = self.h.strategy_predictions.provider = provider
+        for label, change in invalid_hplus_mutations():
+            with self.subTest(case=label):
+                self.task["task_id"] = "legacy-hplus-" + label
+                before = len(provider.bodies)
+                provider.mutate = lambda payload, change=change: change(payload["predictions"][0])
+                result, predictions = self.plan(1)
+                prediction = predictions[0]
+                self.assertEqual(len(provider.bodies) - before, 1)
+                self.assertEqual(provider.bodies[-1]["response_format"], {"type": "json_object"})
+                self.assertEqual(prediction.status, "valid", prediction.notes)
+                self.assertIsNotNone(result["selected_prediction_id"])
+                signal = prediction.trace.model_info["hplus"]
+                self.assertEqual(signal["decision_status"],
+                                 "missing" if label in ("missing", "null", "no_decision") else "invalid")
+                self.assertEqual(signal["decision"], 0)
+
 
 class TestSchemaRequests(SchemaCase):
     def test_dynamic_one_two_three_and_five_candidates_and_single_call_accounting(self):
@@ -174,7 +204,11 @@ class TestSchemaRequests(SchemaCase):
                     entry = props["properties"][row["candidate_id"]]
                     self.assertFalse(entry["additionalProperties"])
                     self.assertEqual(entry["properties"]["candidate_digest"]["const"], row["candidate_digest"])
-                    self.assertEqual(entry["required"], ["candidate_digest"])
+                    self.assertEqual(entry["required"], ["candidate_digest", "capability_gain"])
+                    gain = entry["properties"]["capability_gain"]
+                    self.assertEqual(gain["type"], "object")
+                    self.assertEqual(gain["required"], ["decision"])
+                    self.assertEqual(gain["properties"]["decision"], {"type": "number", "enum": [0, 1]})
                 self.assertTrue(all(p.status == "valid" for p in predictions))
                 self.assertIsNotNone(result["selected_prediction_id"])
                 self.assertEqual(result["model_calls_made"], 1)
@@ -225,22 +259,60 @@ class TestSchemaRequests(SchemaCase):
     def test_array_and_keyed_responses_produce_equal_signals_scores_and_selection(self):
         with patch.dict(os.environ, {"OR_WM_RESPONSE_FORMAT": "json_object"}):
             old = MockHttp()
-        self.h.world_model = self.h.strategy_predictions.provider = old
-        array_result, array_predictions = self.plan(3)
-        self.h.world_model = self.h.strategy_predictions.provider = self.provider
-        keyed_result, keyed_predictions = self.plan(3)
-        for a, b in zip(array_predictions, keyed_predictions):
-            for name in ("benefit", "cost", "risk", "uncertainty", "capability_gain"):
-                av, bv = getattr(a, name), getattr(b, name)
-                self.assertEqual(av.to_dict() if av else None, bv.to_dict() if bv else None)
-            self.assertEqual(a.status, b.status)
-            self.assertEqual(a.trace.model_info["candidate_id"], b.trace.model_info["candidate_id"])
-            self.assertEqual(a.trace.model_info["candidate_digest"], b.trace.model_info["candidate_digest"])
-            self.assertEqual(a.trace.model_info["execution_policy"], b.trace.model_info["execution_policy"])
-        self.assertEqual(array_result["selected_score"]["utility"], keyed_result["selected_score"]["utility"])
-        ai = next(i for i, p in enumerate(array_predictions) if p.prediction_id == array_result["selected_prediction_id"])
-        bi = next(i for i, p in enumerate(keyed_predictions) if p.prediction_id == keyed_result["selected_prediction_id"])
-        self.assertEqual(ai, bi)
+        for decision in (0, 1):
+            with self.subTest(decision=decision):
+                def mutate(payload):
+                    rows = payload["predictions"]
+                    for row in rows.values() if isinstance(rows, dict) else rows:
+                        row["capability_gain"]["decision"] = decision
+                old.mutate = self.provider.mutate = mutate
+                self.task["task_id"] = "equal-hplus-" + str(decision)
+                self.h.world_model = self.h.strategy_predictions.provider = old
+                array_result, array_predictions = self.plan(3)
+                self.h.world_model = self.h.strategy_predictions.provider = self.provider
+                keyed_result, keyed_predictions = self.plan(3)
+                for a, b in zip(array_predictions, keyed_predictions):
+                    for name in ("benefit", "cost", "risk", "uncertainty", "capability_gain"):
+                        av, bv = getattr(a, name), getattr(b, name)
+                        self.assertEqual(av.to_dict() if av else None, bv.to_dict() if bv else None)
+                    self.assertEqual(a.status, b.status)
+                    self.assertEqual(a.trace.model_info["hplus"]["decision"], decision)
+                    self.assertEqual(a.trace.model_info["hplus"]["decision_status"], "explicit")
+                    self.assertEqual(b.trace.model_info["hplus"]["decision"], decision)
+                    self.assertEqual(a.trace.model_info["candidate_id"], b.trace.model_info["candidate_id"])
+                    self.assertEqual(a.trace.model_info["candidate_digest"], b.trace.model_info["candidate_digest"])
+                    self.assertEqual(a.trace.model_info["execution_policy"], b.trace.model_info["execution_policy"])
+                self.assertEqual(array_result["selected_score"]["utility"], keyed_result["selected_score"]["utility"])
+                ai = next(i for i, p in enumerate(array_predictions) if p.prediction_id == array_result["selected_prediction_id"])
+                bi = next(i for i, p in enumerate(keyed_predictions) if p.prediction_id == keyed_result["selected_prediction_id"])
+                self.assertEqual(ai, bi)
+
+    def test_binary_hplus_with_missing_or_unknown_gcr_for_each_candidate_count(self):
+        for n in (1, 2, 3):
+            for decision in (0, 1):
+                for unknown in (False, True):
+                    with self.subTest(n=n, decision=decision, unknown=unknown):
+                        def mutate(payload):
+                            for row in payload["predictions"].values():
+                                digest = row["candidate_digest"]
+                                row.clear()
+                                row.update(candidate_digest=digest, capability_gain={"decision": decision})
+                                if unknown:
+                                    row.update(benefit=None, cost={"output_tokens": None},
+                                        risk={"events": [{"event": "timeout", "probability": None}]})
+                        self.provider.mutate = mutate
+                        self.task["task_id"] = f"unknown-gcr-{n}-{decision}-{unknown}"
+                        before = len(self.provider.bodies)
+                        result, predictions = self.plan(n)
+                        self.assertEqual(len(self.provider.bodies) - before, 1)
+                        self.assertIsNone(self.provider.results[-1]["error"])
+                        self.assertIsNone(result["selected_prediction_id"])
+                        for prediction in predictions:
+                            self.assertEqual(prediction.status, "valid" if unknown else "contract_only", prediction.notes)
+                            self.assertIsNone(prediction.benefit)
+                            self.assertIsNone(prediction.cost)
+                            self.assertEqual(prediction.trace.model_info["hplus"]["decision"], decision)
+                            self.assertEqual(prediction.trace.model_info["hplus"]["decision_status"], "explicit")
 
     def test_frozen_history_and_candidates_are_unchanged_by_mode(self):
         candidates = [CandidateRef.from_dict({"action_type": "execute_strategy", **c}) for c in self.candidates(3)]
@@ -256,8 +328,8 @@ class TestSchemaRequests(SchemaCase):
 
 
 class TestSchemaFailures(SchemaCase):
-    def check_failure(self, *, expected=None):
-        result, predictions = self.plan(3)
+    def check_failure(self, *, expected=None, n=3):
+        result, predictions = self.plan(n)
         self.assertIsNone(result["selected_prediction_id"])
         self.assertTrue(all(p.status == "invalid" for p in predictions))
         self.assertEqual(len(self.provider.bodies), 1)
@@ -266,8 +338,20 @@ class TestSchemaFailures(SchemaCase):
         self.assertEqual(result["planning_cost"]["cost"].get("llm_tokens"), 150)
         self.assertEqual(selected_attempts(self.h, self.task["task_id"]), [])
         if expected:
-            self.assertIn(expected, self.provider.results[0]["error"])
+            self.assertIn(expected, self.provider.results[-1]["error"])
         return predictions
+
+    def test_one_missing_or_invalid_hplus_fails_the_entire_joint_response(self):
+        for n in (1, 2, 3):
+            for label, change in invalid_hplus_mutations():
+                with self.subTest(n=n, case=label):
+                    self.task["task_id"] = f"invalid-hplus-{n}-{label}"
+                    self.provider.bodies.clear()
+                    self.provider.mutate = lambda payload, change=change: change(next(iter(payload["predictions"].values())))
+                    predictions = self.check_failure(expected="capability_gain", n=n)
+                    self.assertEqual(self.provider.bodies[0]["response_format"]["type"], "json_schema")
+                    self.assertIn("capability_gain", self.provider.results[-1]["diagnostics"]["schema_validation_error"])
+                    self.assertTrue(all(p.trace.model_info["failure"]["kind"] == "unusable_payload" for p in predictions))
 
     def test_missing_extra_candidate_unknown_field_wrong_digest_and_wrong_wire(self):
         changes = [lambda p: p["predictions"].pop("candidate_1"),
@@ -386,8 +470,8 @@ class TestSchemaSignalContract(unittest.TestCase):
                     self.assertEqual(prediction.status, "valid", prediction.notes)
                     self.assertEqual(prediction.uncertainty.source, "model_self_report")
 
-    def test_full_hplus_zero_one_legacy_stance_and_nullable_unknowns(self):
-        for decision in (0, 1, None):
+    def test_full_hplus_binary_decisions_and_nullable_unknown_signals(self):
+        for decision in (0, 1, 0.0, 1.0):
             raw = content(FAITHFUL_G_CONVENTION)
             raw["capability_gain"] = {"decision": decision, "assessment": "expected", "claim": "Scoped reduction",
                 "applies_to": "finite integer intervals", "basis": ["captured input"], "notes": None,
@@ -404,9 +488,11 @@ class TestSchemaSignalContract(unittest.TestCase):
                 benefit_convention=FAITHFUL_G_CONVENTION,
                 context=SimpleNamespace(snapshot_id="frozen-schema-fixture", effective_input_digest="fixture"))
             self.assertEqual(prediction.status, "valid", prediction.notes)
-        for raw in ({}, {"benefit": None, "cost": {"output_tokens": None}, "uncertainty": {"execution_randomness": None},
+        for raw in ({"capability_gain": {"decision": 0}},
+                    {"benefit": None, "cost": {"output_tokens": None}, "uncertainty": {"execution_randomness": None},
                          "risk": {"events": [{"event": "implementation_failure", "probability": None}]},
-                         "capability_gain": {"assessment": "insufficient_basis"}, "unsupported_fields": {"cost": "unknown"}}):
+                         "capability_gain": {"decision": 1, "assessment": "insufficient_basis"},
+                         "unsupported_fields": {"cost": "unknown"}}):
             row = self.validate(self.request(), raw)
             self.assertEqual({k: v for k, v in row.items() if k not in ("candidate_id", "candidate_digest")}, raw)
 
@@ -432,6 +518,21 @@ class TestSchemaSignalContract(unittest.TestCase):
         self.assertEqual([e.event for e in prediction.risk.events], [*R_EVENTS, "task_check_failed", "budget_exhausted"])
 
     @unittest.skipIf(jsonschema is None, "independent validation requires the test-only jsonschema package")
+    def test_hplus_requirements_agree_with_independent_validator(self):
+        schema = joint_response_schema(self.request())
+        base = {"predictions": {"one": {"candidate_digest": "exact-digest", **content(FAITHFUL_G_CONVENTION)}}}
+        jsonschema.Draft7Validator.check_schema(schema)
+        validator = jsonschema.Draft7Validator(schema)
+        for label, change in invalid_hplus_mutations():
+            with self.subTest(case=label):
+                payload = copy.deepcopy(base)
+                change(payload["predictions"]["one"])
+                with self.assertRaises(ValueError):
+                    validate_schema_value(payload, schema)
+                with self.assertRaises(jsonschema.ValidationError):
+                    validator.validate(payload)
+
+    @unittest.skipIf(jsonschema is None, "independent validation requires the test-only jsonschema package")
     def test_generated_vocabulary_and_standard_validator_agree_on_bad_types_and_bounds(self):
         schema = joint_response_schema(self.request())
         base = {"predictions": {"one": {"candidate_digest": "exact-digest", **content(FAITHFUL_G_CONVENTION)}}}
@@ -455,7 +556,7 @@ class TestSchemaSignalContract(unittest.TestCase):
         for raw in ('{"x":1,"x":1}', '{"predictions":{"one":{"value":2,"value":2}}}', '{"value":NaN}'):
             with self.assertRaises(ValueError):
                 strict_json_loads(raw)
-        payload = strict_json_loads('{"predictions":{"one":{"candidate_digest":"exact-digest","cost":{"output_tokens":1e400}}}}')
+        payload = strict_json_loads('{"predictions":{"one":{"candidate_digest":"exact-digest","capability_gain":{"decision":0},"cost":{"output_tokens":1e400}}}}')
         with self.assertRaisesRegex(ValueError, "not finite"):
             keyed_payload_to_array(payload, self.request(), joint_response_schema(self.request()))
 
@@ -463,7 +564,8 @@ class TestSchemaSignalContract(unittest.TestCase):
         request = prepare_keyed_request({"prediction_protocol": "wm-so-joint/1", "candidates": [
             {"candidate_id": cid, "candidate_digest": "digest-" + cid} for cid in ("custom/z", "β", "candidate_42")]})
         payload = {"predictions": {row["candidate_id"]: {"candidate_digest": row["candidate_digest"],
-            "cost": {"output_tokens": None, "retries": .25}} for row in reversed(request["candidates"])}}
+            "capability_gain": {"decision": 0}, "cost": {"output_tokens": None, "retries": .25}}
+            for row in reversed(request["candidates"])}}
         before = copy.deepcopy(payload)
         converted = keyed_payload_to_array(payload, request, joint_response_schema(request))
         self.assertEqual([row["candidate_id"] for row in converted["predictions"]], ["custom/z", "β", "candidate_42"])

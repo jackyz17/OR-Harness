@@ -63,7 +63,7 @@ def joint_response_schema(request):
         item = strategy_outcome_json_schema(row.get("benefit_convention") or request.get("benefit_convention"),
             scope=(row.get("candidate") or {}).get("scope"))
         item["properties"] = {"candidate_digest": {"type": "string", "const": digest}, **item["properties"]}
-        item["required"] = ["candidate_digest"]
+        item["required"] = ["candidate_digest", *item["required"]]
         properties[cid] = item
     return {"type": "object", "properties": {"predictions": {
         "type": "object", "properties": properties, "required": list(properties),
