@@ -4,6 +4,8 @@ Follow [SKILL.md](../SKILL.md) for the solving workflow. This reference covers C
 
 Commands emit one JSON line containing `result` and `summary`. Exit codes: `0` success, `2` usage/precondition error, `1` crash. Select the memory directory with `--home DIR` (default `$OR_HARNESS_HOME` or `./or_harness_home`).
 
+Keep CLI JSON stdout separate from stderr. If a planning result cannot be read, inspect the saved decision and prediction before repeating `plan-next`: `orx inspect --bank actions --task T --episode E` returns `result.actions` with the decision's `outcome.selected_prediction_id` and its `plan_next_choice` Selection; read P with `orx inspect --bank predictions --prediction P`. Reuse the original selection while it remains valid and execution is still authorized.
+
 ## 1. Common paths and command index
 
 Routine solving: `profile` → `recall` → `plan-next` → `execute` → `check-task` → `record` → commit the answer → `close-episode`. Run required H+ reviews before the next task. Use the same [task input](modeling.md#start-from-the-shared-original-input) and episode across attempts.

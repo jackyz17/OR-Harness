@@ -58,12 +58,14 @@ Extract a mechanism that changes a future decision, rather than repackaging the 
 
 Then choose the learning result from the evidence, not from the trigger:
 
-- `new_rule`: a genuinely new reusable method or boundary with enough evidence.
+- `new_rule`: a new reusable mechanism or boundary supported by sufficient evidence.
 - `revision`: an existing rule's scope or body is wrong or incomplete and the corrected version is supported.
 - `evidence_added`: an existing unchanged rule gains real support; no new body.
-- `already_covered`: the actual published When/Do/Expect fully cover the proposed mechanism, with no supported increment or meaningful new evidence; cite the rule version and applicable conditions.
-- `no_new_knowledge`: the execution was a normal modelling/solving run without a reusable increment, or the hypothesis dissolved on inspection.
+- `already_covered`: a specific published rule version in the frozen prediction-time baseline fully covers the mechanism's When/Do/Expect, with no supported increment or meaningful new evidence; cite that version and its applicable conditions.
+- `no_new_knowledge`: sufficient evidence supports no reusable increment, including a routine modelling/solving run or a hypothesis that dissolved on inspection.
 - `insufficient_evidence`: the material cannot support either a rule or a supported no-increment conclusion.
+
+Without such a covering rule in the frozen baseline, choose `new_rule`, `no_new_knowledge` or `insufficient_evidence` according to the available evidence.
 
 `new_rule` and `revision` are never required to settle a positive job. Writing no rule is a successful review when the facts support that conclusion. Do not split one method into several renamed fragments to grow the count, and do not merge methods whose mechanisms differ just to keep the count low.
 
@@ -193,8 +195,9 @@ orx induce --induction-id J \
 
 Compact revisions inherit prior `effect_scope` and machine `predicates`; the compact interface does not expose predicates. A new rule defaults to `task_check`. Legacy explicit replacements follow the selected prior version; do not confuse publication with verification.
 
-When the existing rule already covers the executed method, cite the frozen
-rule/scope and the actual fact, and write no rule:
+When the frozen baseline already covers the executed method, cite its snapshot
+and the actual fact, and write no rule. Replace `ENTRY@VERSION` below with the
+actual covering rule version and explain its applicable When/Do/Expect in `basis.analysis`:
 
 ```bash
 orx induce --induction-id J \
@@ -202,7 +205,7 @@ orx induce --induction-id J \
     "result":"already_covered",
     "basis":{"kind":"recorded_checks",
              "refs":["SOURCE_FACT_REF","BASELINE_SNAPSHOT_REF"],
-             "analysis":"The executed steps and assumptions match the rule version present in the prediction-time snapshot."}
+             "analysis":"Rule ENTRY@VERSION in BASELINE_SNAPSHOT_REF covers the same finite-interval monotonicity conditions, endpoint reduction and optimum-preservation guarantee as the recorded execution."}
   }'
 ```
 
@@ -407,7 +410,7 @@ bodies reuse their version.
 Inspect `source_fact_ref` and `baseline_snapshot_ref` from
 `result.induction_gate`. For `already_covered`, identify the rule version in
 the prediction-time snapshot that covers the executed method and cite both
-references. If the available evidence leaves prior coverage unresolved,
+references. If the evidence supports neither a rule nor a no-increment conclusion,
 submit `insufficient_evidence`.
 
 ```bash
@@ -417,7 +420,7 @@ orx induce --induction-id J \
     "basis":{
       "kind":"recorded_checks",
       "refs":["SOURCE_FACT_REF","BASELINE_SNAPSHOT_REF"],
-      "analysis":"The executed steps and assumptions match the rule version in the frozen snapshot."
+      "analysis":"Rule ENTRY@VERSION in BASELINE_SNAPSHOT_REF covers the same finite-interval monotonicity conditions, endpoint reduction and optimum-preservation guarantee as the recorded execution."
     }
   }'
 ```
