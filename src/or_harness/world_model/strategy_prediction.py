@@ -54,6 +54,7 @@ from or_harness.world_model.contracts import (
     FAITHFUL_G_OBSERVATION_VERSION,
     COST_PREDICTION_CONTRACT_VERSION, COST_SYSTEM_WINDOW_VERSION,
     RETRIES_FUTURE_VERSION,
+    STRATEGY_OUTCOME_PAYLOAD_FIELDS, MAX_RISK_EVENTS, MAX_EVIDENCE_BASIS,
     is_g_probability,
     BaselineStatement,
     BenefitEstimate,
@@ -123,6 +124,7 @@ def diagnose_provider_failure(
     be turned into an observed one.
     """
     diagnostics = dict((result or {}).get("diagnostics") or {})
+    validation_error = validation_error or diagnostics.get("schema_validation_error")
     message = ""
     if exc is not None:
         message = f"{type(exc).__name__}: {exc}"
@@ -160,7 +162,8 @@ def diagnose_provider_failure(
         diagnosis["top_level"] = type(top_level).__name__
     # Only fields the adapter really reported are echoed back.
     for key in ("finish_reason", "content_kind", "raw_content_chars",
-                "effective", "reasoning_tokens"):
+                "effective", "reasoning_tokens", "response_format", "schema_used",
+                "schema_version", "schema_sha256", "strict_parse_error", "schema_validation_error"):
         if key in diagnostics and diagnostics[key] is not None:
             diagnosis[key] = diagnostics[key]
     if finish_reason is None:
@@ -708,13 +711,6 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "JSON object only."
 )
 
-#: The maximum number of risk events accepted from one payload (bounded on
-#: purpose: a prediction is not a risk register).
-MAX_RISK_EVENTS = 20
-
-#: The maximum number of evidence-basis entries accepted.
-MAX_EVIDENCE_BASIS = 40
-
 #: The SHARED benefit convention every candidate of one decision predicts
 #: under. It travels in the request so the model is told the ONE yardstick
 #: the comparison and the close-out will use — not left to pick a kind and a
@@ -888,9 +884,7 @@ def build_strategy_outcome_request(
         # close-out; this block only FIXES the definition.
         "cost_scope": copy.deepcopy(COST_SCOPE_CONVENTION),
         "output_contract": {
-            "allowed_fields": ["benefit", "cost", "cost_basis", "risk", "uncertainty",
-                               "capability_gain", "evidence_basis",
-                               "unsupported_fields"],
+            "allowed_fields": list(STRATEGY_OUTCOME_PAYLOAD_FIELDS),
             "cost_basis": {"keys": list(PREDICTED_COST_DIMENSIONS),
                            "values": "1-2 concise sentences for each predicted dimension",
                            "references": "[ref:<visible id or material path>]",
@@ -979,6 +973,22 @@ JOINT_OUTPUT_FORMAT_INSTRUCTIONS = (
 )
 
 
+JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS = (
+    "JOINT OUTPUT FORMAT (wm-so-joint-keyed/1): return ONE raw JSON object whose ONLY root field is predictions. "
+    "predictions MUST be an object with exactly the candidate_id keys in request.candidates. "
+    "Every requested key is required once; no unknown keys or duplicate JSON keys at any level. "
+    "Each value is ONE flat, complete candidate prediction using output_contract.item_fields. "
+    "Copy that candidate's candidate_digest exactly; candidate_id is represented by the key, not a field inside the value. "
+    "Apply all signal definitions below independently to each candidate value. Preserve joint comparison and counterfactual reasoning. "
+    "Before returning, check candidate coverage, identity and allowed fields internally; output no check steps or extra fields.\n"
+    "STRUCTURE-ONLY EXAMPLE, not actual predictions: "
+    '{"predictions":{"PLACEHOLDER_CANDIDATE_A":{"candidate_digest":"PLACEHOLDER_DIGEST_A"},'
+    '"PLACEHOLDER_CANDIDATE_B":{"candidate_digest":"PLACEHOLDER_DIGEST_B"}}}\n'
+    "Identity-only values are incomplete. Use the actual requested keys and digests and existing signal contracts, "
+    "including required fields, optionality and missing-value semantics.\n"
+)
+
+
 JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     JOINT_OUTPUT_FORMAT_INSTRUCTIONS
     + "JOINT COMPARISON: prediction_context is the frozen common starting "
@@ -1004,9 +1014,13 @@ JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
 
 
 def system_prompt_for_request(request):
-    return (JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
-            if request.get(PROTOCOL_REQUEST_KEY) == JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
-            else STRATEGY_OUTCOME_SYSTEM_PROMPT)
+    if request.get(PROTOCOL_REQUEST_KEY) != JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION:
+        return STRATEGY_OUTCOME_SYSTEM_PROMPT
+    from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION
+    if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION:
+        return (JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS
+                + JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT[len(JOINT_OUTPUT_FORMAT_INSTRUCTIONS):])
+    return JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
 
 
 def candidate_request_projection(request, candidate_id):
@@ -1064,7 +1078,10 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
     _attach_attempt_changes(request, context, views, harness)
     from or_harness.world_model.request_budget import deduplicate_joint_material
     deduplicate_joint_material(request)
-    return _finalize_request_size(request, JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT, provider=provider)
+    prepare = getattr(provider, "prepare_request", None)
+    if callable(prepare):
+        request = prepare(request)
+    return _finalize_request_size(request, system_prompt_for_request(request), provider=provider)
 
 
 def _cap_displayed_pairs(request: Dict[str, Any]) -> None:
@@ -1135,6 +1152,11 @@ def _finalize_request_size(request: Dict[str, Any],
         _cap_displayed_pairs({"prediction_context": row["prediction_context"]})
     request["request_size"] = enforce_full_request_budget(
         request, system_prompt, provider=provider)
+    from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION, joint_response_schema, schema_diagnostics
+    if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION:
+        request["request_size"]["wire"].update(response_format="json_schema",
+            **schema_diagnostics(joint_response_schema(request)),
+            schema_accounting="HTTP grammar parameter; message-token budget measures only the final system/user messages")
     return request
 
 
@@ -1957,7 +1979,13 @@ class StrategyOutcomeService:
                         if row.get("candidate_digest") != expected[cid]["candidate_digest"]:
                             response_info["candidate_id"] = cid
                             raise ValueError(f"candidate identity mismatch: {cid}")
-                        unexpected = sorted(set(row) - set(request["output_contract"]["item_fields"]))
+                        # The keyed HTTP adapter inserts candidate_id from the
+                        # actual object key. The internal array contract stays unchanged.
+                        from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION
+                        allowed_fields = set(request["output_contract"]["item_fields"])
+                        if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION:
+                            allowed_fields.add("candidate_id")
+                        unexpected = sorted(set(row) - allowed_fields)
                         if unexpected:
                             response_info.update(candidate_id=cid, unexpected_fields=unexpected)
                             raise ValueError(f"unexpected prediction fields for {cid}: {unexpected}")

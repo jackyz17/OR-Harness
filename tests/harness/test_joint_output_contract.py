@@ -179,7 +179,8 @@ class TestJointOutputContract(HarnessTestCase):
 class TestJointFormatPrompt(unittest.TestCase):
     def test_single_signal_body_and_joint_comparison_are_unchanged(self):
         self.assertEqual(hashlib.sha256(STRATEGY_OUTCOME_SYSTEM_PROMPT.encode()).hexdigest(),
-                         '1a5f434fbd8a36f3e9556598308376202c6bccae244cfbb8d164cbebd63bb694')
+                         # Actual main b85f05d signal body, byte-identical in this change.
+                         '1d05c6572628f75bcccd0ac564aac96db9c5247a08e589e1c3db4cf1f5096ab8')
         joint = JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
         comparison = joint[joint.index('JOINT COMPARISON:'):joint.index('You are a world model')]
         self.assertEqual(hashlib.sha256(comparison.encode()).hexdigest(),

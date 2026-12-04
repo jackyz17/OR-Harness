@@ -41,10 +41,12 @@ class ProviderError(Exception):
     Carries whatever partial call cost is known — a failed call may still
     have consumed resources."""
 
-    def __init__(self, message, *, usage=None, latency_s=None):
+    def __init__(self, message, *, usage=None, latency_s=None, diagnostics=None):
         super().__init__(message)
         self.provider_result = {"usage": usage, "latency_s": latency_s,
                                 "error": str(message), "payload": None}
+        if diagnostics is not None:
+            self.provider_result["diagnostics"] = diagnostics
 
 
 class _DiagnosticChatResult(dict):
@@ -117,6 +119,10 @@ class WorldModelProvider:
     def describe(self) -> Dict[str, Any]:
         return {"provider": self.name}
 
+    def prepare_request(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        """Optional explicit wire adaptation BEFORE prompt/budget selection."""
+        return request
+
     def count_tokens(self, text: str) -> Optional[int]:
         """The provider's OWN token count for ``text``, or ``None``.
 
@@ -165,6 +171,11 @@ class HttpChatProvider(WorldModelProvider):
     opt-out — the key is sent unless the variable is set truthy — so an
     unconfigured environment keeps the previous behaviour exactly.
 
+    ``OR_WM_RESPONSE_FORMAT``: unset/json_object preserves the original mode;
+    json_schema opts joint calls into a fixed-candidate-key grammar. Other
+    requests retain json_object. An explicit mode conflicts with the old
+    truthy opt-out and is rejected, never silently overridden.
+
     ``OR_WM_ENABLE_THINKING``: thinking is OFF by default. Measured on
     one endpoint (Qwen3.8-27B via llmapi.paratera.com/v1, same request):
     36.3s / 1291 reasoning tokens by default vs 4.5s / 0 with the key
@@ -198,12 +209,18 @@ class HttpChatProvider(WorldModelProvider):
         # reports about that same call.
         self.send_response_format = not _truthy_env(
             "OR_WM_NO_RESPONSE_FORMAT")
+        import os
+        raw_format = os.environ.get("OR_WM_RESPONSE_FORMAT", "").strip().lower()
+        if raw_format and raw_format not in ("json_object", "json_schema"):
+            raise ValueError("OR_WM_RESPONSE_FORMAT must be json_object or json_schema")
+        if raw_format and not self.send_response_format:
+            raise ValueError("OR_WM_RESPONSE_FORMAT conflicts with OR_WM_NO_RESPONSE_FORMAT")
+        self.response_format_mode = (raw_format or "json_object") if self.send_response_format else None
         # Whether the model is asked to reason before answering. OFF by
         # default: thinking is charged inside the SAME output budget and
         # was measured to dominate both the token spend and the wall
         # clock. Read once, for the same reason as the field above.
         self.enable_thinking = _truthy_env("OR_WM_ENABLE_THINKING")
-        import os
         raw_budget = os.environ.get("OR_WM_THINKING_TOKEN_BUDGET", "").strip()
         self.thinking_token_budget = None
         if raw_budget:
@@ -236,10 +253,18 @@ class HttpChatProvider(WorldModelProvider):
             "max_output_tokens": self.max_output_tokens,
             "temperature": self.temperature,
             "send_response_format": self.send_response_format,
+            "response_format_mode": self.response_format_mode,
             "enable_thinking": self.enable_thinking,
             "thinking_token_budget": self.thinking_token_budget,
             # No credentials here, ever.
         }
+
+    def prepare_request(self, request):
+        from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION, prepare_keyed_request
+        active = self.response_format_mode == "json_schema" and request.get("prediction_protocol") == "wm-so-joint/1"
+        if not active and request.get("response_wire_format") is not None:
+            raise ValueError("joint keyed response wire format is not enabled for this provider/request")
+        return prepare_keyed_request(request) if active else request
 
     def predict(self, request: Dict[str, Any],
                 timeout_s: Optional[float] = None) -> Dict[str, Any]:
@@ -279,11 +304,25 @@ class HttpChatProvider(WorldModelProvider):
         )
         # The budget diagnostics are LOCAL: never serialize them onto the
         # wire, whatever caller assembled the request.
-        request = strip_request_diagnostics(request)
+        request = strip_request_diagnostics(self.prepare_request(request))
         protocol = request.get("prediction_protocol")
         if protocol not in (STRATEGY_OUTCOME_PROTOCOL_VERSION, JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION):
             raise ValueError("unsupported prediction protocol: expected wm-so/1 or wm-so-joint/1")
         prompt = system_prompt_for_request(request)
+        from or_harness.world_model.joint_schema import (
+            JOINT_KEYED_WIRE_VERSION, joint_response_schema, schema_diagnostics,
+            strict_json_loads, keyed_payload_to_array,
+        )
+        schema = joint_response_schema(request) if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION else None
+        response_format = ({"type": "json_schema", "json_schema": {
+            "name": "joint_strategy_prediction", "strict": True, "schema": schema}}
+            if schema is not None else {"type": "json_object"})
+        format_diagnostics = {"response_format": response_format["type"] if self.send_response_format else "omitted",
+                              "schema_used": schema is not None}
+        if schema is not None:
+            format_diagnostics.update(schema_diagnostics(schema), response_wire_format=JOINT_KEYED_WIRE_VERSION,
+                schema_enforcement="unverified",
+                schema_accounting="HTTP grammar parameter; not duplicated in messages or message-token budget")
         body = {
             "model": self.model,
             "messages": [
@@ -294,7 +333,7 @@ class HttpChatProvider(WorldModelProvider):
             # JSON mode is ON by default and OMITTED (never null) when the
             # deployment disables it: an endpoint that rejects the field
             # must not receive ``"response_format": null`` in its place.
-            **({"response_format": {"type": "json_object"}}
+            **({"response_format": response_format}
                if self.send_response_format else {}),
             "max_tokens": self.max_output_tokens,
             "temperature": self.temperature,
@@ -316,9 +355,12 @@ class HttpChatProvider(WorldModelProvider):
         if self.thinking_token_budget is not None:
             body["chat_template_kwargs"] = {"enable_thinking": True}
             body["thinking_token_budget"] = self.thinking_token_budget
+        encoded_body = json.dumps(body).encode("utf-8")
+        if schema is not None:
+            format_diagnostics["http_body_bytes"] = len(encoded_body)
         req = urllib.request.Request(
             self.base_url + "/chat/completions",
-            data=json.dumps(body).encode("utf-8"),
+            data=encoded_body,
             headers={"Content-Type": "application/json",
                      "Authorization": f"Bearer {self.api_key}"},
             method="POST")
@@ -335,16 +377,18 @@ class HttpChatProvider(WorldModelProvider):
                 pass
             raise ProviderError(
                 f"HTTP {exc.code}: {detail or exc.reason}",
-                latency_s=time.monotonic() - started) from exc
+                latency_s=time.monotonic() - started, diagnostics=format_diagnostics) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ProviderError(f"request failed: {exc}", latency_s=time.monotonic() - started) from exc
+            raise ProviderError(f"request failed: {exc}", latency_s=time.monotonic() - started,
+                                diagnostics=format_diagnostics) from exc
         try:
             envelope = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise ProviderError(f"non-JSON response: {exc}", latency_s=latency) from exc
+            raise ProviderError(f"non-JSON response: {exc}", latency_s=latency, diagnostics=format_diagnostics) from exc
         choices = envelope.get("choices") or []
         if not choices:
-            raise ProviderError("response has no choices", usage=envelope.get("usage"), latency_s=latency)
+            raise ProviderError("response has no choices", usage=envelope.get("usage"), latency_s=latency,
+                                diagnostics=format_diagnostics)
         first = choices[0]
         content = first.get("message", {}).get("content")
         # ``finish_reason`` is the AUTHORITATIVE evidence of how the answer
@@ -360,9 +404,18 @@ class HttpChatProvider(WorldModelProvider):
             if content.strip():
                 cleaned = _strip_code_fence(content)
                 try:
-                    payload = json.loads(cleaned)
-                except json.JSONDecodeError as exc:
+                    payload = strict_json_loads(cleaned)
+                except ValueError as exc:
+                    format_diagnostics["strict_parse_error"] = str(exc)[:500]
                     parse_error = f"model content is not valid JSON: {exc}"
+                else:
+                    if schema is not None:
+                        try:
+                            payload = keyed_payload_to_array(payload, request, schema)
+                        except ValueError as exc:
+                            format_diagnostics["schema_validation_error"] = str(exc)[:500]
+                            parse_error = f"model content violates keyed JSON Schema: {exc}"
+                            payload = None
             else:
                 parse_error = ("model content is empty: the endpoint "
                                "returned no answer text")
@@ -394,6 +447,7 @@ class HttpChatProvider(WorldModelProvider):
             # usable answer, without re-running it or reading today's
             # config. Counts only — the reasoning TEXT is never retained.
             "diagnostics": {
+                **format_diagnostics,
                 "finish_reason": finish_reason,
                 "content_kind": content_kind,
                 "raw_content_chars": raw_content_chars,

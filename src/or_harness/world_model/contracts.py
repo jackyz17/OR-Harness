@@ -86,6 +86,15 @@ R_OBSERVATION_VERSION = "wm-r-implementation-window/1"
 R_EVENTS: Tuple[str, ...] = ("implementation_failure", "timeout",
                              "environment_failure")
 
+# The model-facing payload vocabulary, shared by request guidance and the
+# optional HTTP schema. These are not stored Prediction fields.
+STRATEGY_OUTCOME_PAYLOAD_FIELDS = (
+    "benefit", "cost", "cost_basis", "risk", "uncertainty", "capability_gain",
+    "evidence_basis", "unsupported_fields",
+)
+MAX_RISK_EVENTS = 20
+MAX_EVIDENCE_BASIS = 40
+
 #: What each R event means. ONE definition shared by the prompt, the parser
 #: and the observers, so the words the model is given and the label the
 #: framework records cannot drift apart.
@@ -216,6 +225,7 @@ BENEFICIAL_DIRECTIONS = ("increase", "decrease", "either")
 #: metric's own unit, ``relative`` is a ratio/percentage of the baseline.
 #: Recorded because adding a percentage to a unit count is meaningless.
 CHANGE_VALUE_KINDS = ("absolute", "relative")
+CHANGE_DIRECTIONS = ("increase", "decrease", "unchanged", "unknown")
 
 #: How a completed legacy ``OutcomePrediction`` status maps onto a contract
 #: status. Only ``valid`` (a real prediction, produced and validated) yields
@@ -1844,8 +1854,7 @@ class ExpectedChange:
     notes: List[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if self.direction not in ("increase", "decrease", "unchanged",
-                                  "unknown"):
+        if self.direction not in CHANGE_DIRECTIONS:
             raise ValueError("direction must be increase/decrease/unchanged/"
                              "unknown")
         if self.beneficial_direction not in BENEFICIAL_DIRECTIONS:
@@ -2857,3 +2866,109 @@ class OutcomePrediction:
             feedback=copy.deepcopy(dict(data.get("feedback"))
                                    if data.get("feedback") else None),
         )
+
+
+def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
+    """Model payload structure; the existing parser still owns signal semantics.
+
+    Optional/nullable components stay unknown, not zero. Conditional baseline,
+    interval ordering, G attribution, duplicate R events and H+ hypothesis
+    consistency are deliberately left to parse_strategy_outcome_payload and
+    validate_strategy_outcome. No all-fields-required OpenAI subset is imposed.
+    """
+    from dataclasses import fields
+
+    def obj(properties, required=(), nullable=True):
+        return {"type": ["object", "null"] if nullable else "object",
+                "properties": properties, "required": list(required),
+                "additionalProperties": False}
+
+    def record(cls, properties, required=()):
+        # A contract addition must update its wire descriptor explicitly;
+        # never silently lose a newly supported field in constrained decoding.
+        if set(properties) != {f.name for f in fields(cls)}:
+            raise ValueError("JSON schema fields diverged from " + cls.__name__)
+        return obj(properties, required)
+
+    text = {"type": "string"}
+    optional_text = {"type": ["string", "null"]}
+    number = {"type": ["number", "null"]}
+    probability = {**number, "minimum": 0, "maximum": 1}
+    texts = {"type": ["array", "string", "null"], "items": text}
+    reasons = {"type": ["object", "null"], "additionalProperties": text}
+    interval = {"type": ["array", "null"], "items": {"type": "number"},
+                "minItems": 2, "maxItems": 2}
+    evidence = record(EvidenceRef, {"ref_type": {"type": "string", "minLength": 1},
+        "ref_id": {"type": "string", "minLength": 1}, "note": optional_text}, ("ref_type", "ref_id"))
+    baseline = record(BaselineStatement, {
+        "kind": {"type": "string", "enum": list(BASELINE_KINDS)}, "value": number,
+        "ref": evidence, "note": optional_text, "metric": optional_text, "unit": optional_text})
+    benefit = record(BenefitEstimate, {
+        "kind": {"type": "string", "enum": list(BENEFIT_KINDS)},
+        "metric": {"type": "string", "minLength": 1}, "unit": text,
+        "value": number, "interval": interval,
+        "interval_kind": {"type": ["string", "null"], "enum": [*INTERVAL_KINDS, None]},
+        "interval_coverage": {**number, "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "baseline": baseline, "feasible": {"type": ["boolean", "null"]},
+        "progress_shape": {"type": ["object", "null"], "additionalProperties": True},
+        "notes": texts, "observation_rule_version": optional_text}, ("metric",))
+    convention = benefit_convention or {}
+    for key in ("kind", "metric"):
+        if convention.get(key):
+            benefit["properties"][key] = {"type": "string", "const": convention[key]}
+            if key not in benefit["required"]:
+                benefit["required"].append(key)
+    if convention.get("metric") == FAITHFUL_G_METRIC:
+        benefit["properties"]["unit"] = {"type": "string", "const": convention["unit"]}
+        benefit["required"].append("unit")
+    elif convention.get("unit"):
+        # The parser permits an unstated unit for non-faithful legacy metrics.
+        benefit["properties"]["unit"] = {"type": ["string", "null"],
+            "enum": [convention["unit"], "", None]}
+    if convention.get("kind") in ("effective_completion", "solution_quality") or convention.get("metric") == FAITHFUL_G_METRIC:
+        benefit["properties"]["value"] = probability
+    actual_scope = scope or convention.get("scope")
+    benefit["properties"]["scope"] = ({"type": "string", "const": actual_scope}
+        if actual_scope in PREDICTION_SCOPES else {"type": "string", "enum": list(PREDICTION_SCOPES)})
+    if convention.get("observation_rule_version"):
+        benefit["properties"]["observation_rule_version"] = {"type": ["string", "null"],
+            "enum": [convention["observation_rule_version"], None]}
+    event = record(RiskEvent, {"event": {"type": "string", "minLength": 1},
+        "probability": probability, "severity": number, "severity_unit": text,
+        "basis": optional_text, "notes": texts}, ("event",))
+    event["type"] = "object"
+    risk = record(RiskStatement, {"events": {"type": ["array", "null"], "items": event,
+        "maxItems": MAX_RISK_EVENTS}, "notes": texts})
+    uncertainty = record(UncertaintyStatement, {
+        "source": {"type": "string", "enum": list(UNCERTAINTY_SOURCES)},
+        "execution_randomness": probability, "knowledge_gap": probability,
+        "basis": texts, "missing": reasons, "notes": texts})
+    change = record(ExpectedChange, {"metric": {"type": "string", "minLength": 1},
+        "direction": {"type": "string", "enum": list(CHANGE_DIRECTIONS)},
+        "value": number, "interval": interval, "unit": text, "baseline": baseline,
+        "beneficial_direction": {"type": "string", "enum": list(BENEFICIAL_DIRECTIONS)},
+        "value_kind": {"type": "string", "enum": list(CHANGE_VALUE_KINDS)}, "notes": texts}, ("metric",))
+    condition = record(VerificationCondition, {
+        "condition": {"type": "string", "minLength": 1}, "evaluable": {"type": "boolean"},
+        "check_basis": optional_text, "prediction_made": {"type": "boolean"},
+        "fact_bound": {"type": "boolean"}, "effect_verified": {"type": "boolean"}, "notes": texts}, ("condition",))
+    change["type"] = condition["type"] = "object"
+    gain = record(CapabilityGain, {
+        "assessment": {"type": "string", "enum": ["", *CAPABILITY_GAIN_ASSESSMENTS]},
+        "decision": {"type": ["number", "null"], "enum": [0, 1, None]},
+        "claim": text, "applies_to": texts, "expected_changes": {"type": ["array", "null"], "items": change},
+        "evidence_required": texts, "verification_conditions": {"type": ["array", "null"], "items": condition},
+        "degradation_risk": risk, "uncertainty": texts, "basis": texts, "notes": texts})
+    # CapabilityGain.to_dict exposes this computed annotation too. It grants
+    # no authority: the original parser recomputes the actual claimed state.
+    gain["properties"]["claimed"] = {"type": "boolean"}
+    properties = {"benefit": benefit, "cost": obj({dim: (
+        {"type": ["number", "null"], "minimum": 0} if dim == "output_tokens" else
+        {"type": "number", "minimum": 0}) for dim in PREDICTED_COST_DIMENSIONS}),
+        "cost_basis": obj({dim: {"type": "string", "minLength": 1} for dim in PREDICTED_COST_DIMENSIONS}),
+        "risk": risk, "uncertainty": uncertainty, "capability_gain": gain,
+        "evidence_basis": {"type": ["array", "null"], "items": text, "maxItems": MAX_EVIDENCE_BASIS},
+        "unsupported_fields": reasons}
+    if set(properties) != set(STRATEGY_OUTCOME_PAYLOAD_FIELDS):
+        raise ValueError("JSON schema fields diverged from prediction payload vocabulary")
+    return obj(properties, nullable=False)
