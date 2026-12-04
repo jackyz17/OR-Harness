@@ -347,19 +347,21 @@ class TestCMechanismPrompt(unittest.TestCase):
         self.assertNotIn('Transfer the historical work, not just its number', prompt)
         self.assertIn('cost_basis for C and existing basis/notes for other signals', JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT)
 
-    def test_non_c_instructions_and_cost_scope_are_unchanged_from_50341e1(self):
+    def test_non_c_mechanisms_preserved_with_explicit_candidate_execution_policy(self):
         prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
         regions = {
             'benefit': (prompt[prompt.index('- benefit:'):prompt.index('- cost:')],
                         'b399e40984886685df9ddfcb5e31514f34f55c49074c4926f2acbe87c1278f2c'),
-            'risk_hplus': (prompt[prompt.index('- risk:'):prompt.index('CALIBRATION EVIDENCE:')],
+            'risk_hplus': (prompt[prompt.index('- risk:'):prompt.index('CALIBRATION EVIDENCE:')].replace(
+                'Timeout/environment target the FIRST formal Execute\'s scopes',
+                'Timeout/environment retain bound formal scopes'),
                            '362f89bbcc555d708638bc08f8da3b129ceb16f4dda0f64511ffe43c4a2f4426'),
             'calibration_prefix': (prompt[prompt.index('CALIBRATION EVIDENCE:'):prompt.index('  * `basis: insufficient_evidence`')],
                                    '05f662d60a7dd13eed43da36bfd8eb20e5f585aba747b3ba2fdc03276bf47c7a'),
             'feedback_and_g_history': (prompt[prompt.index('  * `basis: insufficient_evidence`'):],
                                       '9ca499dd8515ade5b5d5ac1a40d48b030e13da4b22a933869603a30fa95104d5'),
             'cost_scope': (prompt[prompt.index('  COST SCOPE:'):prompt.index('  COST TARGET:')],
-                           'eddae7b31ad230cbc81fb370ab8fc6b68d644c7a49b30338dee2b0abc2a9a595'),
+                           '6db42c787136df8f16d8d783c4d56e25150e90b95d1fb6a9c288d4d96eb9669f'),
         }
         for name, (text, expected) in regions.items():
             with self.subTest(region=name):

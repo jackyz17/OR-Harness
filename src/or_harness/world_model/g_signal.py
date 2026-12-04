@@ -397,6 +397,14 @@ def read_g_assessment(store, record, report=None):
 def observe_faithful_g(summary, records, prediction, *, store=None):
     """Observe the terminal in-scope execution, never an earlier known one."""
     convention = g_observation_convention(prediction) or {}
+    from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
+    complete_chain = list(records)
+    multiple = prediction_policy(prediction)["version"] == CONTRACT
+    if multiple:
+        # The last authorized formal submission is the terminal result, not
+        # the best successful receipt. Missing terminal evidence stays unknown.
+        terminal_id = getattr(summary, "terminal_execution_id", None)
+        records = [r for r in records if r.execution_id == terminal_id]
     candidate = prediction.candidate
     fact = {
         "kind": "effective_completion", "metric": FAITHFUL_G_METRIC,
@@ -404,8 +412,13 @@ def observe_faithful_g(summary, records, prediction, *, store=None):
         "observation_rule_version": convention.get("observation_rule_version"),
         "rule": "terminal in-scope attempt with sourced fidelity and acceptance audit",
     }
+    if multiple:
+        fact["execution_policy"] = prediction_policy(prediction)
+        fact["candidate_execution_ids"] = [r.execution_id for r in complete_chain]
+        fact["terminal_execution_id"] = getattr(summary, "terminal_execution_id", None)
+        fact["rule"] = "last authorized formal Execute in the frozen candidate window; no best-result selection"
     reasons = []
-    if summary.eligibility.get("scope.execution"):
+    if summary.eligibility.get("scope.execution") and (not multiple or not records):
         reasons.append("the declared execution scope has missing records")
     legacy = convention.get("observation_rule_version") == LEGACY_FAITHFUL_G_OBSERVATION_VERSION
     if convention.get("observation_rule_version") not in FAITHFUL_G_OBSERVATION_VERSIONS:
@@ -564,13 +577,16 @@ def conditional_g_statistics(samples, min_samples):
         actual = fact.get("execution_conditions") or {}
         execution_conditions = actual.get("comparison_key") or {"solver": None, "config": {}}
         budget = ((info.get("g_execution_conditions") or {}).get("constraints") or {}).get("declared_budget")
+        from or_harness.world_model.execution_policy import prediction_policy
+        policy = prediction_policy(prediction)
         key = json.dumps([convention["metric"], rule, evaluation.scope, family, cell,
-                          evaluation.model_identity, execution_conditions, budget], ensure_ascii=False, sort_keys=True)
+                          evaluation.model_identity, execution_conditions, budget, policy], ensure_ascii=False, sort_keys=True)
         group = groups.setdefault(key, {"metric": convention["metric"],
             "observation_rule_version": rule, "scope": evaluation.scope,
             "conditions": {"family": family, "cell": cell},
             "execution_conditions": copy.deepcopy(execution_conditions),
             "declared_budget": copy.deepcopy(budget), "task_ids": [],
+            "execution_policy": policy,
             "model_identity": evaluation.model_identity, "units": {}})
         if evaluation.task_id not in group["task_ids"]:
             group["task_ids"].append(evaluation.task_id)

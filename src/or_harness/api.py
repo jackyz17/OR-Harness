@@ -980,6 +980,9 @@ class ORHarness:
         else:
             constraints = self._execution_constraints_view(effective_task,
                                                            episode_id)
+        if not historical:
+            from or_harness.world_model.execution_policy import configured_policy
+            constraints["candidate_execution_policy"] = configured_policy()
         version_block = capability_version(
             harness_config={
                 "alpha": self.alpha, "beta": self.beta,
@@ -1044,7 +1047,7 @@ class ORHarness:
                 rows = projection.get("rows") or []
                 retrieved = {r.get("execution_id") for r in history_retrieval.get("pool") or []}
                 episodes = {(r.get("task_id"), r.get("episode_id")) for r in rows
-                            if _pair_bound_execution_id(r) in retrieved}
+                            if _pair_bound_execution_id(r) in retrieved or retrieved.intersection(r.get("execution_ids") or [])}
                 paired_feedback["observation_facts"] = {
                     "version": projection.get("version"),
                     "rows": copy.deepcopy([r for r in rows
@@ -1067,6 +1070,25 @@ class ORHarness:
             retrieval_bounding=bounding,
             top_k=max(1, vector_top_k or top),
             include_unverified=include_unverified)
+        if not historical:
+            from or_harness.world_model.execution_policy import selected_attempts, execution_actions, prediction_policy, MAX_CANDIDATE_ATTEMPTS
+            choices = selected_attempts(self, str(task.get("task_id", "")))
+            progress = {"selected_candidate_attempts": len(choices),
+                        "remaining_candidate_attempts": max(0, MAX_CANDIDATE_ATTEMPTS - len(choices))}
+            if choices:
+                choice = max(choices, key=lambda a: (a.started_at, a.action_id))
+                pred = self.strategy_predictions.get(choice.outcome["prediction_id"])
+                if pred:
+                    executions = execution_actions(self, pred)
+                    progress.update(selection_action_id=choice.action_id, prediction_id=pred.prediction_id,
+                        formal_execution_ids=[a.linked_execution_id for a in executions if a.linked_execution_id],
+                        formal_executes=[{"action_id": a.action_id, "execution_id": a.linked_execution_id,
+                            "status": a.status, "execution_status": (a.outcome or {}).get("execution_status"),
+                            "repair_note": str(a.params.get("repair_note") or "")[:200],
+                            "error": str((a.outcome or {}).get("error") or "")[:160]} for a in executions],
+                        formal_execute_count=len(executions),
+                        remaining_formal_executes=max(0, prediction_policy(pred)["max_formal_executions"] - len(executions)))
+            context.solving_context["candidate_progress"] = progress
         # Keep candidate-related frozen knowledge facts independently of
         # the retired knowledge-change proposal heuristic.
         selected_entries = {str(ref.get("entry_id")) for refs in knowledge.values()
@@ -1910,6 +1932,11 @@ class ORHarness:
 
     def bind_strategy_outcome(self, prediction_id: str,
                               action_id: str) -> "StrategyOutcomePrediction":
+        with self.store.transaction():
+            return self._bind_strategy_outcome(prediction_id, action_id)
+
+    def _bind_strategy_outcome(self, prediction_id: str,
+                              action_id: str) -> "StrategyOutcomePrediction":
         """Bind a strategy-outcome prediction to the REAL action that ran.
 
         The binding checks request identity — action type, task, episode,
@@ -1931,7 +1958,8 @@ class ORHarness:
         Re-binding the same action is idempotent AND re-evaluates the
         comparability (an action that was still running at the first bind
         may have completed since — a pending binding must not stay pending
-        forever); binding another action raises. No model call is made and
+        forever). Candidate-window permissions retain each authorized binding;
+        archived one-execute permissions reject another action. No model call is made and
         nothing is re-billed.
         """
         prediction = self.strategy_predictions.get(prediction_id)
@@ -1943,14 +1971,23 @@ class ORHarness:
             raise StorageError(f"unknown action_id {action_id!r}")
         if prediction.trace.model_info.get('execution_decision_required'):
             self._scored_decision(prediction,action_id=action_id)
-            if (action.params or {}).get('prediction_id')!=prediction_id or not (action.params or {}).get('scored_adoption'):
+            if (action.params or {}).get('prediction_id')!=prediction_id or not ((action.params or {}).get('scored_adoption') or (action.params or {}).get('candidate_retry')):
                 raise ValueError('bind-strategy cannot authorize an unscored or post-hoc execution; use plan-next then execute --prediction')
-        model_info = prediction.trace.model_info
+        stored_info = prediction.trace.model_info
+        from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
+        multiple = prediction_policy(prediction)["version"] == CONTRACT
+        model_info = copy.deepcopy(stored_info) if multiple else stored_info
         bound = model_info.get("bound_action_id")
-        if bound is not None and bound != action_id:
+        if bound is not None and bound != action_id and not multiple:
             raise StorageError(
                 f"prediction {prediction_id!r} is already bound to action "
                 f"{bound!r}")
+        if multiple:
+            from or_harness.world_model.execution_policy import execution_actions, selection
+            choice = selection(self, prediction)
+            if action_id not in {a.action_id for a in execution_actions(self, prediction)} or (
+                    action.params.get("decision_choice_action_id") != choice.action_id):
+                raise ValueError("binding action is not an authorized Execute in this candidate window")
         candidate = prediction.candidate
         # EPISODE BACKFILL: a prediction made without an episode (the
         # caller omitted `--episode`) whose REAL execution later names one
@@ -2240,6 +2277,14 @@ class ORHarness:
                 reason for reason in prediction.trace.not_comparable_reasons
                 if reason != "the bound action has no completed linked execution to score against"]
         model_info["binding_recorded_at"] = time.time()
+        if multiple:
+            keys = ("binding_mismatch", "binding_unknown", "config_observed", "config_unknown",
+                    "method_observed", "binding_recorded_at")
+            if bound in (None, action_id):
+                stored_info.update(model_info)
+            stored_info.setdefault("execution_bindings", {})[action_id] = {
+                key: copy.deepcopy(model_info.get(key)) for key in keys}
+            prediction.trace.model_info = stored_info
         self.strategy_predictions._save(prediction)
         return prediction
 
@@ -2680,6 +2725,10 @@ class ORHarness:
         from or_harness.world_model.provider import _truthy_env
         allow_fallback = _truthy_env("OR_HARNESS_WM_INDEPENDENT_FALLBACK")
         task_id = str(task.get("task_id", ""))
+        from or_harness.world_model.execution_policy import configured_policy, selected_attempts
+        policy = configured_policy()
+        if len(selected_attempts(self, task_id)) >= policy["max_candidate_attempts"]:
+            raise ValueError("task candidate Attempt limit exhausted (3 selected candidates)")
         plan = PlanResult(plan_id=PlanResult.new_id(),
                           root_snapshot_id="",
                           decision_action_id=None,
@@ -3038,7 +3087,7 @@ class ORHarness:
                 if prediction_mode == "joint" else STRATEGY_OUTCOME_PROTOCOL_VERSION),
             "root_snapshot_id": plan.root_snapshot_id,
             "n_candidates": len(candidate_rows),
-            "execution_contract": "wm-u-decision/1",
+            "execution_contract": "wm-u-decision/2",
             "implementation_anchor": "decision_completion" if plan.selected_prediction_id else None,
             "selected_prediction_id": plan.selected_prediction_id,
             "selected_score": plan.selected_score,
@@ -3076,6 +3125,16 @@ class ORHarness:
         return result
 
     def choose_next(self, decision_action_id: str, *,
+                    chosen: Optional[ActionSpec] = None,
+                    prediction_id: Optional[str] = None,
+                    rejected: bool = False,
+                    deviation_note: Optional[str] = None) -> Dict[str, Any]:
+        """Atomically confirm the original scored selection or reject it."""
+        with self.store.transaction():
+            return self._choose_next(decision_action_id, chosen=chosen,
+                prediction_id=prediction_id, rejected=rejected, deviation_note=deviation_note)
+
+    def _choose_next(self, decision_action_id: str, *,
                     chosen: Optional[ActionSpec] = None,
                     prediction_id: Optional[str] = None,
                     rejected: bool = False,
@@ -3170,6 +3229,10 @@ class ORHarness:
         else:
             raise ValueError("choose_next requires chosen=... or "
                              "rejected=True")
+        if not rejected:
+            from or_harness.world_model.execution_policy import configured_policy, selected_attempts
+            if len(selected_attempts(self, decision.task_id)) >= configured_policy()["max_candidate_attempts"]:
+                raise ValueError("task candidate Attempt limit exhausted (3 selected candidates)")
         automatic = (decision.outcome or {}).get("implementation_anchor") == "decision_completion" and not rejected
         record = self.actions.report_action(
             "select_strategy", decision.task_id, decision.episode_id,
@@ -3812,7 +3875,7 @@ class ORHarness:
         if (not decision or decision.action_type != "select_strategy"
                 or decision.status != "completed"
                 or (decision.params or {}).get("kind") != "plan_next"
-                or outcome.get("execution_contract") != "wm-u-decision/1"):
+                or outcome.get("execution_contract") not in ("wm-u-decision/1", "wm-u-decision/2")):
             raise ValueError(
                 "prediction has no scored plan-next decision; "
                 "independent Python predictions are inspection only")
@@ -3844,7 +3907,7 @@ class ORHarness:
             raise ValueError(
                 "candidate method, solver, config or scope changed since its U decision")
         adopted = outcome.get("adopted_by_action_id")
-        if adopted is not None and adopted != action_id:
+        if outcome.get("execution_contract") == "wm-u-decision/1" and adopted is not None and adopted != action_id:
             raise ValueError(
                 "this U decision is already bound/consumed by execution action "
                 + str(adopted))
@@ -3876,7 +3939,8 @@ class ORHarness:
         self._scored_decision(prediction)
         if str(task.get('task_id',''))!=candidate.task_id:
             raise ValueError('execution task_id contradicts the scored prediction task_id')
-        if method is not None and normalize_method(method)!=(normalize_method(candidate.method) or None):
+        from or_harness.world_model.execution_policy import same_method
+        if method is not None and not same_method(method, candidate.method):
             raise ValueError('explicit method contradicts the scored candidate method')
         if config is not None and config!=candidate.config:
             raise ValueError('explicit config contradicts the scored candidate configuration')
@@ -3916,28 +3980,10 @@ class ORHarness:
                     "change — a real change (task text, data, parameters or "
                     "CIR) does. Predict the candidate again for the current "
                     "problem")
-        # (c) One attempt per candidate: a prediction already claimed by a
-        # real execution must not be silently re-used — that would put two
-        # executions under one forecast and double-count the sample. Two
-        # sources are consulted, because the claim is written to BOTH sides:
-        # the prediction carries the forward link, and the action carries the
-        # prediction id. Reading only the prediction would miss a claim whose
-        # prediction write had not landed, and reading only the action would
-        # miss a legacy bind. The check is repeated inside the claim
-        # transaction, which is what actually prevents a race.
-        bound = info.get("bound_action_id")
-        if bound:
-            raise ValueError(
-                f"prediction {prediction_id!r} is already bound to action "
-                f"{bound!r}: a prediction corresponds to ONE real attempt. "
-                "Predict the corrected candidate again if you re-solve")
-        claiming_action = self._prediction_claimed_by_action(prediction_id)
-        if claiming_action:
-            raise ValueError(
-                f"prediction {prediction_id!r} is already claimed by action "
-                f"{claiming_action!r}: a prediction corresponds to ONE real "
-                "attempt. Predict the corrected candidate again if you "
-                "re-solve")
+        # The ActionLog owns the bounded execution set; the first bound id
+        # remains a compatibility reference, not a consumable permission.
+        from or_harness.world_model.execution_policy import authorize_execution
+        authorize_execution(self, prediction)
         # (d) Explicit arguments must AGREE with the candidate. A caller
         # that re-types strategy/solver and gets it wrong is told now, not
         # after the run (where it would be a binding mismatch and a wasted
@@ -3980,107 +4026,87 @@ class ORHarness:
                 f"{str(work)!r}: the executor refuses a script that could "
                 "read or write outside it, and the prediction is not spent "
                 "on a run that would be rejected")
+        if not code.is_file() or not work.is_dir():
+            raise ValueError("code_path must name an existing file inside an existing workspace")
         return candidate
 
-    def _claim_prediction_for_action(self, prediction_id: str,
-                                     action_id: str) -> None:
-        """Claim a prediction for an action, ATOMICALLY or not at all.
-
-        Runs in ONE locked transaction (``store.locked()`` is re-entrant on
-        the thread lock, so the nested ``_save``/``_update`` calls cannot
-        deadlock): the prediction's forward link and the action's
-        ``prediction_id`` parameter are written together. Ordering is chose
-        so that a failure can never leave a HALF association that a later
-        call would read as a free prediction:
-
-        1. the ACTION is stamped first — the claim that blocks a second
-           execution lives on the action, and every reader scans actions;
-        2. the prediction's forward link is written second.
-
-        Any exception rolls the whole transaction back and is PROPAGATED:
-        the caller must not start the execution, because an unrecorded
-        association means the attempt could not be attributed. The check
-        that the prediction is unclaimed happens inside the same lock, so
-        two writers cannot both see it free.
-
-        A newly created action has no prediction claim. The transaction
-        selects one winner across competing actions; refused contenders
-        cannot leave a second adoption or start an executor.
-        """
-        store = self.strategy_predictions.store
-        with store.transaction():
+    def _claim_prediction_for_action(self, prediction_id: str, action_id: str) -> None:
+        """Reserve one Execute atomically within the original selected window."""
+        from or_harness.world_model.execution_policy import authorize_execution, prediction_policy
+        with self.store.transaction():
             action = self.actions.get(action_id)
-            if action is None:
-                raise StorageError(f"unknown action_id {action_id!r}")
-            existing = (action.params or {}).get("prediction_id")
-            if existing not in (None, str(prediction_id)):
-                raise StorageError(
-                    f"action {action_id!r} already claims prediction "
-                    f"{existing!r}: an action corresponds to one prediction")
             prediction = self.strategy_predictions.get(prediction_id)
-            if prediction is None:
-                raise StorageError(
-                    f"prediction {prediction_id!r} disappeared while claiming "
-                    "it for this action")
-            info = prediction.trace.model_info
-            decision,row=self._scored_decision(prediction,action_id=action_id)
-            other=self._prediction_claimed_by_action(prediction_id)
-            if other not in (None,action_id):raise ValueError('prediction is already claimed by another real attempt')
-            bound = info.get("bound_action_id")
-            if bound not in (None, str(action_id)):
-                raise StorageError(
-                    f"prediction {prediction_id!r} is already claimed by "
-                    f"action {bound!r}: a prediction corresponds to ONE real "
-                    "attempt")
-            # (1) the action's claim, then (2) the prediction's forward link.
-            # Reuse a compatible choice intent; otherwise record one automatic
-            # choice with the existing entry point. Only a real execute claims it.
-            choices=[a for a in self.actions.query(task_id=action.task_id,episode_id=action.episode_id,action_type='select_strategy')
-                     if a.parent_action_id==decision.action_id and (a.outcome or {}).get('prediction_id')==prediction_id
-                     and not (a.outcome or {}).get('adopted_by_action_id')]
-            if choices:choice=choices[-1]
+            if action is None or prediction is None:
+                raise StorageError("prediction/action disappeared before execution claim")
+            if (action.task_id != prediction.candidate.task_id or
+                    action.episode_id != prediction.candidate.episode_id):
+                raise ValueError("execution claim contradicts prediction task/episode")
+            existing = (action.params or {}).get("prediction_id")
+            if existing not in (None, prediction_id):
+                raise ValueError("execution action already claims a different prediction")
+            decision, row = self._scored_decision(prediction, action_id=action_id)
+            if existing == prediction_id and action.params.get("formal_execute_reserved"):
+                return  # idempotent claim of this exact action, never a new count
+            choice, previous = authorize_execution(self, prediction, action_id=action_id)
+            if previous and not str((action.params or {}).get("repair_note") or "").strip():
+                raise ValueError("a local Retry requires a concise repair_note; keep the original candidate")
+            action.params.update(decision_action_id=decision.action_id,
+                decision_choice_action_id=choice.action_id, candidate_attempt_id=choice.action_id,
+                prediction_id=prediction_id, prediction_bound_at=time.time(),
+                formal_execute_reserved=True, formal_execution_index=len(previous) + 1,
+                retry_of=previous[-1].action_id if previous else None,
+                execution_policy=prediction_policy(prediction))
+            if previous:
+                action.params["candidate_retry"] = True
             else:
-                chosen=self.choose_next(decision.action_id,prediction_id=prediction_id)
-                choice=self.actions.get(chosen['action_id'])
-            choice.outcome.update(adopted_by_action_id=action_id,adopted_at=time.time(),adoption_source='execute')
-            self.actions._update(choice)
-            action.params.update(decision_action_id=decision.action_id,decision_choice_action_id=choice.action_id,
-                                 prediction_id=prediction_id,prediction_bound_at=time.time(),
-                                 scored_adoption={'prediction_id':prediction_id,'utility':row['score']['utility'],
-                                                 'score':copy.deepcopy(row['score'])})
-            decision.outcome['adopted_by_action_id']=action_id
-            self.actions._update(decision)
+                action.params["scored_adoption"] = {"prediction_id": prediction_id,
+                    "utility": row["score"]["utility"], "score": copy.deepcopy(row["score"])}
+                choice.outcome.setdefault("adopted_by_action_id", action_id)
+                choice.outcome.setdefault("adopted_at", time.time())
+                choice.outcome["adoption_source"] = "execute"
+                decision.outcome.setdefault("adopted_by_action_id", action_id)
+                self.actions._update(choice)
+                self.actions._update(decision)
             self.actions._update(action)
-            info.setdefault("bound_action_id", str(action_id))
-            info["bound_action_id_before_execution"] = str(action_id)
+            info = prediction.trace.model_info
+            info.setdefault("bound_action_id", action_id)
+            info.setdefault("bound_action_id_before_execution", action_id)
+            info["selection_action_id"] = choice.action_id
             info["association_phase"] = "linked_before_execution"
             self.strategy_predictions._save(prediction)
 
     def _prediction_claimed_by_action(self, prediction_id: str
                                       ) -> Optional[str]:
-        """The OTHER action that already claims a prediction, or None.
-
-        Scans the action log for any action carrying this prediction id in
-        its params (the pre-execution link), EXCLUDING nothing — the caller
-        passes its own new action id separately and compares. Used as the
-        reader-side check that makes the claim survive a race: the writer
-        stamps its own action first, so a loser of the race sees the
-        winner's stamp here even though the prediction payload may still
-        read as free.
-        """
-        wanted = str(prediction_id)
-        for action in self.actions.query():
-            if (action.params or {}).get("prediction_id") == wanted:
-                return action.action_id
-        return None
+        """First claim compatibility pointer; never the full Execute set."""
+        from or_harness.world_model.execution_policy import execution_actions
+        prediction = self.strategy_predictions.get(prediction_id)
+        actions = execution_actions(self, prediction) if prediction else []
+        return actions[0].action_id if actions else None
 
     def _release_prediction_claim(self, prediction_id: str,
                                   action_id: str, *, reason: str) -> None:
-        """Compatibility recovery for an old claim with no scored adoption.
-
-        Current scored attempts retain their claim, including failed attempts.
-        A correction or retry is proposed and scored as a fresh candidate."""
+        """Release only a provably undispatched claim; real starts stay spent."""
         action=self.actions.get(action_id)
+        prediction = self.strategy_predictions.get(prediction_id)
+        from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
+        if action and prediction and prediction_policy(prediction)["version"] == CONTRACT:
+            if action.params.get("formal_execution_started_at") or action.linked_execution_id:
+                return
+            with self.store.transaction():
+                action.params.update(execution_not_started=True, formal_execute_reserved=False,
+                                     prediction_release_reason=str(reason))
+                self.actions._update(action)
+                for owner_id in (action.params.get("decision_action_id"), action.params.get("decision_choice_action_id")):
+                    owner = self.actions.get(owner_id) if owner_id else None
+                    if owner and owner.outcome.get("adopted_by_action_id") == action_id:
+                        owner.outcome.pop("adopted_by_action_id", None)
+                        self.actions._update(owner)
+                info = prediction.trace.model_info
+                if info.get("bound_action_id") == action_id:
+                    info.pop("bound_action_id", None)
+                    info.pop("bound_action_id_before_execution", None)
+                    self.strategy_predictions._save(prediction)
+            return
         if action and (action.params or {}).get('scored_adoption'):
             return  # a started attempt, including failure, consumes this decision
         try:
@@ -4204,7 +4230,7 @@ class ORHarness:
                 if (action.params or {}).get(key):
                     record.execution_features[key] = copy.deepcopy(action.params[key])
             # A scored attempt stays consumed. Its failed fact retains the
-            # original prediction; a repaired attempt uses a fresh decision.
+            # original prediction and consumes one formal execution slot.
             if prediction_id:
                 record.execution_features["predicted_for"] = str(prediction_id)
                 record.execution_features["prediction_id"] = str(prediction_id)
@@ -4233,14 +4259,15 @@ class ORHarness:
                 config: Optional[Dict[str, Any]] = None,
                 adapted_from: Optional[Sequence[str]] = None,
                 adaptation: Optional[str] = None,
+                repair_note: Optional[str] = None,
                 used_entry_ids: Optional[Sequence[Any]] = None
                 ) -> ExecutionRecord:
         """Execute the selected finite-U prediction from plan-next.
 
         Resolve score, permission, task/episode, method, solver, config and
-        unused claim before launch. Atomically record the actual adoption and
-        prediction binding before running. Every real attempt, including a
-        staged failure, consumes its prediction. Repair needs a fresh plan.
+        remaining permission before launch. Atomically record the adoption and
+        binding before running. Each started Execute consumes a slot, including
+        failures; bounded local repairs retain the original selection.
         The result remains staged: check the original task and record it."""
         # ---- (1) RESOLVE THE CANDIDATE BEFORE ANYTHING RUNS ----------------
         # Static errors (an unknown prediction, a wrong task identity, a
@@ -4305,7 +4332,7 @@ class ORHarness:
         # is filled in AFTER the run from the executor's own report — never
         # copied from the candidate.
         exec_params: Dict[str, Any] = {
-            "strategy_id": strategy_id, "solver": solver}
+            "strategy_id": strategy_id, "solver": solver, "repair_note": repair_note}
         if task.get("input_resources"):
             exec_params["input_resources"] = copy.deepcopy(task["input_resources"])
         if prediction_id:
@@ -4390,6 +4417,7 @@ class ORHarness:
                     self.home, submitted.read_bytes(), kind="script",
                     source="framework-submitted script before attempt; execution status is separate")
                 self.actions.amend_action_params(action.action_id, artifacts=artifacts)
+            self.actions.amend_action_params(action.action_id, formal_execution_started_at=time.time())
             record = self._run_executor(
                 Path(code_path), Path(workspace), solver=str(solver),
                 task_id=str(task["task_id"]), strategy_id=str(strategy_id),
@@ -4433,8 +4461,14 @@ class ORHarness:
             # ``linked_execution_id``, which is what makes the close-out see
             # the failure as its own observation rather than a gap. A scored
             # attempt keeps its prediction claim, even on this failure path;
-            # a repaired submission needs a fresh plan-next selection. The
-            # legacy release helper below leaves scored adoptions consumed.
+            # a local repair can use a remaining slot in the same selection.
+            # The release helper never frees a real start.
+            claimed = self.actions.get(action.action_id)
+            if claimed and not claimed.params.get("formal_execution_started_at"):
+                self.actions.end_action(action.action_id, status="failed", outcome={
+                    "phase": "pre_execution", "error": f"{type(exc).__name__}: {exc}"})
+                self._release_prediction_claim(str(prediction_id), action.action_id, reason=str(exc))
+                raise
             self._stage_interrupted_attempt(
                 action, exc, profile=profile, strategy_id=str(strategy_id),
                 solver=solver, method_planned=method_planned,
@@ -4575,8 +4609,8 @@ class ORHarness:
                 info = dict(bound.trace.model_info or {})
                 binding = {
                     "prediction_id": str(prediction_id),
-                    "bound": bool(info.get("bound_action_id")
-                                  == action.action_id),
+                    "bound": bool(info.get("bound_action_id") == action.action_id or
+                                  action.action_id in (info.get("execution_bindings") or {})),
                     "comparable": bound.trace.comparable,
                     # The config the candidate ASKED FOR vs the config that
                     # really took effect, now that the run reported it. This
@@ -4951,6 +4985,10 @@ class ORHarness:
                                           "cost incurred is kept, no solve "
                                           "result is fabricated")},
                         cost=cost_vector)
+                    pid = (act.params or {}).get("prediction_id")
+                    if pid:
+                        self._release_prediction_claim(pid, act.action_id,
+                            reason="session stop; release only if formal dispatch never started")
                     recorded.append({"action_id": act.action_id,
                                      "shape": "running_action_interrupted"})
             else:
@@ -6912,7 +6950,8 @@ class ORHarness:
                 "whether the check or its evidence is wrong/incomplete "
                 "(correct it and re-run check-task on THIS execution — no new "
                 "attempt), or whether the model/implementation is wrong "
-                "(obtain a fresh plan-next selection before a new attempt). "
+                "(reuse P with a repair note for a bounded local technical repair; "
+                "obtain fresh plan-next for substantive strategy changes or exhausted permission). "
                 "The failed attempt stays recorded with its real cost and can "
                 "be cited as contrast evidence. Before the answer is "
                 "committed, use task-based evidence; after it is committed, "

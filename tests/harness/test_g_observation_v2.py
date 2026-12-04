@@ -17,7 +17,7 @@ from or_harness.world_model.history_retrieval import global_g_statistics
 
 class TestGObservationV2(GCase):
     def observe(self, prediction, record):
-        summary = SimpleNamespace(benefit={}, eligibility={})
+        summary = SimpleNamespace(benefit={}, eligibility={}, terminal_execution_id=record.execution_id if record else None)
         observe_faithful_g(summary, [record] if record else [], prediction, store=self.h.store)
         return summary
 
@@ -28,6 +28,7 @@ class TestGObservationV2(GCase):
                 ('standard', 'invalid_standard', None),
                 ('uncertain', 'unknown', None)):
             with self.subTest(episode=episode):
+                self.task = {**self.task, 'task_id': 'factory-' + episode}
                 p = self.predict_g(episode=episode)
                 r = self.run_g(p)
                 checked = self.check_g(r, coverage='partial', check_spec={}, evidence_status=status)
@@ -131,6 +132,7 @@ class TestGObservationV2(GCase):
         matching = [g for g in summary['groups'].values() if g.get('mean_benefit_abs_error') is not None]
         self.assertEqual(len(matching), 1)
         self.assertAlmostEqual(matching[0]['mean_benefit_abs_error'], .7)
+        self.task = {**self.task, 'task_id': 'next-factory'}
         self.predict_g(episode='next')
         context = self.provider.requests[-1]['prediction_context']
         pair = next(row for row in context['prediction_execution_pairs']['pairs']
@@ -185,6 +187,7 @@ class TestGObservationV2(GCase):
         stats = global_g_statistics(build_paired_feedback(self.h)['pairs'])
         self.assertEqual((stats['n_pairs'], stats['n_scored']), (1, 1))
         self.assertAlmostEqual(stats['brier'], .49)
+        self.task = {**self.task, 'task_id': 'next-factory'}
         self.predict_g(episode='next')
         request = self.provider.requests[-1]
         self.assertEqual(request['benefit_convention']['observation_rule_version'], FAITHFUL_G_OBSERVATION_VERSION)

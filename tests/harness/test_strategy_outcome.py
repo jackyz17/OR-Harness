@@ -330,12 +330,13 @@ class TestUnifiedSolving(HarnessTestCase):
         self.assertEqual(self.h.actions.get(r.action_id).params['decision_choice_action_id'],chosen['action_id'])
         with patch.object(self.h,'_run_executor') as run,self.assertRaises(ValueError):self.run_selected(plan)
         run.assert_not_called()
-        self.assertEqual(len(self.h.actions.query(action_type='execute_strategy')),1)
+        self.assertEqual(sum(bool(a.linked_execution_id) for a in self.h.actions.query(action_type='execute_strategy')),1)
 
     def test_normal_loop_positive_receipt_zero_skip_and_existing_maintenance(self):
         self.provider.decision=1;plan=self.plan();r=self.run_selected(plan)
         self.h.check_task_result(r.execution_id,{'reference_objective':1,'reference_source':'independent'})
-        self.h.record(r);closed=self.h.close_episode('unified','E')
+        self.h.record(r);self.h.report_action('finish_task',self.task,'E')
+        closed=self.h.close_episode('unified','E')
         j=closed['induction_schedule']['pending_ids'][0]
         self.assertEqual(self.h.close_episode('unified','E')['induction_schedule']['pending_ids'],[j])
         self.h.induction_material(induction_id=j)
@@ -360,6 +361,7 @@ class TestUnifiedSolving(HarnessTestCase):
         record=self.run_selected(plan)
         self.assertFalse(record.quality['feasible'])
         self.h.record(record)
+        self.h.report_action('finish_task',self.task,'E',outcome={'reason':'candidate abandoned'})
         closed=self.h.close_episode('unified','E',terminal_state='failed')
         job=closed['induction_schedule']['pending_ids'][0]
         self.h.induction_material(induction_id=job)
@@ -367,12 +369,13 @@ class TestUnifiedSolving(HarnessTestCase):
             'conclusion':'The code exception supplies no evaluable result for the proposed endpoint check.'})
         self.assertEqual(result['induction_receipt']['prediction_id'],plan['selected_prediction_id'])
         self.assertEqual(self.h.close_episode('unified','E')['induction_schedule']['pending_ids'],[])
-        with self.assertRaisesRegex(ValueError,'consumed'):
+        with self.assertRaisesRegex(ValueError,'closed|ended|consumed'):
             self.run_selected(plan)
 
     def test_invalid_independent_peaks_omit_the_dimension(self):
-        for peak in (0,-1,float('inf'),float('nan')):
+        for index,peak in enumerate((0,-1,float('inf'),float('nan'))):
             with self.subTest(peak=peak):
+                self.task={**self.task,'task_id':'invalid-peak-'+str(index)}
                 plan=self.plan(cost_scales={'tool_calls':peak})
                 score=plan['selected_score']
                 self.assertIsNone(score['cost_normalized'])

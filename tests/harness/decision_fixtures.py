@@ -95,6 +95,7 @@ def bind_legacy(h,prediction_id,action_id):
     if not a or (a.params or {}).get('prediction_id')!=prediction_id or not (a.params or {}).get('scored_adoption'):
         p.trace.model_info['execution_decision_required']=False
         p.trace.model_info['fixture_protocol']='legacy-binding-import'
+        p.trace.model_info.pop('execution_policy', None)
         h.strategy_predictions._save(p)
     return h.bind_strategy_outcome(prediction_id,action_id)
 

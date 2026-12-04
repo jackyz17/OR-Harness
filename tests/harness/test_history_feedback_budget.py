@@ -680,7 +680,7 @@ class TestEndToEndPriority(M4Case):
         # figure is a fixture calibration, not a minimum deployment budget:
         # it stays above the protected core (which includes the system
         # prompt) while forcing history-first trimming.
-        os.environ["OR_HARNESS_INPUT_BUDGET_TOKENS"] = "28000"
+        os.environ["OR_HARNESS_INPUT_BUDGET_TOKENS"] = "31000"
         try:
             prediction = planned_prediction(
                 self.h, task, {"action_type": "execute_strategy",

@@ -6,8 +6,8 @@ Use this reference to close a task, read the resulting evaluations, and interpre
 
 | Unit | What it covers |
 |---|---|
-| Attempt | One recorded `execute_strategy` action and its execution. The script may make multiple solver calls. |
-| Strategy execution window | One selection round, including its modeling, attempts, repairs, and checks. Each selection gets a `round_index`. |
+| Execute | One real `execute_strategy` action and independent execution evidence. A script may make multiple solver calls. |
+| Candidate Attempt / implementation window | One selected frozen Prediction, including modeling, bounded Executes, local repairs and checks; one candidate Evaluation. |
 | Episode | The task interaction through its terminal state. |
 
 ## 2. Closing an episode
@@ -31,24 +31,24 @@ Each `check-task` creates a new revision. Its G assessment is bound to that acti
 
 The action log and execution records supply the observed results for each bound prediction.
 
-- **Benefit** uses the prediction's declared metric, unit, and scope. A strategy window uses the last qualified in-scope attempt for its solution observation. The original-task check is reported under `evaluations[].benefit.task_check` alongside solver quality.
+- **Benefit** uses the prediction's declared metric, unit, and scope. New candidate windows attribute G to the terminal authorized Execute in submission order, with its own fidelity and task-check evidence; earlier technical failures remain separate facts and never become false G=0. The original-task check is reported under `evaluations[].benefit.task_check` alongside solver quality.
 - **Cost** uses `ExpectedCost.scope`. Add cumulative resource measurements once per attempt, including failed attempts. Current remaining-scope `retries` counts started corrective rounds from the decision anchor with complete host coverage, rather than summing execution increments. Read `n_measured` and `complete` before comparing a value.
-- **Risk** uses the observation unit for each [risk event](#technical-r-observations). Implementation R reads the selected candidate window; timeout/environment R read the bound formal attempt.
+- **Risk** uses the observation unit for each [risk event](#technical-r-observations). Implementation R reads the selected candidate window; timeout/environment R read the first formal Execute; later events remain execution facts.
 
 | Cost scope | Measurements |
 |---|---|
 | `attempt` | The bound execution. |
 | `strategy_window` | The matching selection round. Two in-scope executions with 11 and 17 seconds of solver time contribute 28 seconds. |
-| `remaining_to_candidate_end` (default) | Current `wm-c-window/3`: shared plan-next `ended_at` through the next real plan-next `started_at` or actual task termination; include current implementation, checks, repairs and failure analysis. Exclude planning and later candidates. |
+| `remaining_to_candidate_end` (default) | Current `wm-c-window/3`: shared plan-next `ended_at` through confirmed candidate completion, the next real plan-next `started_at` or actual task termination; include current implementation, checks, repairs and failure analysis. Exclude planning and later candidates. |
 | `remaining_to_task_end` (historical) | Archived `/2` uses planning `ended_at` through task termination; archived `/1` keeps `started_at`. |
 
-For current C, the end must be a real next planning start or task termination. An arbitrary last action is not task end. `remaining_latency_s` is one wall-clock span, not summed runtimes. `output_tokens` combines trustworthy solving-Agent completions and independent in-window WM completions once; planning and induction are excluded. Raw `llm_tokens` still means input plus output for usage/budgets. The host supplies timed usage/coverage, sliced by Harness; missing boundaries or incomplete counters keep dimensions Unknown or lower bounds, never zero. See [record/usage commands](commands.md#6-record-facts-and-cost).
+For current C, the end must be confirmed candidate completion, a real next planning start or task termination; retries, record and closeout publication alone do not end it. An arbitrary last action is not task end. `remaining_latency_s` is one wall-clock span, not summed runtimes. `output_tokens` combines trustworthy solving-Agent completions and independent in-window WM completions once; planning and induction are excluded. Raw `llm_tokens` still means input plus output for usage/budgets. The host supplies timed usage/coverage, sliced by Harness; missing boundaries or incomplete counters keep dimensions Unknown or lower bounds, never zero. See [record/usage commands](commands.md#6-record-facts-and-cost).
 
 ## 4. The per-field evaluation
 
 Current `retries` forecasts use `wm-retry-corrective-rounds/1`: count distinct
-extra correction/retry rounds started from this decision through confirmed task
-termination, including later strategy rework. Initial implementation and planned
+extra correction/retry rounds started from this decision through the candidate
+end, excluding later independent candidates. Initial implementation and planned
 substeps are excluded. A formal failure, local repair and resubmission in one
 continuous round count once. Complete host corrective coverage is required;
 otherwise report a lower bound/Unknown without scoring it as a complete actual.
@@ -69,7 +69,7 @@ on both sides and report their coverage.
 
 Read `binding_mismatch` for recorded disagreements and `binding_unknown` for unreported fields. A wrong task, episode, strategy, or round, or a prediction made after the action started, blocks the comparison. A reported solver or config deviation blocks outcome comparisons and keeps measured cost. Missing config receipts and differences in method wording are reported for review. Check the action's `execution_config` for observed values and sources.
 
-If the executor raises before returning a record, close-out has a linked failure fact for the interrupted attempt. Read that failure and its measurements separately from the retry. For each evaluation, `bound_action_id` locates the action, `eligibility` explains which fields can be compared, and `calibratable` is true when at least one field was evaluated. Read `exclusion_reasons` when none can be compared. Running scopes stay `pending`.
+If the executor raises before returning a record, close-out has a linked failure fact for the interrupted attempt. Read that failure and its measurements separately from the retry. `bound_action_id` remains the first Execute compatibility pointer; ActionLog entries sharing the prediction and original selection define all authorized Executes. `execution_bindings` retains per-action observations and `retry_of` links consecutive submissions. In each evaluation, `eligibility` explains which fields can be compared, and `calibratable` is true when at least one field was evaluated. Read `exclusion_reasons` when none can be compared. Running scopes stay `pending`.
 
 ## 5. The experience calibration summary
 
@@ -104,7 +104,10 @@ even when repaired locally or recovered internally. Zero needs actual
 implementation and complete coverage; final execute success alone is insufficient.
 Expected handling, probes and confirmed environment/framework faults do not label
 implementation risk. Timeout/environment labels in `r_events_observation.events`
-retain their bound formal execution scopes.
+target the first formal Execute for new candidate permissions; later event facts remain recorded.
+Report `candidate_complete=true` only after the candidate's necessary checks and
+repairs are complete: it closes C/R's implementation window and Execute permission.
+Closeout publication revokes the old permission but cannot supply a missing measured end time.
 
 `execution_features.technical_outcome` is still the separate formal submission
 diagnostic under `wm-r-technical/1`. It can report formal success 0 after a valid
@@ -177,3 +180,5 @@ Use minimum sufficient verification; neither Unknown nor G=0 requires an extra s
 ## 6. Retention and late evidence
 
 Read saved evaluations through `inspect --bank evaluations --evaluation EV`. Use the published scope/version and coverage; do not recover missing evidence from a current task or guess past facts. Released working inputs require a fresh decision, as described in [context reuse and expiry](world_model_contract.md#context-reuse-and-expiry). Late checks are for actual new facts or corrected evidence, never for forcing a positive G label.
+
+Candidate-window permissions use the existing decision contract `wm-u-decision/2`, frozen with the retry policy in each prediction. Archived `/1` permissions remain one-execute records. Calibration groups and global bases separate these policies; older facts can remain explicitly broader references. No historical window is migrated or relabelled.

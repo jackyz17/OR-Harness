@@ -86,7 +86,7 @@ class TestBuild64Implementation(GCase):
         e = evaluate_strategy_prediction(p, s)
         scopes = e.risk['r_events_observation']['events']
         self.assertEqual(scopes['implementation_failure']['scope'], 'selected_candidate_implementation_window')
-        self.assertEqual(scopes['timeout']['scope'], 'bound_formal_execution')
+        self.assertEqual(scopes['timeout']['scope'], 'first_formal_execution')
         self.assertEqual(e.cost['per_dim']['retries']['actual'], 0)
         self.assertIsNone(e.cost['per_dim']['retries']['log_error'])
 
@@ -213,7 +213,7 @@ class TestBuild64Implementation(GCase):
         self.assertEqual([a.action_id for a in selections], [c.action_id])
         self.assertEqual(implementation_window(p, self.h.actions.query(task_id=self.task['task_id']))['start'], c.started_at)
         work = Path(self.home)/p.prediction_id
-        with self.assertRaisesRegex(ValueError, 'consumed|bound|claimed'):
+        with self.assertRaisesRegex(ValueError, 'repair_note'):
             self.h.execute(self.task, None, str(work/'solve.py'), str(work),
                            prediction_id=p.prediction_id, episode_id='ep1')
 

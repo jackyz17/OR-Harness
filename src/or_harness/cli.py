@@ -531,6 +531,7 @@ def cmd_execute(args) -> int:
                                config=(_load_json_arg(args.config) if getattr(args,'config',None) else None),
                                adapted_from=adapted_from,
                                adaptation=getattr(args, "adaptation", None),
+                               repair_note=getattr(args, "repair_note", None),
                                used_entry_ids=used_entry_ids)
         except BudgetExhausted as exc:
             # The task is STOPPED: refused BEFORE anything ran, so no
@@ -2457,6 +2458,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "comes solely from the script's result.json "
                         "'method_performed' receipt, never from this plan")
     p.add_argument('--config',default=None,metavar='JSON_OR_FILE',help='optional execution configuration assertion; must equal the selected candidate config before launch')
+    p.add_argument('--repair-note', default=None, metavar='TEXT',
+                   help='local technical repair under the same selected candidate; required for a formal Retry')
     p.add_argument("--adapted-from", default=None, metavar="EXEC_IDS",
                    help="comma-separated execution ids this attempt was "
                         "ADAPTED FROM (the recall hits you actually read). "

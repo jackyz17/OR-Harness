@@ -150,7 +150,7 @@ class TestCandidateWindows(CandidateWindowCase):
         # fabricated execution record behind it.
         self.assertEqual(fact["conditions"]["scope"], COST_CANDIDATE_SCOPE)
         self.assertEqual(fact["window"]["selection_action_id"], choice.action_id)
-        self.assertEqual(fact["window"]["end_basis"], "next_plan_start")
+        self.assertEqual(fact["window"]["end_basis"], "implementation_complete")
         self.assertEqual(fact["execution_ids"], [])
         self.assertIsNotNone(fact["values"].get("remaining_latency_s"))
         self.assertNotIn("tool_calls", fact["values"])

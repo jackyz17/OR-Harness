@@ -324,8 +324,8 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
             and (f.get("requires_correction") or f.get("obstructed")) for f in facts))
     complete = bool(boundaries) and any(c.get("complete") and c.get("implemented")
                      and c["from"] <= start and c["through"] >= end for _, c in coverages)
-    crossing = [a.action_id for a in own_actions if end is not None and a.ended_at is not None
-                and a.started_at <= end < a.ended_at]
+    crossing = [a.action_id for a in own_actions if end is not None
+                and a.started_at <= end and (a.ended_at is None or end < a.ended_at)]
     if any(source["basis"] == "finish_task" for source in end_sources):
         crossing += [a.action_id for a in actions if a.action_type == "execute_strategy"
                      and a.source != "hypothetical"

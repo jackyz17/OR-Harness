@@ -15,7 +15,7 @@ In formal experiments, cross-task memory comes only through the configured Harne
 
 ## Workflow
 
-Prepare/recall → select → execute and self-check/record → commit/close → complete any scheduled review. A substantive model or implementation repair returns to selection; a corrected check stays on the same execution.
+Prepare/recall → select → execute and self-check/record → commit/close → complete any scheduled review. A substantive strategy change returns to selection. Local technical repairs may reuse the frozen selection within its execution allowance; a corrected check stays on the same execution.
 
 ### 1. Prepare and recall
 
@@ -46,7 +46,7 @@ orx --world-model URL::MODEL plan-next --task task.json --episode E --candidates
 
 Read `result.selected_prediction_id` (P), `result.selected_score`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`. With no selected P, inspect `result.plan.status`, `truncation_reason` and refusal details; correct the cause before planning again. Decision completion establishes the implementation observation anchor. See [planning commands](references/commands.md#4-plan-and-inspect-predictions).
 
-C covers planning completion through the next planning start or task end, including current-candidate checks and repairs. It excludes later independent candidates and planning calls. The host reports Agent usage; Harness adds independent in-window world-model output once. See [C observations](references/episode_closeout.md#c-observations) for the shared boundary.
+C covers planning completion through confirmed candidate completion, the next planning start or task end, including current-candidate checks and repairs. It excludes later independent candidates and planning calls. The host reports Agent usage; Harness adds independent in-window world-model output once. See [C observations](references/episode_closeout.md#c-observations) for the shared boundary.
 
 Carry the selected `capability_gain.verification_conditions` into the solve. See [strategy_outcome.md](references/strategy_outcome.md) for scoring and settings.
 
@@ -109,7 +109,7 @@ Read `result.state`:
   and not a block on planning a different candidate.
 - `failed`: a declared check found a violation. Decide whether the task reading,
   model, implementation or check is wrong; fix a bad check on the SAME
-  execution and re-plan only for a real model/implementation problem.
+  execution and re-plan for a substantive strategy change. A local code/API repair may reuse P with `--repair-note TEXT`.
 - `insufficient`: neither a pass nor a failure, and not by itself a reason for a
   complete re-solve.
 
@@ -120,8 +120,14 @@ Record verification artifacts and actual cost through the existing verify action
 `reflection_material` carries the task reference, method, artifacts, solution,
 check report and prior attempts. Reuse the returned evidence; batch necessary
 reads rather than issuing an inspect per field or rereading unchanged material. Record every real
-attempt with `record --usage-file`. Start at most three retries after the first
-execution; a re-check on the same execution is not a new attempt. See
+Execute with `record --usage-file`. Each task permits at most three selected
+candidate Attempts; each permits the first Execute plus at most two local
+repair retries (or the smaller configured allowance). Retries keep P and use
+`--repair-note TEXT`. Real failed executions consume this allowance. A changed
+solver interface, method, material configuration or problem scope, an ended
+window, or exhausted allowance requires fresh `plan-next`; reselecting a label
+does not reset permission. Do not use all retries when the strategy should be
+abandoned. A re-check on one execution consumes no Execute slot. See
 [self-check detail and examples](references/self_check.md) and
 [task-check fields](references/commands.md#5-execute-and-check).
 

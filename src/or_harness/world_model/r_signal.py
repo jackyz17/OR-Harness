@@ -330,13 +330,18 @@ def bound_r_observation(harness, prediction, action, *, cutoff=None):
                                              ("label", "reason", "observation_rule_version", "scoring_rule_version", "unit", "scope")}
         fact.update(copy.deepcopy(R_CONVENTION))
         fact.update(window)
+        from or_harness.world_model.execution_policy import execution_actions
+        fact["formal_execution_ids"] = [a.linked_execution_id for a in execution_actions(harness, prediction)
+            if a.linked_execution_id and (cutoff is None or (a.ended_at is not None and a.ended_at <= cutoff))]
         fact["actual_solver_interface"] = fact.get("solver_interface")
         fact["solver_interface"] = canonical_solver_interface(prediction.candidate.solver)
         fact["interface_source"] = "CandidateRef.solver at prediction time"
         fact["r_events"]["implementation_failure"] = {"label": window["label"],
             "basis": window["reason"], "scope": window["scope"]}
         for name in ("timeout", "environment_failure"):
-            fact["r_events"][name]["scope"] = "bound_formal_execution"
+            from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
+            fact["r_events"][name]["scope"] = ("first_formal_execution"
+                if prediction_policy(prediction)["version"] == CONTRACT else "bound_formal_execution")
     return fact
 
 
@@ -579,7 +584,9 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
     Interface rates reuse the deduplicated selected-window facts below;
     support counts labelled episodes, never structure-group totals.
     """
-    current, legacy = [], []
+    from or_harness.world_model.execution_policy import configured_policy, policy_key
+    active_policy_key = policy_key(configured_policy())
+    current, legacy, incompatible = [], [], []
     for evaluation, prediction in samples:
         # R is a statement about a REAL execution (or an observed selected
         # implementation). A cost-only evaluation of a candidate that never
@@ -590,8 +597,12 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                 (evaluation.risk or {}).get("implementation_observation")):
             continue
         convention = (prediction.trace.model_info or {}).get("risk_convention") or {}
-        (current if convention.get("observation_rule_version") == R_OBSERVATION_VERSION
-         else legacy).append((evaluation, prediction))
+        if convention.get("observation_rule_version") != R_OBSERVATION_VERSION:
+            legacy.append((evaluation, prediction))
+        elif policy_key(prediction) == active_policy_key:
+            current.append((evaluation, prediction))
+        else:
+            incompatible.append((evaluation, prediction))
     formal = _formal_technical_r_statistics(facts_by_episode, legacy, min_samples=min_samples)
     facts, coverage_gaps = {}, []
     if harness is not None:
@@ -605,6 +616,8 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                     continue
                 prediction = harness.strategy_predictions.get(choice.outcome["prediction_id"])
                 if not prediction or (prediction.trace.model_info.get("risk_convention") or {}).get("observation_rule_version") != R_OBSERVATION_VERSION:
+                    continue
+                if policy_key(prediction) != active_policy_key:
                     continue
                 action_id = prediction.trace.model_info.get("bound_action_id")
                 action = harness.actions.get(action_id) if action_id else None
@@ -653,7 +666,8 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                 scores[name].append({"identity": identity, "probability": probability,
                                      "brier": (probability - label) ** 2})
     counts = _event_label_counts(list(facts.values()))
-    n_formal = sum(bool(f.get("execution_id")) for f in facts.values())
+    n_formal = len({eid for f in facts.values()
+                    for eid in (f.get("formal_execution_ids") or [f.get("execution_id")]) if eid})
     events, coverage = {}, {}
     for name in R_EVENTS:
         rows = scores[name]
@@ -714,10 +728,12 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                      "n_scorable": len(scores["implementation_failure"])},
         "coverage_by_event": coverage, "selected_without_execution": coverage_gaps,
         "historical_formal": formal,
+        "execution_policy": configured_policy(),
+        "incompatible_policy_samples": len(incompatible),
         "runtime_coverage": copy.deepcopy(formal.get("runtime_coverage") or {}),
         "aggregation": {"scoring_rule_version": R_SCORING_VERSION, "aggregation": "max_common_event",
                         "note": "maximum single-event score, not a joint event"},
-        "note": "implementation uses selected windows; timeout/environment use formal attempts; historical formal statistics are separate"}
+        "note": "implementation uses selected windows; timeout/environment use the first formal Execute; incompatible policies are excluded, historical formal statistics are separate"}
 
 
 def _empty_event_base_rate():

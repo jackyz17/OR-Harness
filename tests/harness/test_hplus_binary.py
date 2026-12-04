@@ -59,10 +59,16 @@ class BinaryCase(RuleCase):
         candidate={'strategy_id':'endpoint','solver':'python','method':METHOD}
         return planned_prediction(self.h,task,candidate,name),task
 
+    def close_candidate_episode(self, task_id, episode_id, **kwargs):
+        if not self.h.store.get_closeout_registry(task_id, episode_id):
+            self.h.report_action('finish_task', {'task_id': task_id, 'family': 'assignment'}, episode_id,
+                                 outcome={'reason': 'fixture task terminated'})
+        return self.h.close_episode(task_id, episode_id, **kwargs)
+
     def closed(self,name='hplus-training',decision=1):
         p,task=self.predict(name,decision)
         _,record=self.solve(name,prediction_id=p.prediction_id)
-        close=self.h.close_episode(name,name)
+        close=self.close_candidate_episode(name,name)
         return p,record,close
 
     def empty(self,job_id,**extra):
@@ -95,7 +101,7 @@ class TestBinaryHplus(BinaryCase):
         self.assertNotEqual(action.action_id,job['solve_action_id'])
         self.assertIn(record.execution_id,action.outcome['execution_ids'])
         self.assertEqual(get_value(self.h.store,job['receipt_ref'])['induction_action_id'],action.action_id)
-        self.assertTrue(self.h.close_episode(record.task_id,record.task_id)['induction_schedule']['completed'])
+        self.assertTrue(self.close_candidate_episode(record.task_id,record.task_id)['induction_schedule']['completed'])
         self.assertEqual(self.h.process_induction_jobs(review)['results'],[])
         self.assertEqual(len(self.h.actions.query(action_type='induce')),1)
         receipt=get_value(self.h.store,job['receipt_ref'])
@@ -115,7 +121,7 @@ class TestBinaryHplus(BinaryCase):
             else:
                 p,task=self.predict(n,value)
             _,record=self.solve(n,prediction_id=p.prediction_id)
-            closed=self.h.close_episode(n,n,induction_decision='allow')
+            closed=self.close_candidate_episode(n,n,induction_decision='allow')
             j=next(j for j in closed['induction_schedule']['jobs'] if j['prediction_id']==p.prediction_id)
             self.assertEqual(j['signal']['decision_status'],state)
             self.assertEqual(j['state'],'skipped')
@@ -124,7 +130,7 @@ class TestBinaryHplus(BinaryCase):
             with self.assertRaises(ValueError):
                 self.h.induce(induction_id=j['induction_id'],relations=[{**SHORT_RULE,'evidence':[record.execution_id]}])
         p,_=self.predict('not-executed',1)
-        result=self.h.close_episode('not-executed','not-executed')
+        result=self.close_candidate_episode('not-executed','not-executed')
         self.assertIn(p.prediction_id,result['induction_schedule']['unobserved_prediction_ids'])
         self.assertFalse(jobs(self.h,task_id='not-executed'))
 
@@ -135,7 +141,7 @@ class TestBinaryHplus(BinaryCase):
         (work/'solve.py').write_text("raise ValueError('broken code')\n")
         r=execute_scored(self.h,task,None,str(work/'solve.py'),str(work),prediction_id=p.prediction_id,episode_id='failed')
         self.h.record(r)
-        close=self.h.close_episode('failed','failed',terminal_state='failed')
+        close=self.close_candidate_episode('failed','failed',terminal_state='failed')
         job=close['induction_schedule']['jobs'][0]
         self.assertEqual(job['state'],'pending')
         self.assertTrue(job['signal']['gaps'])
@@ -212,9 +218,9 @@ class TestBinaryHplus(BinaryCase):
         job=jobs(self.h)[0]
         self.assertEqual(receipt_observation(self.h,job)['label'],1)
         self.solve('independent',use=entry_id,parameters=(812,200))
-        self.h.close_episode('independent','independent')
+        self.close_candidate_episode('independent','independent')
         self.solve('boundary',use=entry_id,boundary=True)
-        self.h.close_episode('boundary','boundary')
+        self.close_candidate_episode('boundary','boundary')
         observation=receipt_observation(self.h,job)
         self.assertEqual(observation['label'],1,observation)
         self.assertEqual(observation['hypothesis_outcome'],'refuted')
@@ -301,7 +307,7 @@ class TestBinaryHplus(BinaryCase):
         _,r1=self.solve('switch',prediction_id=p1.prediction_id)
         p2,_=self.predict('switch',0)
         _,r2=self.solve('switch',prediction_id=p2.prediction_id)
-        closed=self.h.close_episode('switch','switch')
+        closed=self.close_candidate_episode('switch','switch')
         items=closed['induction_schedule']['jobs']
         positive=next(j for j in items if j['prediction_id']==p1.prediction_id)
         self.assertEqual(positive['execution_ids'],[r1.execution_id])
@@ -334,21 +340,21 @@ class TestBinaryHplus(BinaryCase):
 
     def test_positive_revision_maximum_only_then_agent_activation_and_later_independent_90(self):
         _,training=self.solve()
-        self.h.close_episode('training','training')
+        self.close_candidate_episode('training','training')
         upper={**SHORT_RULE,'when':'Maximize an objective increasing in X over a computable integer X interval.',
                'do':'Enumerate Y, take the upper X endpoint for maximization, and compare objectives. Disable on a nonmonotone objective.'}
         entry_id=self.h.induce(relations=[{**upper,'evidence':[training.execution_id],
             'publication':{'state':'published','reason':'Agent checks maximization and limits the initial scope to upper-endpoint use.'}}])['relations'][0]['saved']
         upper_method={'name':'upper endpoint for maximization','steps':[upper['do']]}
         _,old_transfer=self.solve('old-max-transfer',parameters=(941,190),maximize=True,use=entry_id,performed_method=upper_method)
-        self.h.close_episode('old-max-transfer','old-max-transfer')
+        self.close_candidate_episode('old-max-transfer','old-max-transfer')
         _,old_boundary=self.solve('old-boundary',boundary=True,use=entry_id)
-        self.h.close_episode('old-boundary','old-boundary')
+        self.close_candidate_episode('old-boundary','old-boundary')
         self.assertEqual(self.h.sbank.get(entry_id).rule['active_version'],1)
         p,_=self.predict('adapt-min',1,parameters=(1000,300))
         _,r=self.solve('adapt-min',parameters=(1000,300),prediction_id=p.prediction_id)
         self.assertEqual(r.quality['objective'],367)
-        closed=self.h.close_episode('adapt-min','adapt-min')
+        closed=self.close_candidate_episode('adapt-min','adapt-min')
         job_id=closed['induction_schedule']['pending_ids'][0]
         material=self.h.induction_material(induction_id=job_id)
         regressions=[]
@@ -383,11 +389,11 @@ class TestBinaryHplus(BinaryCase):
             self.h.get_prediction_context(frozen.trace.model_info['prediction_context_id'])
         p,_=self.predict('independent',0)
         _,independent=self.solve('independent',use=entry_id,version=2,prediction_id=p.prediction_id)
-        self.h.close_episode('independent','independent')
+        self.close_candidate_episode('independent','independent')
         self.assertEqual(independent.quality['objective'],90)
         p,_=self.predict('new-boundary',0,boundary=True)
         self.solve('new-boundary',boundary=True,use=entry_id,version=2,prediction_id=p.prediction_id)
-        self.h.close_episode('new-boundary','new-boundary')
+        self.close_candidate_episode('new-boundary','new-boundary')
         self.assertEqual(self.h.sbank.get(entry_id).rule['active_version'],1)
         self.h.induce(relations=[{'entry_id':entry_id,'version':2,'publication':{'state':'published',
             'reason':'Agent confirms the sign-aware revision from derivation and actual checked use.'}}])

@@ -472,6 +472,12 @@ def trim_evidence_block(block: Dict[str, Any], max_chars: int, *,
     """
     block = copy.deepcopy(block or {})
     before = _size(block)
+    if kind == "local_attempt_changes":
+        # A group is an indivisible earlier/later contrast. Generic field
+        # shortening can silently destroy its meaning.
+        while block.get("groups") and _size(block) > max_chars:
+            block["groups"].pop()
+        return block, {"before_chars": before, "after_chars": _size(block)}
     removed: List[Dict[str, Any]] = []
     detail_ref = {
         "implementation_r_evidence": (
@@ -902,12 +908,44 @@ def _drop_joint_tail(request, stages, stage):
     return True
 
 
+def _changes_audit(request):
+    block = request.get("prediction_context", {}).get("local_attempt_changes") or {}
+    audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("attempt_changes") or {})
+    audit.setdefault("n_groups_selected", len(block.get("groups") or []))
+    audit.update(before_chars=_size(block) if block else 0, last_group_removal_reason=None)
+    return audit
+
+
+def _drop_changes(request, stages, reason, *, keep=1):
+    block = request.get("prediction_context", {}).get("local_attempt_changes") or {}
+    groups = block.get("groups") or []
+    if len(groups) <= keep:
+        return False
+    groups.pop()  # selection is relevance ordered; keep the best intact
+    stages.append({"stage": reason, "block": "local_attempt_changes", "removed_groups": 1})
+    if not groups:
+        request["prediction_context"].pop("local_attempt_changes", None)
+    return True
+
+
+def _finish_changes_audit(request, audit, stages):
+    block = request.get("prediction_context", {}).get("local_attempt_changes") or {}
+    delivered = len(block.get("groups") or [])
+    audit.update(n_groups_delivered=delivered, after_chars=_size(block) if block else 0,
+                 n_groups_removed_by_budget=audit["n_groups_selected"] - delivered)
+    if audit["n_groups_selected"] and not delivered:
+        removals = [s for s in stages if s.get("block") == "local_attempt_changes"]
+        audit["last_group_removal_reason"] = removals[-1]["stage"] if removals else "no_valid_selected_group"
+    return audit
+
+
 def _enforce_joint_request_budget(request, system_prompt, provider):
     """Joint branch of the existing request budget; all reductions are views."""
     budget = input_token_budget(candidate_count=len(request["candidates"]), provider=provider)
     max_tokens = budget["tokens"]
     before = measure_request(request, system_prompt, provider=provider)
     audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("joint_material") or {})
+    changes_audit = _changes_audit(request)
     stages = []
     # Apply existing feedback/noncore ceilings once at each actual location.
     # GCR is one deduplicated shared ceiling, not N individually clipped views.
@@ -923,16 +961,24 @@ def _enforce_joint_request_budget(request, system_prompt, provider):
         return sum(_size(view[key]) for _, view in _joint_contexts(request)
                    for key in (*SIGNAL_BLOCKS, "local_attempt_changes") if key in view) + _size(request.get("shared_history") or {})
     while evidence_size() > gcr_evidence_budget_chars():
-        changes = request["prediction_context"].get("local_attempt_changes") or {}
-        if changes.get("groups"):
-            changes["groups"].pop()
-            stages.append({"stage": "joint_gcr_ceiling", "block": "local_attempt_changes", "removed_groups": 1})
+        if _drop_changes(request, stages, "gcr_lower_priority_groups"):
             continue
         if not _drop_joint_tail(request, stages, "joint_gcr_ceiling"):
             break
+    # Give the final contrast precedence over reducible statistical prose.
+    if evidence_size() > gcr_evidence_budget_chars() and (request["prediction_context"].get("local_attempt_changes") or {}).get("groups"):
+        for cid, view in _joint_contexts(request):
+            for key in SIGNAL_BLOCKS:
+                if key in view:
+                    view[key] = _gcr_evidence_summary(key, resolve_joint_material(view[key], request.get("shared_history") or {}))
+            _prune_joint_material(request)
+        if evidence_size() > gcr_evidence_budget_chars():
+            _drop_changes(request, stages, "gcr_ceiling_after_other_evidence_reduced", keep=0)
     def measured():
         return measure_request(request, system_prompt, provider=provider)
     current = measured()
+    while current["tokens"] > max_tokens and _drop_changes(request, stages, "input_lower_priority_groups"):
+        current = measured()
     # Same priority as the independent budget: history feedback, optional
     # background, local GCR tails, then compact statistical summaries.
     for cid, view in _joint_contexts(request):
@@ -946,7 +992,7 @@ def _enforce_joint_request_budget(request, system_prompt, provider):
         stages.append({**info, "candidate_id": cid})
         current = measured()
     noncore = ("harness_capability", "capability_version", "retrieval_evidence",
-               "hplus_feedback", "prediction_reminders", "notes", "local_attempt_changes")
+               "hplus_feedback", "prediction_reminders", "notes")
     for _ in range(12):
         if current["tokens"] <= max_tokens:
             break
@@ -994,6 +1040,17 @@ def _enforce_joint_request_budget(request, system_prompt, provider):
             _prune_joint_material(request)
             stages.append({"stage": "joint_gcr_summary", "candidate_id": cid, "signal": key})
             current = measured()
+    if current["tokens"] > max_tokens and (request["prediction_context"].get("local_attempt_changes") or {}).get("groups"):
+        for _, view in _joint_contexts(request):
+            for key in (*noncore, "prediction_execution_pairs"):
+                if current["tokens"] <= max_tokens:
+                    break
+                if view.get(key):
+                    view.pop(key)
+                    stages.append({"stage": "joint_optional_minimum", "block": key})
+                    current = measured()
+    if current["tokens"] > max_tokens:
+        _drop_changes(request, stages, "hard_input_limit_after_other_material_reduced", keep=0)
     _prune_joint_material(request)
     current = measured()
     audit.update(delivered=_joint_delivery(request),
@@ -1001,13 +1058,13 @@ def _enforce_joint_request_budget(request, system_prompt, provider):
         candidate_material_chars={row["candidate_id"]: _size(row["prediction_context"]) for row in request["candidates"]},
         retained_shared_fact_bodies=len(request.get("shared_history") or {}),
         gcr_ceiling_chars=gcr_evidence_budget_chars(), gcr_chars=evidence_size(),
-        attempt_changes={**((request.get("request_diagnostics") or {}).get("attempt_changes") or {}),
-            "n_groups_delivered": len((request["prediction_context"].get("local_attempt_changes") or {}).get("groups") or [])})
+        attempt_changes=_finish_changes_audit(request, changes_audit, stages))
     over = current["tokens"] > max_tokens
     return {**current, "bound_tokens": max_tokens, "bound_chars": budget["char_bound"],
         "budget": budget, "within_bound": not over, "sendable": not over,
         "before": {"tokens": before["tokens"], "chars": before["chars"]},
         "core": _core_sizes(request, system_prompt), "joint_material": audit,
+        "attempt_changes": audit["attempt_changes"],
         "n_trim_stages": len(stages), "trimming": stages,
         "over_budget": {"excess_tokens": max(0, current["tokens"] - max_tokens)} if over else None,
         "wire": {"excluded_keys": list(WIRE_EXCLUDED_REQUEST_KEYS)}}
@@ -1025,19 +1082,31 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
     if request.get("request_kind") == "joint_strategy_outcome_prediction":
         return _enforce_joint_request_budget(request, system_prompt, provider)
     context = request.get("prediction_context") or {}
-    changes = context.get("local_attempt_changes") or {}
-    while changes.get("groups") and sum(_size(context.get(key) or {}) for key in
-            (*SIGNAL_BLOCKS, "local_attempt_changes")) > gcr_evidence_budget_chars():
-        changes["groups"].pop()
+    changes_audit = _changes_audit(request)
+    stages: List[Dict[str, Any]] = []
+    def evidence_size():
+        return sum(_size(context[key]) for key in (*SIGNAL_BLOCKS, "local_attempt_changes") if key in context)
+    while evidence_size() > gcr_evidence_budget_chars() and _drop_changes(request, stages, "gcr_lower_priority_groups"):
+        pass
+    if evidence_size() > gcr_evidence_budget_chars() and (context.get("local_attempt_changes") or {}).get("groups"):
+        keys = tuple(key for key in SIGNAL_BLOCKS if key in context)
+        remaining = gcr_evidence_budget_chars() - _size(context.get("local_attempt_changes") or {})
+        _fit_blocks(context, keys, remaining, kind_for=lambda key: key, whole_cases=True)
+        if evidence_size() > gcr_evidence_budget_chars():
+            for key in keys:
+                context[key] = _gcr_evidence_summary(key, context[key])
+        if evidence_size() > gcr_evidence_budget_chars():
+            _drop_changes(request, stages, "gcr_ceiling_after_other_evidence_reduced", keep=0)
     budget = input_token_budget()
     max_tokens = int(budget["tokens"])
     before = measure_request(request, system_prompt, provider=provider)
-    stages: List[Dict[str, Any]] = []
 
     def measured() -> Dict[str, Any]:
         return measure_request(request, system_prompt, provider=provider)
 
     current = before
+    while current["tokens"] > max_tokens and _drop_changes(request, stages, "input_lower_priority_groups"):
+        current = measured()
     if current["tokens"] > max_tokens:
         context = request.get("prediction_context")
         context = context if isinstance(context, dict) else {}
@@ -1067,7 +1136,7 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
         # cheaper to lose than the calibration/evidence blocks below.
         noncore_keys = ("harness_capability", "capability_version",
                         "retrieval_evidence", "hplus_feedback",
-                        "prediction_reminders", "notes", "local_attempt_changes")
+                        "prediction_reminders", "notes")
         for key in noncore_keys:
             if current["tokens"] <= max_tokens:
                 break
@@ -1114,7 +1183,7 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
             progressed = False
             for key in ("harness_capability", "capability_version",
                         "retrieval_evidence", "hplus_feedback",
-                        "prediction_reminders", "notes", "local_attempt_changes",
+                        "prediction_reminders", "notes",
                         "g_candidate_evidence",
                         "implementation_r_evidence", "cost_evidence"):
                 if current["tokens"] <= max_tokens:
@@ -1198,6 +1267,19 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
             stages.append({"stage": "history_feedback:summary",
                            "summarised": True})
             current = measured()
+    if current["tokens"] > max_tokens and (context.get("local_attempt_changes") or {}).get("groups"):
+        # Match the joint path: exhaust optional pointers before sacrificing
+        # the last complete contrast, without changing requests lacking it.
+        for key in (*noncore_keys, "prediction_execution_pairs"):
+            if current["tokens"] <= max_tokens:
+                break
+            if context.get(key):
+                context.pop(key)
+                stages.append({"stage": "optional_minimum", "block": key})
+                current = measured()
+    if current["tokens"] > max_tokens:
+        _drop_changes(request, stages, "hard_input_limit_after_other_material_reduced", keep=0)
+        current = measured()
     core = _core_sizes(request, system_prompt)
     over = current["tokens"] > max_tokens
     block: Dict[str, Any] = {
@@ -1230,6 +1312,7 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
         "core": core,
         "n_trim_stages": len(stages),
         "trimming": stages,
+        "attempt_changes": _finish_changes_audit(request, changes_audit, stages),
         "wire": {
             "measured_object": "the request WITHOUT request_size",
             "excluded_keys": list(WIRE_EXCLUDED_REQUEST_KEYS),

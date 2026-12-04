@@ -234,6 +234,7 @@ class TestBuild73Joint(HarnessTestCase):
         record = self.h.execute(self.task, prediction_id=plan["selected_prediction_id"],
                                 code_path=str(script), workspace=str(workspace), episode_id="E")
         self.h.record(record)
+        self.h.report_action("finish_task", self.task, "E", outcome={"reason": "failed candidate abandoned"})
         closed = self.h.close_episode("joint", "E", terminal_state="failed")
         pending = [job for job in jobs(self.h) if job["state"] == "pending"]
         self.assertEqual([job["prediction_id"] for job in pending], [plan["selected_prediction_id"]])

@@ -31,10 +31,11 @@ def sample(interface, label, episode, selection, *, probability=.99,
         'solver_interface': interface, 'structure': structure,
         'r_events': {'implementation_failure': {'label': label}},
     }
+    from or_harness.world_model.execution_policy import configured_policy
     prediction = SimpleNamespace(
         prediction_id='p-' + str(selection),
         candidate=SimpleNamespace(solver=interface),
-        trace=SimpleNamespace(model_info={'risk_convention': copy.deepcopy(R_CONVENTION)}),
+        trace=SimpleNamespace(model_info={'risk_convention': copy.deepcopy(R_CONVENTION), 'execution_policy': configured_policy()}),
         risk=RiskStatement.from_dict({'events': [
             {'event': 'implementation_failure', 'probability': probability}]}))
     evaluation = SimpleNamespace(task_id='task', episode_id=episode,
@@ -171,6 +172,7 @@ class TestInterfaceProviderDelivery(GCase):
         for index in range(5):
             for interface in ('highspy', 'ortools'):
                 episode = interface + str(index)
+                self.task = {**self.task, 'task_id': 'rate-training-' + episode}
                 self.implement_local(interface, episode, defect=(interface == 'highspy' and index < 2))
                 self.close_g(episode)
         self.assertEqual(self.h.bank.count(), 0)  # no formal receipts or memory writes

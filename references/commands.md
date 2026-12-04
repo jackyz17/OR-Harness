@@ -91,7 +91,7 @@ Use `strategy_id` for a recorded method. Without one, the method receives a `can
 
 Jointly predict G/C/R/H+ for all candidates in one call using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`.
 
-If `selected_prediction_id` is null, read `plan.status`, `truncation_reason`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`; resolve that cause before planning again. Decision completion establishes the implementation observation anchor. Write the selected method's code, then execute using P. No separate selection call is required. A new formal attempt requires a fresh decision in the same episode.
+If `selected_prediction_id` is null, read `plan.status`, `truncation_reason`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`; resolve that cause before planning again. Decision completion establishes the implementation observation anchor. Write the selected method's code, then execute using P. No separate selection call is required. Local technical repair can reuse P and its original selection with `--repair-note TEXT`; a substantive strategy change requires a fresh decision in the same episode.
 
 `--cost-scales` declares resource scales. `--execution-context runner.json` overrides `OR_EXECUTION_CONTEXT`; a legacy phase does not enter C. See [scoring](strategy_outcome.md#3-score-one-or-more-candidates).
 
@@ -101,9 +101,9 @@ Optional confirmation or rejection of the saved decision. Read `result.action_id
 
 ## 5. Execute and check
 
-### `orx execute --task t.json --prediction PREDICTION_ID --code solve.py --workspace DIR [--episode ep1] [--method JSON] [--adapted-from ex_a,ex_b] [--adaptation TEXT] [--used-entry-ids ENTRY@VERSION]`
+### `orx execute --task t.json --prediction PREDICTION_ID --code solve.py --workspace DIR [--episode ep1] [--method JSON] [--repair-note TEXT] [--adapted-from ex_a,ex_b] [--adaptation TEXT] [--used-entry-ids ENTRY@VERSION]`
 
-Run the selected method using an unused P for the same task and episode. The saved candidate supplies strategy, solver and config. Use the selected candidate's configuration in the actual implementation and report the settings actually applied. Keep the script inside the workspace. A fresh isolated `/work` exposes read-only `solve.py` and declared inputs; write `result.json` and temporary `scratch/` (64 MiB total). Only this attempt's result is exported. Use in-process solver APIs; network and subprocess launches are blocked. The script wall-clock limit is separate from solver settings.
+Run the frozen selected method using P for the same task and episode. A candidate permits up to three formal Executes (first plus two local repairs), bounded by `OR_HARNESS_MAX_EXECUTION_RETRIES=2` (valid 0–2). Each task permits three selected candidates; task budgets still apply. A retry keeps the selection and P, declares `--repair-note TEXT`, and cannot overlap an unfinished Execute or reopen a closed window. Labels or repeated choose-next do not reset counts. The saved candidate supplies strategy, solver and config. Use the selected candidate's configuration in the actual implementation and report the settings actually applied. Keep the script inside the workspace. A fresh isolated `/work` exposes read-only `solve.py` and declared inputs; write `result.json` and temporary `scratch/` (64 MiB total). Only this attempt's result is exported. Use in-process solver APIs; network and subprocess launches are blocked. The script wall-clock limit is separate from solver settings.
 
 Keep real-instance solving inside formal execute. Before planning, only inspect structure and use tiny artificial API probes. See [file input and isolation](modeling.md#file-input-and-isolation).
 
@@ -128,7 +128,7 @@ json.dump(result, open('result.json', 'w'))
 
 Stamp `config` and `method_performed` with the current `OR_ACTION_ID`. The performed steps must describe what ran. Executor observations take precedence over script read-back and configured settings. Declare adopted rule versions with `--used-entry-ids 3@2,5@1`; use `--used-entry-ids ''` to declare none. Cite past cases with `--adapted-from` and `--adaptation`.
 
-Read `result.execution_id`, `action_id`, `execution`, `prediction_binding`, `method_planned`/`method_actual`, quality and failures. `solution_variables` retains up to 2000 variables. An exit-2 precondition refusal before starting is not a spent attempt; fix the named cause. Check and record every real attempt, including failures. A repaired formal submission needs a fresh `plan-next`.
+Read `result.execution_id`, `action_id`, `execution`, `prediction_binding`, `method_planned`/`method_actual`, quality and failures. `solution_variables` retains up to 2000 variables. An exit-2 precondition refusal before starting is not a spent attempt; fix the named cause. Check and record every real attempt, including failures. Local technical repairs reuse P within its remaining allowance; substantive solver/method/config/scope changes or exhausted allowance require fresh `plan-next`.
 
 #### File input and isolation
 
@@ -150,7 +150,7 @@ Read `execution.execution_features.technical_outcome` for failure stage, cause, 
 | Harness deadline interrupts isolation setup | `sandbox_setup`, status `timeout` | true / false | formal timeout; algorithm runtime unobserved |
 | Solver's own time limit returns readable result | no failure stage | true / true | no Harness timeout |
 
-A pre-runtime rejection retains its action, reason and spent cost, but `runtime_eligible=false` supplies no evidence of algorithm runtime. A real failed bound attempt must be checked/recorded; repair needs a new plan. An exit-2 precondition refusal before an action begins is not a spent attempt.
+A pre-runtime rejection retains its action, reason and spent cost, but `runtime_eligible=false` supplies no evidence of algorithm runtime. A real failed bound attempt must be checked/recorded; local repair can use the remaining candidate allowance. An exit-2 precondition refusal before an action begins is not a spent attempt.
 
 ### `orx check-task <execution_id> [--check JSON] [--verification JSON_OR_FILE] [--episode ep1]`
 
@@ -174,7 +174,7 @@ Read `result.state`, `report.checks[]`, `report.diffs[]`, `report.scope.{basis,u
 - `failed`: locate the cause before acting.
 - `insufficient`: the check could not decide; not a failure or a reason by itself to re-solve.
 
-A failed or errored verification is not a pass. Check model-to-statement correspondence before trusting solver agreement. Correct check/evidence errors on the SAME execution. A real model or implementation change requires new planning and execution. Reuse the returned original task, method, solution, artifacts and prior-attempt references; do not reread an entire chain unnecessarily. An empty `unchecked` list is not complete task coverage.
+A failed or errored verification is not a pass. Check model-to-statement correspondence before trusting solver agreement. Correct check/evidence errors on the SAME execution. A substantive strategy change requires new planning; a local implementation repair may reuse the same P within its allowance. Reuse the returned original task, method, solution, artifacts and prior-attempt references; do not reread an entire chain unnecessarily. An empty `unchecked` list is not complete task coverage.
 
 Use `--verification` to attach independent verification (JSON or file, including script/output/result). It is agent-reported evidence on the same execution, not a new attempt or framework verdict. Script errors and assertion violations are not passes. See [verification payload](self_check.md#independent-verification-payload).
 

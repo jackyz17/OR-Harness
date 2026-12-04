@@ -58,6 +58,7 @@ class TestProductionAttemptChanges(HarnessTestCase):
         self.attempt(0)
         task = {**self.task, "text": self.task["text"] + " Factory 2 is unavailable."} if change_version else self.task
         self.attempt(1, task=task)
+        self.h.report_action("finish_task", task, "E", outcome={"reason": "original task delivered"})
         self.closed = self.h.close_episode("history", "E")
         return self.closed
 

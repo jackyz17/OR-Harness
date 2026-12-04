@@ -245,6 +245,16 @@ def schedule_episode(harness, task_id, episode_id):
             _release_unused_input(harness, prediction)
             continue
         execution_id = str(action.linked_execution_id)
+        from or_harness.world_model.execution_policy import CONTRACT, prediction_policy, execution_actions
+        chain_ids = [execution_id]
+        if prediction_policy(prediction)["version"] == CONTRACT:
+            from or_harness.world_model.implementation_facts import implementation_window, episode_actions
+            window = implementation_window(prediction, episode_actions(harness, task_id, episode_id))
+            if window["end"] is None or window.get("boundary_conflicts"):
+                unobserved.append(prediction.prediction_id)
+                continue
+            chain_ids = [a.linked_execution_id for a in execution_actions(harness, prediction)
+                         if a.linked_execution_id and a.ended_at is not None and a.ended_at <= window["end"]]
         actual_episode=action.episode_id
         identity = "ij_" + digest([str(task_id), actual_episode, prediction.prediction_id])[:24]
         existing = get_job(harness, identity)
@@ -274,9 +284,9 @@ def schedule_episode(harness, task_id, episode_id):
             job = {"induction_id": identity, "version": HPLUS_VERSION,
                 "task_id": str(task_id), "episode_id": actual_episode,
                 "prediction_id": prediction.prediction_id, "signal": copy.deepcopy(signal),
-                "solve_action_id": action.action_id, "execution_ids": [execution_id],
+                "solve_action_id": action.action_id, "execution_ids": chain_ids,
                 "source_fact_ref": _facts_ref(harness, conn, record),
-                "verification": _verification(record, signal), "mode": branch,
+                "verification": _verification((harness.bank.get(chain_ids[-1]) or harness.bank.get_pending(chain_ids[-1])) if chain_ids else record, signal), "mode": branch,
                 "selected": selected, "state": "pending" if selected else "skipped",
                 "created_at": time.time(), "action_id": None, "receipt_ref": None,
                 "control_snapshot_ref": signal.get("input_ref") if branch == "nohplus" and signal["decision"] == 0 else None}
@@ -285,7 +295,10 @@ def schedule_episode(harness, task_id, episode_id):
             else:
                 if selected:
                     from or_harness.strategy.evidence_access import hold_execution
-                    hold_execution(harness,identity,execution_id,record=record)
+                    for own_id in chain_ids:
+                        own_record = harness.bank.get(own_id) or harness.bank.get_pending(own_id)
+                        if own_record is not None:
+                            hold_execution(harness, identity, own_id, record=own_record)
                 _save_job(harness,job)
             if job['state'] == 'skipped':
                 _release_unused_input(harness, prediction, job)

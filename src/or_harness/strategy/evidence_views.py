@@ -937,7 +937,7 @@ def provider_feedback_pair(row, *, for_publication=False):
     ref = _evaluation_ref(row)
     out = {}
     for key in ("evaluation_id", "prediction_id", "episode_id", "task_id",
-                "scope", "relevance", "background"):
+                "scope", "relevance", "background", "execution_policy", "first_execution_id", "terminal_execution_id"):
         if row.get(key) is not None:
             out[key] = copy.deepcopy(row[key])
     if ref:

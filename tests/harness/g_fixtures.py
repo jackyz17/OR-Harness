@@ -107,4 +107,6 @@ class GCase(HarnessTestCase):
         return self.h.check_task_result(record.execution_id, check)
 
     def close_g(self, episode="ep1"):
+        if not self.h.store.get_closeout_registry(self.task["task_id"], episode):
+            self.h.report_action("finish_task", self.task, episode, outcome={"reason": "fixture task terminated"})
         return self.h.close_episode(self.task["task_id"], episode)

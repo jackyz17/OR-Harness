@@ -562,7 +562,7 @@ class TestSyntheticCWeightPlanning(unittest.TestCase):
                     args = ["--home", temporary.name, "--cost-weights",
                             ",".join(f"{d}={w}" for d, w in weights.items()),
                             "plan-next", "--task", json.dumps({
-                                "task_id": "synthetic-migration", "family": "synthetic",
+                                "task_id": "synthetic-migration-" + str(len(weights)) + "-" + str(len(scales)), "family": "synthetic",
                                 "text": "Synthetic legacy-weight diagnostic fixture."}),
                             "--candidates", json.dumps([
                                 {"strategy_id": "a"}, {"strategy_id": "b"}]),

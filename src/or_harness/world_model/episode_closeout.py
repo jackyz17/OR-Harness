@@ -1067,6 +1067,7 @@ def _cost_scope_records(harness, prediction, action, bound_records,
         end, _ = _candidate_cost_end(harness, prediction, anchor, cutoff)
         if anchor is None or end is None:
             return [], "candidate implementation window boundary is unknown"
+        upper = end
         decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
         kept = []
         for record in _episode_executions(harness, candidate.task_id, candidate.episode_id):
@@ -1081,7 +1082,7 @@ def _cost_scope_records(harness, prediction, action, bound_records,
                 choice = harness.actions.get(choice_id)
                 if choice is None or choice.parent_action_id != decision_id:
                     continue
-            if anchor <= receipt.started_at < end and receipt.ended_at <= end:
+            if anchor <= receipt.started_at < upper and receipt.ended_at <= upper:
                 kept.append(record)
         return kept, "candidate implementation window: planning completion to next planning start or task termination"
     if cost_scope == "attempt":
@@ -1259,6 +1260,15 @@ def _candidate_cost_end(harness, prediction, anchor, cutoff):
     """
     if anchor is None:
         return None, "missing_decision_completion"
+    from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
+    if prediction_policy(prediction)["version"] == CONTRACT:
+        from or_harness.world_model.implementation_facts import implementation_window, episode_actions
+        window = implementation_window(prediction, episode_actions(harness,
+            prediction.candidate.task_id, prediction.candidate.episode_id), cutoff=cutoff)
+        if window["end"] is not None:
+            if window.get("boundary_conflicts"):
+                return None, "candidate_end_conflicts_with_execution"
+            return window["end"], window["end_sources"][0]["basis"]
     candidate = prediction.candidate
     decision_id = (prediction.trace.model_info or {}).get("decision_action_id")
     task_end, basis = _task_end_boundary(
@@ -1351,7 +1361,7 @@ def _observe_remaining_latency(summary, harness, prediction, anchor_action,
         }
         return
     span = max(0.0, float(end) - float(anchor))
-    complete = end_basis in ("finish_task", "next_plan_start")
+    complete = end_basis in ("finish_task", "next_plan_start", "implementation_complete")
     summary.cost["remaining_latency_s"] = {
         "total": None,
         "comparable": {
@@ -1530,7 +1540,7 @@ def _observe_declared_cost(summary, harness, prediction, action, records, *, clo
     observe_cost_window(summary, prediction, cost_actions, cost_records,
         anchor=anchor, anchor_id=(prediction.trace.model_info or {}).get("decision_action_id"),
         end=end, end_basis=end_basis, cutoff=closeout_created_at,
-        bound_action=action, terminated_at=(end if end_basis in ('finish_task', 'next_plan_start') else
+        bound_action=action, terminated_at=(end if end_basis in ('finish_task', 'next_plan_start', 'implementation_complete') else
             None if retries_convention(prediction) == RETRIES_FUTURE_VERSION else closeout_created_at or closed_through),
         retry_records=retry_records,
         wm_predictions=harness.strategy_predictions.query(task_id=candidate.task_id,
@@ -1663,7 +1673,31 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
     # 11s-then-17s window reports 28s of real solve time, not just the
     # last attempt's 17s.
     records: List[Any] = []
-    if candidate.scope == "strategy_window":
+    from or_harness.world_model.execution_policy import CONTRACT, prediction_policy, execution_actions
+    multiple = prediction_policy(prediction)["version"] == CONTRACT
+    own = execution_actions(harness, prediction) if multiple else []
+    if multiple:
+        cutoff = _closeout_created_at(harness, candidate.task_id, candidate.episode_id)
+        cutoff = cutoff if cutoff is not None else closed_through
+        own = [a for a in own if cutoff is None or a.started_at <= cutoff]
+        for receipt in own:
+            record = (harness.bank.get_pending(receipt.linked_execution_id) or
+                      harness.bank.get(receipt.linked_execution_id)) if receipt.linked_execution_id else None
+            if record is None or receipt.status == "running":
+                summary.eligibility["scope.execution"] = {"eligibility": "missing",
+                    "reason": "candidate Execute has no completed recoverable receipt"}
+            if record is not None:
+                records.append(record)
+        summary.notes.append("candidate execution order: " + ", ".join(a.action_id for a in own))
+        if own:
+            summary.terminal_execution_id = own[-1].linked_execution_id
+            binding = (info.get("execution_bindings") or {}).get(own[-1].action_id) or {}
+            terminal_attribution = binding_attribution(binding.get("binding_mismatch") or {},
+                binding.get("binding_unknown") or {}, binding.get("method_observed"))
+            summary.attribution.setdefault("blocked", {})["benefit"] = (terminal_attribution.get("blocked") or {}).get("benefit", [])
+            summary.attribution["blocked"]["interval"] = (terminal_attribution.get("blocked") or {}).get("interval", [])
+            summary.eligibility.pop("identity.benefit", None)
+    elif candidate.scope == "strategy_window":
         # The DECLARED window identity (including its selection round, when
         # the window_id carries one) decides which window aggregates into
         # the real outcome: a round-1 prediction is scored against round
@@ -1760,6 +1794,15 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
         if records:
             exec_status = records[-1].quality.get("status")
             summary.scope_status = f"{action.status}/{exec_status}"
+
+    if multiple:
+        from or_harness.world_model.implementation_facts import implementation_window, episode_actions
+        implementation = implementation_window(prediction, episode_actions(harness,
+            candidate.task_id, candidate.episode_id), records, cutoff=cutoff)
+        if implementation["end"] is None or any(a.status == "running" for a in own):
+            summary.scope_status = "running"
+        elif own:
+            summary.scope_status = own[-1].status
 
     # -- benefit observations -------------------------------------------
     # The yardstick is the PREDICTION's own declared metric/unit/baseline:
@@ -2017,6 +2060,18 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
             "label": label, "label_basis": fact["reason"],
             "unit_ids": [execution_id] if execution_id else [],
             "units": {execution_id: unit} if execution_id else {}}
+        if multiple:
+            for name in ("timeout", "environment_failure"):
+                event = (fact.get("r_events") or {}).get(name) or {}
+                value = event.get("label")
+                label = "occurred" if value == 1 else "not_occurred" if value == 0 else None
+                first_id = fact.get("execution_id")
+                observed["events"][name] = {"event": name, "unit": "execution",
+                    "range": "first_formal_execution", "label": label,
+                    "label_basis": event.get("basis"),
+                    "observation_rule_version": R_FORMAL_OBSERVATION_VERSION,
+                    "unit_ids": [first_id] if first_id else [],
+                    "units": {first_id: {"label": label, "label_basis": event.get("basis")}} if first_id else {}}
     summary.risk_events = _pair_predicted_events(
         prediction, observed, candidate)
     # BUDGET-CONDITION COMPARABILITY. The event is a claim about the budget
@@ -2973,6 +3028,9 @@ def evaluate_strategy_prediction(prediction, summary: RealOutcomeSummary
             "acceptance_rule": copy.deepcopy(fact.get("acceptance_rule")),
             "acceptance_support": copy.deepcopy(fact.get("acceptance_support")),
         })
+        for key in ("execution_id", "terminal_execution_id", "candidate_execution_ids", "execution_policy", "rule"):
+            if key in fact:
+                evaluation.benefit[key] = copy.deepcopy(fact[key])
         if attributable:
             for key in ("observed", "reason", "acceptance_id", "evidence_refs", "verified_objective"):
                 if key in fact:
@@ -3246,7 +3304,7 @@ def evaluate_strategy_prediction(prediction, summary: RealOutcomeSummary
                 "scope": "per_event" if r_scoring_version(prediction) == R_SCORING_VERSION else "attempt",
                 "events": event_rows,
                 "note": ("implementation_failure uses the selected candidate implementation window; "
-                         "timeout/environment_failure retain the bound formal attempt; "
+                         "timeout/environment_failure target the first formal Execute for candidate-window permissions; "
                          "the maximum used by U is not a joint event"),
             }
     # -- interval ------------------------------------------------------------
@@ -4257,6 +4315,8 @@ def build_calibration_summary(harness, *,
     corrected: List[Dict[str, Any]] = []
     from or_harness.world_model.cost_signal import conditional_cost_statistics, COST_OBSERVATION_VERSION
     g_samples = []
+    from or_harness.world_model.execution_policy import configured_policy, policy_key
+    active_policy_key = policy_key(configured_policy())
     for stored_evaluation in evaluations:
         # LIVE DERIVATION (shared when supplied). The stored evaluation is
         # history; what the calibration reads is re-derived from the CURRENT
@@ -4312,6 +4372,9 @@ def build_calibration_summary(harness, *,
             from or_harness.world_model.r_signal import r_scoring_version
             group_key += "|R:" + str((prediction.trace.model_info.get("risk_convention") or {}).get("observation_rule_version"))
             group_key += ":" + str(r_scoring_version(prediction)) + "|retries:" + retries_convention(prediction)
+        if prediction is not None:
+            from or_harness.world_model.execution_policy import policy_key
+            group_key += "|execution:" + policy_key(prediction)
         group = groups.setdefault(
             group_key, {
                 "n": 0, "all_episodes": set(),
@@ -4644,8 +4707,9 @@ def build_calibration_summary(harness, *,
         "exclusions": exclusions,
         "validity_corrections": corrected,
         "groups": out_groups,
-        "conditional_g": conditional_g_statistics(g_samples, min_samples),
-        "conditional_cost": conditional_cost_statistics(g_samples, min_samples),
+        "conditional_g": conditional_g_statistics([s for s in g_samples if policy_key(s[1]) == active_policy_key], min_samples),
+        "execution_policy": configured_policy(),
+        "conditional_cost": conditional_cost_statistics([s for s in g_samples if policy_key(s[1]) == active_policy_key], min_samples),
         "technical_r": technical_r_statistics(live["_records"], g_samples, min_samples=min_samples, harness=harness),
         "occurrence": occurrence,
         # DETERMINISTIC rule reminders: the measured statistics turned into
@@ -5279,6 +5343,21 @@ def calibration_summary_for_context(harness, *,
                      "records the gap rather than scanning history to fill "
                      "it"),
         }
+    # This is a new prediction's live read, not an archived-context replay.
+    # A changed retry policy must not reuse the last publication's aggregate
+    # as its own base rate. Detailed historical groups remain separately keyed.
+    from or_harness.world_model.execution_policy import configured_policy, policy_key
+    summary = copy.deepcopy(summary)
+    active = policy_key(configured_policy())
+    if "conditional_g" in summary:
+        summary["conditional_g"] = [g for g in summary["conditional_g"]
+                                    if policy_key(g.get("execution_policy")) == active]
+    published_policy = summary.get("execution_policy") or (summary.get("technical_r") or {}).get("execution_policy")
+    if policy_key(published_policy) != active:
+        summary["withheld_execution_policy"] = published_policy or {"version": "wm-u-decision/1"}
+        for field in ("conditional_cost", "technical_r", "occurrence"):
+            summary[field] = {}
+        summary["reminders"] = []
     if model_identity is None:
         # No identity stated: the summary travels whole and says so, so a
         # reader is never left assuming a filter ran.
@@ -5567,7 +5646,7 @@ def _observation_fact_row(row: Dict[str, Any], *, available_at: float
             "model_identity", "observation_rule_version", "execution_ids",
             "execution_conditions", "benefit", "g_observed_fact", "task_check",
             "cost_observed_fact", "cost_measured", "risk_actual", "risk_predicted",
-            "failure_classes")
+            "failure_classes", "execution_policy", "first_execution_id", "terminal_execution_id", "terminal_execution_status")
     fact = {k: copy.deepcopy(row[k]) for k in keys if k in row}
     fact["available_at"] = available_at
     benefit = fact.get("benefit") or {}
@@ -5589,7 +5668,7 @@ def _observation_fact_row(row: Dict[str, Any], *, available_at: float
     if isinstance(cost.get("conditions"), dict):
         cost["conditions"] = {k: v for k, v in cost["conditions"].items() if k in (
             "scope", "window_coverage", "family", "structure", "solver_conditions",
-            "actual_solving_conditions", "reusable_artifacts", "retry_observation_rule_version")}
+            "actual_solving_conditions", "reusable_artifacts", "retry_observation_rule_version", "execution_policy")}
     return fact
 
 
@@ -6556,6 +6635,12 @@ def _paired_feedback_row(evaluation, prediction) -> Optional[Dict[str, Any]]:
         # recalled" without reading the whole bank again.
         "action_id": bound_action_id,
     }
+    from or_harness.world_model.execution_policy import prediction_policy
+    row["execution_policy"] = prediction_policy(prediction)
+    row["first_execution_id"] = ((evaluation.risk or {}).get("implementation_observation") or {}).get("execution_id")
+    row["terminal_execution_id"] = (evaluation.benefit or {}).get("execution_id")
+    if row["execution_policy"]["version"] == "wm-u-decision/2":
+        row["terminal_execution_status"] = evaluation.execution_status
     execution_ids = _evaluation_execution_ids(evaluation)
     if execution_ids:
         row["execution_ids"] = list(execution_ids)

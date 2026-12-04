@@ -1030,6 +1030,9 @@ def _joint_hplus_for(harness, records: Sequence[Any]) -> Dict[str, Any]:
             job = by_prediction.get(prediction.prediction_id)
             action = harness.actions.get(info['bound_action_id']) if info.get('bound_action_id') else None
             bound = list(job.get('execution_ids') or []) if job else []
+            from or_harness.world_model.execution_policy import CONTRACT, prediction_policy, execution_actions
+            if not job and prediction_policy(prediction)["version"] == CONTRACT:
+                bound = [a.linked_execution_id for a in execution_actions(harness, prediction) if a.linked_execution_id]
             if (not bound and action is not None and action.action_type == 'execute_strategy'
                     and action.source != 'hypothetical' and str(action.task_id) == task_id
                     and action.episode_id == prediction.candidate.episode_id and action.linked_execution_id):

@@ -207,8 +207,10 @@ class TestTechnicalRLabels(RCase):
 class TestRFeedback(RCase):
     def test_execution_labels_deduplicate_and_raw_probabilities_are_retained(self):
         a = self.predict_r(probability=.123456789)
-        b = self.predict_r(probability=.2)
         r = self.body(a)
+        # An inspection-only forecast does not start another candidate window.
+        b = self.h.predict_strategy_outcome(self.task, {"action_type": "execute_strategy",
+            "strategy_id": "S04", "solver": "highs", "method": COUPLED}, "ep1")
         # Historical multi-binding is readable, but the unselected forecast
         # has no implementation window and receives no counterfactual label.
         bind_legacy(self.h,b.prediction_id, r.action_id)
@@ -218,7 +220,7 @@ class TestRFeedback(RCase):
         self.assertEqual(scored["predicted_probability"], .123456789)
         stats = self.h.calibration_summary()["technical_r"]
         self.assertEqual(stats["coverage"], {"n_selected_windows": 1, "n_actual_attempts": 1, "n_known_labels": 1,
-            "n_reported_probabilities": 2, "n_scorable": 1})
+            "n_reported_probabilities": 1, "n_scorable": 1})
         self.assertEqual(stats["groups"][0]["n_scored_distinct_episodes"], 1)
         self.assertAlmostEqual(stats["groups"][0]["mean_brier"], .123456789 ** 2)
 
@@ -403,6 +405,7 @@ class TestCommonCRScoring(RCase):
     def test_non_json_r_values_become_unknown_without_losing_g_or_c(self):
         for index, invalid in enumerate((True, "0.2", -1, 1.2, float("nan"), float("inf"), 10 ** 400)):
             with self.subTest(invalid=invalid):
+                self.task = {**self.task, 'task_id': 'invalid-risk-' + str(index)}
                 p = self.predict_r(episode="invalid" + str(index), probability=invalid)
                 self.assertEqual(p.status, "valid")
                 self.assertIsNone(p.risk.events[0].probability)
@@ -474,6 +477,7 @@ class TestMultiEventRParsing(RCase):
         for index, invalid in enumerate((True, "0.8", -0.1, 1.1,
                                          float("nan"), float("inf"))):
             with self.subTest(invalid=invalid):
+                self.task = {**self.task, 'task_id': 'invalid-risk-' + str(index)}
                 self.provider.payload = events_payload(
                     implementation_failure=.2, timeout=invalid)
                 p = planned_prediction(self.h, self.task, {

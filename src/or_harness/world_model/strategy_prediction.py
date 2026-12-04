@@ -301,9 +301,12 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "  COST SCOPE: all candidates share completion of THIS planning decision as the "
     "anchor. Predict ONLY the implementation of THIS candidate, through its "
     "necessary checks, repair, completion or abandonment, stopping at the next "
-    "planning decision's start or actual task termination. Do not predict future "
+    "planning decision's start, confirmed candidate completion or actual task termination. Do not predict future "
     "independent candidates or their planning costs. Exclude the current planning "
     "call and post-task induction/publication.\n"
+    "  EXECUTION POLICY: use execution_constraints.candidate_execution_policy. Local technical repairs "
+    "retain selection; substantive method/solver/scope/config changes need new planning. G uses the terminal "
+    "attributable result. C corrective rounds differ from Execute quotas.\n"
     "  COST TARGET: for each dimension predict its conditional EXPECTED actual "
     "consumption if this candidate is selected under the current task, artifacts "
     "and Agent/Harness capabilities, over the execution paths within this window, "
@@ -429,7 +432,7 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "the next real planning start or real task termination. Repaired local/internal "
     "defects count. Exclude preselection work, later candidates, routine probes, expected exceptions, duplicate logs "
     "and unverified suspicions. One evidenced substantive defect supplies 1; 0 needs actual implementation "
-    "and complete coverage, never final execute success alone. Timeout/environment retain bound formal "
+    "and complete coverage, never final execute success alone. Timeout/environment target the FIRST formal Execute's "
     "scopes; other events stay diagnostics. G is acceptance given faithful execution; C counts rework "
     "resources.\n"
     "  IMPLEMENTATION R TARGET: predict the probability of at least one "
@@ -745,7 +748,7 @@ COST_SCOPE_DEFAULT = "remaining_to_candidate_end"
 COST_SCOPE_CONVENTION: Dict[str, Any] = {
     "anchor": "decision_completion",
     "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
-    "end": "next_plan_start_or_task_termination",
+    "end": "next_plan_start_or_confirmed_candidate_completion_or_task_termination",
     "prediction_dimensions": list(PREDICTED_COST_DIMENSIONS),
     "primary_dimension": "remaining_latency_s",
     "token_dimension": "output_tokens",
@@ -904,6 +907,8 @@ def build_strategy_outcome_request(
     # already filtered when the context was frozen, since that is decided by
     # the attached provider, not by this candidate).
     view = request["prediction_context"]
+    from or_harness.world_model.execution_policy import configured_policy
+    view.setdefault("execution_constraints", {}).setdefault("candidate_execution_policy", configured_policy())
     # Defend the final boundary too: callers may supply an old/custom view.
     from or_harness.world_model.conditions import (
         filter_prediction_reminders, calibration_projection,
@@ -922,7 +927,7 @@ def build_strategy_outcome_request(
     calibration = view.get("strategy_outcome_calibration")
     if isinstance(calibration, dict) and calibration.get("groups"):
         filtered, withheld = _filter_calibration_by_scope(
-            calibration, candidate.scope)
+            calibration, candidate.scope, execution_policy=(view.get("execution_constraints") or {}).get("candidate_execution_policy"))
         view["strategy_outcome_calibration"] = filtered
         if withheld:
             view["strategy_outcome_calibration"]["withheld_groups"] = withheld
@@ -1130,16 +1135,11 @@ def _finalize_request_size(request: Dict[str, Any],
         _cap_displayed_pairs({"prediction_context": row["prediction_context"]})
     request["request_size"] = enforce_full_request_budget(
         request, system_prompt, provider=provider)
-    if "attempt_changes" in (request.get("experimental_features") or {}):
-        request["request_size"]["attempt_changes"] = {
-            **((request.get("request_diagnostics") or {}).get("attempt_changes") or {}),
-            "n_groups_delivered": len(((request.get("prediction_context") or {}).get(
-                "local_attempt_changes") or {}).get("groups") or [])}
     return request
 
 
 def _filter_calibration_by_scope(calibration: Dict[str, Any],
-                                 scope: str) -> Tuple[Dict[str, Any], List[str]]:
+                                 scope: str, execution_policy=None) -> Tuple[Dict[str, Any], List[str]]:
     """Keep only the calibration groups whose declared scope matches.
 
     Group keys are ``strategy_outcome|<model>|<metric>|<unit>|<scope>``
@@ -1154,7 +1154,10 @@ def _filter_calibration_by_scope(calibration: Dict[str, Any],
     for key, group in (calibration.get("groups") or {}).items():
         parts = str(key).split("|")
         group_scope = parts[4] if len(parts) > 4 else None
-        if group_scope is None or group_scope == str(scope):
+        from or_harness.world_model.execution_policy import policy_key
+        compatible_policy = (execution_policy is None or
+            "|execution:" + policy_key(execution_policy) in str(key))
+        if (group_scope is None or group_scope == str(scope)) and compatible_policy:
             kept[key] = copy.deepcopy(group)
         else:
             withheld.append(str(key))
@@ -1393,7 +1396,7 @@ def parse_strategy_outcome_payload(
                            "four-dimensional candidate-window C contract; the "
                            "measured mask marks PREDICTED dimensions, not "
                            "observed ones. scope=" + COST_SCOPE_DEFAULT +
-                           " (planning completion -> next planning start or task termination): the close-out "
+                           " (planning completion -> confirmed candidate completion, next planning start or task termination): the close-out "
                            "observes the SAME span, not one attempt"])
         elif not problems:
             unsupported["cost"] = ("no recognized cost dimension was "
@@ -2231,6 +2234,8 @@ class StrategyOutcomeService:
         refs = {row.get("identity"): row.get("value_ref") for row in header.get("evidence_versions", [])}
         projection = candidate_request_projection(request, info.get("candidate_id"))
         sent = projection.get("prediction_context") or {}
+        info.setdefault("execution_policy", copy.deepcopy((sent.get("execution_constraints") or {}).get(
+            "candidate_execution_policy")))
         if prediction.trace.cost_basis:
             diagnostics = _cost_basis_reference_diagnostics(
                 prediction.trace.cost_basis, request, info.get("candidate_id"))
@@ -2279,6 +2284,7 @@ class StrategyOutcomeService:
         profile = context.joint.profile or {}
         from or_harness.world_model.cost_signal import cost_conditions
         info["cost_conditions"] = cost_conditions(context, prediction.candidate)
+        info["cost_conditions"]["execution_policy"] = copy.deepcopy(info.get("execution_policy"))
         info['cost_observation_rule_versions']={'retries':request['cost_scope']['retries_convention']['observation_rule_version']}
         info["cost_window_observation_version"] = COST_SYSTEM_WINDOW_VERSION
         info["risk_convention"] = copy.deepcopy(request["risk_convention"])

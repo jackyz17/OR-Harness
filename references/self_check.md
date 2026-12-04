@@ -48,7 +48,7 @@ When the selected prediction has H+=1, its `verification_conditions` test the pr
 
 ## Failed, insufficient and erroneous checks
 
-- `failed`: a declared check found a violation. The framework does not decide whether the task reading, the model, the code or the check itself is wrong. Analyse which one it is. A bad check, a broken verification script or missing evidence is corrected and re-run on the SAME execution; a new attempt is planned only when the model or implementation is the real problem.
+- `failed`: a declared check found a violation. The framework does not decide whether the task reading, the model, the code or the check itself is wrong. Analyse which one it is. A bad check, a broken verification script or missing evidence is corrected and re-run on the SAME execution; a substantive strategy change requires a new plan; a local technical repair may reuse P with `--repair-note TEXT` within its allowance.
 - `insufficient`: the declared check could not decide. It is neither a pass nor a failure, and it does not by itself require a complete re-solve.
 
 G separately measures effective completion and verification by the current
@@ -140,6 +140,6 @@ Read:
 
 When the selected prediction has H+=1, the same `--check` JSON may include `hplus_verification` items for its frozen verification conditions (see [the H+ review handoff](induction.md#when-to-start-induction)). They check the predicted knowledge hypothesis, not an extra task requirement. Reuse self-check evidence where it applies; if the condition cannot be checked, record `not_checked`/`unavailable`. A complete re-solve is not the default, but an affordable check that actually verifies the mechanism is allowed — never one run merely to make the state show as checked.
 
-A changed fact or incorrect check can be corrected by re-running `check-task` on the same execution; a real model or implementation change requires a fresh `plan-next` selection and a new execution. Submit a sourced G assessment once through this same interface. Unknown does not require repeated checks or extra solving to force a numeric label. See [G attribution evidence](episode_closeout.md#g-attribution-evidence), including unresolved reference conflicts.
+A changed fact or incorrect check can be corrected by re-running `check-task` on the same execution; a substantive strategy change requires fresh `plan-next`; local code/API repairs may reuse P within its allowance. Submit a sourced G assessment once through this same interface. Unknown does not require repeated checks or extra solving to force a numeric label. See [G attribution evidence](episode_closeout.md#g-attribution-evidence), including unresolved reference conflicts.
 
 **After answering** Benchmark evaluators compare the locked answer with reference evidence outside the retry loop; reference comparisons are for evaluation and offline analysis, never a reason to return to solving. For offline checks use `reference_objective` or `reference_status` with `reference_source` (`bench_declared\|independent\|self_derived`) and an available `reference_version`. The default objective tolerance is `1e-6 * max(1, abs(reference))`. Omitted source is treated as `self_derived`. See [offline use of reference evidence](induction.md#read-material-and-choose-comparisons).

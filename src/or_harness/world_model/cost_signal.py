@@ -262,6 +262,7 @@ def cost_conditions(context, candidate=None):
         conditions["solver"] = runner["solver_interface"]
     return {
         "scope": COST_CANDIDATE_SCOPE,
+        "execution_policy": copy.deepcopy((context.execution_constraints or {}).get("candidate_execution_policy")),
         "reusable_artifacts": ([{"value": artifact_view,
             "evidence_ref": artifact.get("evidence_ref")} ] if available else []),
         "solver_conditions": conditions,
@@ -824,6 +825,8 @@ def conditional_cost_statistics(samples, min_samples=5):
             "scope", "window_coverage", "family", "structure", "solver_conditions", "actual_solving_conditions",
             'retry_observation_rule_version')}
         grouping['retry_observation_rule_version']=conditions.get('retry_observation_rule_version',RETRIES_LEGACY_VERSION)
+        from or_harness.world_model.execution_policy import prediction_policy
+        grouping["execution_policy"] = prediction_policy(prediction)
         requested = conditions.get("solver_conditions") or {}
         actual_configs = [c.get("config") or {} for c in conditions.get("actual_solving_conditions") or []]
         grouping["solver_conditions"] = {
