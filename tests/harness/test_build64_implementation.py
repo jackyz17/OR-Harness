@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from g_fixtures import GCase
 from or_harness.world_model.contracts import (
     R_OBSERVATION_VERSION, R_FORMAL_OBSERVATION_VERSION, R_SCORING_VERSION,
-    R_FORMAL_SCORING_VERSION, RETRIES_FUTURE_VERSION, RETRIES_FORMAL_VERSION,
+    R_FORMAL_SCORING_VERSION, RETRIES_FUTURE_VERSION, RETRIES_FORMAL_VERSION, COST_SYSTEM_WINDOW_VERSION,
 )
 from or_harness.world_model.implementation_facts import (
     implementation_window, corrective_rounds, collect_facts,
@@ -86,7 +86,7 @@ class TestBuild64Implementation(GCase):
         e = evaluate_strategy_prediction(p, s)
         scopes = e.risk['r_events_observation']['events']
         self.assertEqual(scopes['implementation_failure']['scope'], 'selected_candidate_implementation_window')
-        self.assertEqual(scopes['timeout']['scope'], 'first_formal_execution')
+        self.assertEqual(scopes['timeout']['scope'], 'selected_candidate_implementation_window')
         self.assertEqual(e.cost['per_dim']['retries']['actual'], 0)
         self.assertIsNone(e.cost['per_dim']['retries']['log_error'])
 
@@ -611,14 +611,15 @@ class TestBuild64Implementation(GCase):
         self.assertNotIn('risk_predicted', projection)
         self.assertFalse(any('brier' in e for e in projection.get('risk_actual', [])))
         self.assertEqual(row, before)
-        self.assertEqual(global_c_statistics([row])['dimensions']['retries']['n'], 0)
-        self.assertEqual(global_c_statistics([row])['dimensions']['retries']['n_predicted_actual'], 0)
+        stats = global_c_statistics([row])
+        self.assertNotIn('retries', stats.get('dimensions', {}))
+        self.assertEqual(stats.get('n_pairs_with_cost_fact', 0), 0)
         self.assertFalse(global_r_statistics({'technical_r': {'observation_rule_version': R_FORMAL_OBSERVATION_VERSION}})['events'])
 
     def test_actual_retry_distribution_does_not_require_a_retry_forecast(self):
         row = {'evaluation_id': 'current-e', 'task_id': 't', 'episode_id': 'e',
-               'cost_observed_fact': {'values': {'retries': 2}, 'conditions': {
-                   'retry_observation_rule_version': RETRIES_FUTURE_VERSION}}}
+               'cost_observed_fact': {'values': {'retries': 2}, 'observation_rule_version': COST_SYSTEM_WINDOW_VERSION,
+                   'conditions': {'scope': 'remaining_to_candidate_end', 'retry_observation_rule_version': RETRIES_FUTURE_VERSION}}}
         entry = global_c_statistics([row])['dimensions']['retries']
         self.assertEqual(entry['n'], 1)
         self.assertEqual(entry['p90'], 2)

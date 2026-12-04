@@ -16,6 +16,7 @@ Pins the behaviours this round introduced:
 """
 
 from decision_fixtures import execute_scored
+from pathlib import Path
 import os
 import sys
 import unittest
@@ -206,12 +207,22 @@ class TestInterruptedCloseout(HarnessTestCase):
                          "budget_exhausted")
 
     def test_gate_blocks_new_work_after_stop(self):
-        h = ORHarness(home=self.home)
+        from decision_fixtures import ExecutionFixtureProvider, planned_prediction
+        h = ORHarness(home=self.home, world_model=ExecutionFixtureProvider())
         self.addCleanup(h.close)
+        task = {"task_id": "T", "family": "routing"}
+        prediction = planned_prediction(h, task, {"strategy_id": "S", "solver": "highs"}, "e1")
+        code = Path(self.home) / "solve.py"
+        code.write_text("pass\n")
         h.record_session("T", "e1", reason="host stop", cancelled=True)
-        with self.assertRaises(BudgetExhausted):
-            execute_scored(h,{"task_id": "T", "family": "routing"}, "S",
-                      "solve.py", ".", solver="highs", episode_id="e1")
+        self.assertFalse(h._budget_gate("T", "e1")["allowed"])
+        plan = h.plan_next(task, "e1", candidates=[{"strategy_id": "S", "solver": "highs"}])
+        self.assertEqual(plan["status"], "fallback")
+        self.assertEqual(plan["model_calls_made"], 0)
+        # The already-selected window also ended at the real terminal stop.
+        with self.assertRaisesRegex(ValueError, "window has ended"):
+            h.execute(task, prediction_id=prediction.prediction_id, code_path=str(code),
+                      workspace=self.home, episode_id="e1")
 
     def test_cli_session_and_gate_surface(self):
         """The CLI archives a stop and then reports the stop (not a

@@ -292,6 +292,10 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
                    and timestamp(a.started_at) is not None and timestamp(a.ended_at) is not None
                    and a.started_at <= a.ended_at and a.ended_at >= start
                    and (cutoff is None or a.ended_at <= cutoff)]
+    from or_harness.world_model.host_interrupts import interrupt_actions
+    interrupts = [a for a in interrupt_actions(actions, prediction_id=prediction.prediction_id, cutoff=cutoff)
+                  if choice and a.outcome["host_interrupt"].get("selection_action_id") == choice.action_id]
+    boundaries += [(a.ended_at, "host_interrupt", a.action_id) for a in interrupts]
     # A read cutoff bounds visible facts; it does not prove that work ended.
     end = min(at for at, _, _ in boundaries) if boundaries else None
     end_sources = [{"basis": basis, "action_id": aid} for at, basis, aid in boundaries if at == end]
@@ -319,7 +323,7 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
                     and ((r.execution_features or {}).get("executed") is True or
                          ((r.execution_features or {}).get("artifacts") or {}).get("submitted_script"))
                     for a in own_actions for r in records)
-    implemented = bool(submitted or any(c.get("implemented") for _, c in coverages) or
+    implemented = bool(submitted or interrupts or any(c.get("implemented") for _, c in coverages) or
         any(f.get("confirmed") is True and not f.get("excluded")
             and (f.get("requires_correction") or f.get("obstructed")) for f in facts))
     complete = bool(boundaries) and any(c.get("complete") and c.get("implemented")
@@ -341,6 +345,23 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
                     f.get("confirmed") is not True or f.get("classification") == "unknown") for f in facts)
     label = 1 if positives else 0 if complete and not ambiguous and not foreign_own and not crossing else None
     from or_harness.world_model.contracts import R_OBSERVATION_VERSION
+    stopped = [a for a in interrupts if a.ended_at == end]
+    timeout_label = (1 if any(a.outcome["host_interrupt"]["cause"] == "wall_clock_timeout" for a in stopped)
+                     else 0 if not stopped and complete and not crossing and any(
+                         c.get("candidate_complete") and c["through"] == end for _, c in coverages) else None)
+    timeout = {"label": timeout_label, "scope": "selected_candidate_implementation_window",
+        "observation_rule_version": R_OBSERVATION_VERSION,
+        "basis": ("host confirmed applicable wall-clock budget forcibly ended the open candidate" if timeout_label == 1
+                  else "candidate completed normally with complete window coverage" if timeout_label == 0
+                  else "candidate timeout attribution, reason or complete normal coverage is unknown"),
+        "source_action_ids": [a.action_id for a in stopped]}
+    if stopped:
+        timeout["host_budget_observations"] = [{k: copy.deepcopy(a.outcome["host_interrupt"].get(k))
+            for k in ("wall_budget_s", "budget_scope", "elapsed_s", "remaining_task_wall_s", "host_round")} for a in stopped]
+    info = getattr(getattr(prediction, "trace", None), "model_info", None) or {}
+    condition = (info.get("risk_conditions") or {}).get("host_wall_clock")
+    if condition:
+        timeout["prediction_wall_clock_condition"] = copy.deepcopy(condition)
     return {"observation_rule_version": R_OBSERVATION_VERSION,
             "scope": "selected_candidate_implementation_window", "label": label,
             "reason": ("confirmed substantive implementation defect" if positives else
@@ -350,6 +371,7 @@ def implementation_window(prediction, actions, records=(), *, cutoff=None):
             "selection_action_id": choice.action_id if choice else None,
             "prediction_id": prediction.prediction_id, "start": start, "end": end,
             "end_sources": end_sources, "cutoff": cutoff,
+            "timeout": timeout, "host_interrupt_action_ids": [a.action_id for a in stopped],
             "implemented": implemented, "complete": complete and not foreign_own and not crossing, "facts": facts,
             "boundary_conflicts": crossing,
             "excluded_interface_execution_ids": sorted(foreign_own),
@@ -520,7 +542,7 @@ def compact_evidence(value, *, max_facts=3):
     out = {k: copy.deepcopy(value[k]) for k in (
         "observation_rule_version", "scope", "label", "reason", "selection_action_id",
         "prediction_id", "start", "end", "implemented", "complete", "coverage", "coverage_refs",
-        "prior_selected_implementations") if k in value}
+        "prior_selected_implementations", "timeout", "host_interrupt_action_ids") if k in value}
     facts = value.get("facts") or []
     out["n_facts"] = len(facts)
     out["facts"] = []

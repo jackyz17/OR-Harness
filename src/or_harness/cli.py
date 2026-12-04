@@ -631,11 +631,22 @@ def _record_session(h, args) -> int:
     task_id = getattr(args, "task", None)
     if not task_id:
         return _fail("--session requires --task")
+    scope = getattr(args, "scope", "episode")
+    if scope == "candidate" and (str(task_id).lstrip().startswith("{") or Path(str(task_id)).is_file()):
+        task_id = str(_load_task_arg(task_id)["task_id"])
     result = h.record_session(
         task_id, episode_id=getattr(args, "episode", None),
         reason=args.reason, cancelled=bool(getattr(args, "cancelled", False)),
         attempted_execution_id=getattr(args, "attempted_execution", None),
-        cost=cost)
+        cost=cost, scope=scope, interrupt_id=getattr(args, "interrupt_id", None),
+        interrupt=(_load_json_arg(args.interrupt) if getattr(args, "interrupt", None) else None))
+    if scope == "candidate":
+        fact = result["interrupt"]
+        return _emit(result, f"Host interruption {fact['interrupt_id']} recorded; "
+            + ("candidate permission ended; a new plan-next selection is required. " if result["candidate_terminated"]
+               else "interrupted planning ended without a selection; run a new plan-next. " if result["requires_replan"]
+               else "no open candidate was attributed. ")
+            + "The episode remains open; the host still owns task budgets and process control.")
     shapes = ", ".join(x["shape"] for x in result["recorded"]) or "none"
     summary = (f"Session stop recorded for task {task_id}: "
                f"{result['termination']['reason']}. Archived as {shapes}. "
@@ -1871,7 +1882,8 @@ def cmd_plan_next(args) -> int:
             limits["benefit_unit"] = args.benefit_unit
         if getattr(args,'cost_scales',None):limits['cost_scales']=_load_json_arg(args.cost_scales)
         plan = h.plan_next(task, episode_id=args.episode,
-                           candidates=candidates, limits=limits)
+                           candidates=candidates, limits=limits,
+                           wall_clock=(_load_json_arg(args.wall_clock) if getattr(args, "wall_clock", None) else None))
         result = {"plan": plan, "decision_action_id": plan.get(
             "decision_action_id")}
         result['selected_prediction_id']=plan.get('selected_prediction_id')
@@ -2572,7 +2584,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", action="store_true", dest="session",
                    help="record a SESSION-LEVEL stop (host cancel / hard "
                         "budget stop) instead of an execution: archive the "
-                        "real termination and cost, mark the episode "
+                        "real termination and cost; by default mark the episode "
                         "terminated so no new solving work starts, and let "
                         "close-episode proceed. Use ONLY after the host has "
                         "CONFIRMED the process is gone — this records the "
@@ -2587,6 +2599,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--attempted-execution", default=None, metavar="EXECUTION_ID",
                    help="with --session: the staged attempt the stop affected, "
                         "when one exists (annotated, not rewritten)")
+    p.add_argument("--scope", choices=["episode", "candidate"], default="episode",
+                   help="with --session: preserve terminal episode behavior, or record a nonterminal candidate stop")
+    p.add_argument("--interrupt-id", default=None,
+                   help="with --session --scope candidate: stable host event ID for idempotent reporting")
+    p.add_argument("--interrupt", default=None, metavar="JSON_OR_FILE",
+                   help="confirmed host cause, phase, round, actual times, budgets and provenance; process must already be stopped")
     p.set_defaults(func=cmd_record)
 
     p = sub.add_parser(
@@ -2929,6 +2947,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("plan-next", help="select by U and establish the observation anchor; write the solve code, then execute")
     p.add_argument("--task", required=True)
     p.add_argument("--episode", default=None)
+    p.add_argument("--wall-clock", default=None, metavar="JSON_OR_FILE",
+                   help="host-supplied candidate/task epoch deadlines, scope and source; visible WM conditions, not WM timeout settings")
     p.add_argument("--candidates", default=None,
                    help="JSON list of ActionSpec objects (literal or file); "
                         "REQUIRED — the framework does not generate a "

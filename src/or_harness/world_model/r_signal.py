@@ -123,6 +123,10 @@ def timeout_event_label(record):
     - a legacy record that says neither stays UNKNOWN, never a guess.
     """
     features = getattr(record, "execution_features", None) or {}
+    stop = features.get("host_interrupt")
+    if stop:
+        return (1, "host confirmed wall-clock interruption of an actually dispatched Execute") if stop.get("cause") == "wall_clock_timeout" else (
+            None, "host stopped the dispatched Execute for a non-wall-clock or unknown reason")
     status = (getattr(record, "quality", None) or {}).get("status")
     if status != "timeout":
         if features.get("executed") is False:
@@ -152,6 +156,8 @@ def timeout_event_label(record):
 def environment_event_label(record):
     """Did an ENVIRONMENT blockage stop THIS attempt? ``(label, basis)``."""
     features = getattr(record, "execution_features", None) or {}
+    if features.get("host_interrupt"):
+        return None, "host interruption alone does not establish an Execute environment failure"
     status = (getattr(record, "quality", None) or {}).get("status")
     classes = [c for c in _failure_classes(record) if c]
     receipt = features.get("technical_outcome") or {}
@@ -327,7 +333,7 @@ def bound_r_observation(harness, prediction, action, *, cutoff=None):
         records = episode_execution_records(harness, actions)
         window = implementation_window(prediction, actions, records, cutoff=cutoff)
         fact["formal_technical_outcome"] = {k: copy.deepcopy(fact.get(k)) for k in
-                                             ("label", "reason", "observation_rule_version", "scoring_rule_version", "unit", "scope")}
+                                             ("label", "reason", "observation_rule_version", "scoring_rule_version", "unit", "scope", "r_events")}
         fact.update(copy.deepcopy(R_CONVENTION))
         fact.update(window)
         from or_harness.world_model.execution_policy import execution_actions
@@ -337,12 +343,31 @@ def bound_r_observation(harness, prediction, action, *, cutoff=None):
         fact["solver_interface"] = canonical_solver_interface(prediction.candidate.solver)
         fact["interface_source"] = "CandidateRef.solver at prediction time"
         fact["r_events"]["implementation_failure"] = {"label": window["label"],
-            "basis": window["reason"], "scope": window["scope"]}
-        for name in ("timeout", "environment_failure"):
-            from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
-            fact["r_events"][name]["scope"] = ("first_formal_execution"
-                if prediction_policy(prediction)["version"] == CONTRACT else "bound_formal_execution")
+            "basis": window["reason"], "scope": window["scope"], "observation_rule_version": R_OBSERVATION_VERSION}
+        fact["r_events"]["timeout"] = copy.deepcopy(window["timeout"])
+        from or_harness.world_model.execution_policy import CONTRACT, prediction_policy
+        fact["r_events"]["environment_failure"].update(
+            scope="first_formal_execution" if prediction_policy(prediction)["version"] == CONTRACT else "bound_formal_execution",
+            observation_rule_version=R_FORMAL_OBSERVATION_VERSION)
     return fact
+
+
+def candidate_event_observations(fact):
+    """The same per-event units for bound and genuinely observed pre-Execute windows."""
+    observed = {}
+    for name in R_EVENTS:
+        event = (fact.get("r_events") or {}).get(name) or {}
+        candidate = name in ("implementation_failure", "timeout")
+        identity = fact.get("selection_action_id") if candidate else fact.get("execution_id")
+        value = event.get("label")
+        label = "occurred" if value == 1 else "not_occurred" if value == 0 else None
+        basis = event.get("basis") or fact.get("reason")
+        observed[name] = {"event": name, "unit": "selected_candidate" if candidate else "execution",
+            "range": "selected_candidate_implementation_window" if candidate else event.get("scope", "first_formal_execution"),
+            "observation_rule_version": R_OBSERVATION_VERSION if candidate else R_FORMAL_OBSERVATION_VERSION,
+            "label": label, "label_basis": basis, "unit_ids": [identity] if identity else [],
+            "units": {identity: {"label": label, "label_basis": basis}} if identity else {}}
+    return observed
 
 
 def _event_label_counts(facts):
@@ -627,11 +652,10 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
                     fact = implementation_window(prediction, actions, records, cutoff=closed_at)
                     if not fact["implemented"]:
                         continue
-                    fact["r_events"] = {name: {"label": fact["label"] if name == "implementation_failure" else None}
-                                        for name in R_EVENTS}
+                    fact = bound_r_observation(harness, prediction, None, cutoff=closed_at)
                     coverage_gaps.append({"prediction_id": prediction.prediction_id,
                         "selection_action_id": choice.action_id, "label": fact["label"],
-                        "reason": "selected implementation has no formal execution; facts retained, no formal Evaluation fabricated"})
+                        "reason": "selected implementation has no formal execution; candidate facts retained without fabricating an Execution"})
                 # The risk forecast is conditioned on the declared interface,
                 # not a later fallback's actual interface.
                 from or_harness.adapters.solver import canonical_solver_interface
@@ -662,7 +686,7 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
             label = detail.get("label")
             current_label = ((facts[identity].get("r_events") or {}).get(name) or {}).get("label")
             if label in (0, 1) and label == current_label and detail.get("comparable") and (
-                    name != "implementation_failure" or detail.get("observation_rule_version") == R_OBSERVATION_VERSION):
+                    name not in ("implementation_failure", "timeout") or detail.get("observation_rule_version") == R_OBSERVATION_VERSION):
                 scores[name].append({"identity": identity, "probability": probability,
                                      "brier": (probability - label) ** 2})
     counts = _event_label_counts(list(facts.values()))
@@ -733,7 +757,7 @@ def technical_r_statistics(facts_by_episode, samples, *, min_samples=5, harness=
         "runtime_coverage": copy.deepcopy(formal.get("runtime_coverage") or {}),
         "aggregation": {"scoring_rule_version": R_SCORING_VERSION, "aggregation": "max_common_event",
                         "note": "maximum single-event score, not a joint event"},
-        "note": "implementation uses selected windows; timeout/environment use the first formal Execute; incompatible policies are excluded, historical formal statistics are separate"}
+        "note": "implementation/timeout use selected candidate windows; environment uses the first formal Execute; incompatible observation versions and policies are excluded, historical formal statistics are separate"}
 
 
 def _empty_event_base_rate():
@@ -809,7 +833,7 @@ def global_event_base_rates(technical_r):
         "rate_basis": ("occurred / (occurred + not_occurred); unknown labels "
                        "are excluded, never counted as non-occurrence"),
         "source": ("technical_r_statistics labels on actual selected implementation windows; "
-                   "timeout/environment still require a formal execution; unselected candidates are absent"),
+                   "candidate timeout can precede Execute; environment requires a formal execution; unselected candidates are absent"),
         "support": ("measured_global_base_rate" if any_known
                     else "insufficient_evidence"),
         "note": ("local technical cases describe the candidate's own "

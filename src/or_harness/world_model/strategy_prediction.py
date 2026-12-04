@@ -304,7 +304,7 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "  COST SCOPE: all candidates share completion of THIS planning decision as the "
     "anchor. Predict ONLY the implementation of THIS candidate, through its "
     "necessary checks, repair, completion or abandonment, stopping at the next "
-    "planning decision's start, confirmed candidate completion or actual task termination. Do not predict future "
+    "planning decision's start, confirmed candidate completion, actual host candidate stop or task termination. Do not predict future "
     "independent candidates or their planning costs. Exclude the current planning "
     "call and post-task induction/publication.\n"
     "  EXECUTION POLICY: use execution_constraints.candidate_execution_policy. Local technical repairs "
@@ -435,8 +435,8 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "the next real planning start or real task termination. Repaired local/internal "
     "defects count. Exclude preselection work, later candidates, routine probes, expected exceptions, duplicate logs "
     "and unverified suspicions. One evidenced substantive defect supplies 1; 0 needs actual implementation "
-    "and complete coverage, never final execute success alone. Timeout/environment target the FIRST formal Execute's "
-    "scopes; other events stay diagnostics. G is acceptance given faithful execution; C counts rework "
+    "and complete coverage, never final execute success alone. Timeout targets forced wall-clock termination "
+    "of the candidate window; environment targets the FIRST formal Execute. Other events stay diagnostics. G is acceptance given faithful execution; C counts rework "
     "resources.\n"
     "  IMPLEMENTATION R TARGET: predict the probability of at least one "
     "qualifying substantive technical defect if THIS candidate is selected "
@@ -514,15 +514,17 @@ STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "of domain sizes. State which bounds are conditional; include per-node work and the "
     "implementation (including branching/search or branch-and-bound). A combinatorial upper "
     "bound alone does not establish inevitable timeout. Relate the supported reduction, "
-    "algorithm/solver, environment and comparable executed history to the formal harness "
-    "wall-clock limit in execution_constraints.executor.timeout_seconds; distinguish an "
-    "inner solver time limit that may still deliver a usable result. "
-    "Near-zero risk is "
-    "allowed for a demonstrably small, bounded computation; absent timeout history alone "
-    "does not justify zero. "
-    "R.timeout remains interruption of the bound formal execution before a usable result. "
-    "Agent analysis, probing, code writing and repeated tool calls are not timeout labels; "
-    "their elapsed time belongs to C.remaining_latency_s, not a new task-timeout event.\n"
+    "algorithm/solver and comparable history to ALL required Agent analysis, probing, "
+    "modelling, coding, execution and necessary verification work. R.timeout is forced "
+    "termination of the open candidate by its applicable wall-clock budget before normal "
+    "completion. Use execution_constraints.host_wall_clock: candidate_wall_s, remaining task "
+    "time and actual scope. If that host condition is unknown, preserve an unknown estimate; "
+    "never substitute the executor's separate per-Execute timeout or invent a host limit. "
+    "An independent Execute timeout may permit local repair; OOM, cancellation and an inner "
+    "solver time limit with usable output are not automatically candidate timeout. "
+    "Use current-task host_interruptions feedback and matching observation-rule history; "
+    "a prior wall-clock termination calls for a materially different candidate. A small "
+    "solver computation or absent timeout history alone does not justify zero risk.\n"
     "  Do NOT invent names like \"model_invalid\" or "
     "\"no_feasible_solution\": they were retired because no channel can "
     "establish them (a solver error status or a failed check does not prove "
@@ -744,13 +746,13 @@ COST_SCOPE_DEFAULT = "remaining_to_candidate_end"
 COST_SCOPE_CONVENTION: Dict[str, Any] = {
     "anchor": "decision_completion",
     "observation_rule_version": COST_SYSTEM_WINDOW_VERSION,
-    "end": "next_plan_start_or_confirmed_candidate_completion_or_task_termination",
+    "end": "next_plan_start_or_confirmed_candidate_completion_or_host_candidate_stop_or_task_termination",
     "prediction_dimensions": list(PREDICTED_COST_DIMENSIONS),
     "primary_dimension": "remaining_latency_s",
     "token_dimension": "output_tokens",
     "remaining_latency_definition": (
         "wall-clock from planning completion to the next real plan-next start "
-        "or task termination, including current implementation, checks and repairs"),
+        "or actual confirmed candidate stop/completion or task termination, including current implementation, checks and repairs"),
     "token_definition": ("host completion tokens plus independent WM completions "
                          "within this candidate window; exclude planning and input tokens"),
     "tool_calls_definition": ("solving-Agent tool invocations started within the "
@@ -2264,6 +2266,8 @@ class StrategyOutcomeService:
         sent = projection.get("prediction_context") or {}
         info.setdefault("execution_policy", copy.deepcopy((sent.get("execution_constraints") or {}).get(
             "candidate_execution_policy")))
+        info["risk_conditions"] = {"host_wall_clock": copy.deepcopy(
+            (sent.get("execution_constraints") or {}).get("host_wall_clock"))}
         if prediction.trace.cost_basis:
             diagnostics = _cost_basis_reference_diagnostics(
                 prediction.trace.cost_basis, request, info.get("candidate_id"))

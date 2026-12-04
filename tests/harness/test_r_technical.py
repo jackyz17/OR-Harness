@@ -73,7 +73,7 @@ class RCase(GCase):
             candidate["window_id"] = "win::" + self.task["task_id"] + "::" + episode + "::S04"
         return planned_prediction(self.h,self.task, candidate, episode)
 
-    def body(self, prediction=None, *, text=None, episode="ep1"):
+    def body(self, prediction=None, *, text=None, episode="ep1", candidate_complete=True, coverage_complete=None):
         if prediction:
             episode = prediction.candidate.episode_id
         root = Path(self.home) / (prediction.prediction_id if prediction else "unpredicted-" + episode)
@@ -90,10 +90,19 @@ class RCase(GCase):
         self.h.report_action('verify', self.task, episode, ended_at=stop, outcome={
             'implementation_coverage': {'selection_action_id': choice.action_id,
                 'from': choice.started_at, 'through': stop,
-                'complete': r.execution_features['technical_outcome']['label'] is not None,
-                'implemented': True, 'candidate_complete': True, 'observer': 'fixture-auditor',
+                'complete': r.execution_features['technical_outcome']['label'] is not None if coverage_complete is None else coverage_complete,
+                'implemented': True, 'candidate_complete': candidate_complete, 'observer': 'fixture-auditor',
                 'evidence_refs': ['fixture:script-and-complete-execution-span']}})
         return r
+
+    def host_timeout(self, prediction):
+        now = time.time()
+        return self.h.record_session(self.task["task_id"], prediction.candidate.episode_id,
+            scope="candidate", reason="host_solve_wall_timeout", interrupt_id="fixture-" + prediction.prediction_id,
+            interrupt={"process_stopped": True, "cause": "wall_clock_timeout", "phase": "technical_verification",
+                "host_round": 1, "occurred_at": now, "stopped_at": now, "elapsed_s": 1., "wall_budget_s": 1.,
+                "budget_scope": "host_solve_round", "remaining_task_wall_s": 10., "observer": "fixture host",
+                "evidence_refs": ["fixture:confirmed-wall-stop"]})
 
     def fact(self, evaluation):
         return evaluation["risk"]["implementation_observation"]
@@ -156,7 +165,8 @@ class TestTechnicalRLabels(RCase):
         self.body(p, text="import time\ntime.sleep(2)\n")
         e = self.close_g()["evaluations"][0]
         self.assertIsNone(self.fact(e)["label"])
-        self.assertEqual(e["risk"]["observed_units"]["timeout"]["label"], "occurred")
+        self.assertIsNone(e["risk"]["observed_units"]["timeout"]["label"])
+        self.assertEqual(self.fact(e)["formal_technical_outcome"]["r_events"]["timeout"]["label"], 1)
 
     def test_only_a_sourced_code_timeout_assessment_makes_a_positive(self):
         self.h.executor = SafePythonExecutor(timeout_seconds=1)
@@ -622,16 +632,17 @@ class TestCommonMaxRScoring(TestCommonCRScoring):
 class TestMultiEventRCalibration(RCase):
     """Each event is scored on the ONE bound attempt, with its own coverage."""
 
-    def test_timeout_interruption_is_scored_per_event(self):
+    def test_host_candidate_timeout_is_scored_per_event(self):
         self.h.executor = SafePythonExecutor(timeout_seconds=1)
         p = self.predict_r(events={"implementation_failure": .2,
                                    "timeout": .8})
-        self.body(p, text="import time\ntime.sleep(2)\n")
+        self.body(p, text="import time\ntime.sleep(2)\n", candidate_complete=False)
+        self.host_timeout(p)
         e = self.close_g()["evaluations"][0]
         events = e["risk"]["r_events_observation"]["events"]
         self.assertEqual(events["timeout"]["label"], 1)
         self.assertEqual(events["timeout"]["observation_rule_version"],
-                         "wm-events/4")
+                         R_OBSERVATION_VERSION)
         self.assertIsNone(events["implementation_failure"]["label"])
         stats = self.h.calibration_summary()["technical_r"]
         self.assertEqual(
@@ -651,7 +662,7 @@ class TestMultiEventRCalibration(RCase):
         p = self.predict_r(events={"implementation_failure": .2,
                                    "timeout": .8})
         self.body(p, text=("import json\njson.dump({'status':'timeout',"
-                           "'objective_value':0},open('result.json','w'))\n"))
+                           "'objective_value':0},open('result.json','w'))\n"), coverage_complete=True)
         e = self.close_g()["evaluations"][0]
         self.assertEqual(
             e["risk"]["r_events_observation"]["events"]["timeout"]["label"],
@@ -682,13 +693,13 @@ class TestMultiEventRCalibration(RCase):
         self.assertAlmostEqual(
             stats["events"]["environment_failure"]["mean_brier"], .04)
 
-    def test_window_prediction_labels_r_events_on_the_bound_attempt(self):
+    def test_window_prediction_keeps_independent_execute_timeout_separate(self):
         self.h.executor = SafePythonExecutor(timeout_seconds=1)
         first = self.predict_r(scope="strategy_window",
                                events={"implementation_failure": .2,
                                        "timeout": .8},
                                episode="ep1")
-        self.body(first, text="import time\ntime.sleep(2)\n")
+        self.body(first, text="import time\ntime.sleep(2)\n", candidate_complete=False)
         second = self.predict_r(scope="strategy_window",
                                 events={"implementation_failure": .2,
                                         "timeout": .8},
@@ -696,28 +707,33 @@ class TestMultiEventRCalibration(RCase):
         self.body(second)
         result = self.close_g()
         by_pid = {e["prediction_id"]: e for e in result["evaluations"]}
-        self.assertEqual(
+        self.assertIsNone(
             by_pid[first.prediction_id]["risk"]["r_events_observation"]
-            ["events"]["timeout"]["label"], 1)
+            ["events"]["timeout"]["label"])
+        self.assertEqual(by_pid[first.prediction_id]["risk"]["implementation_observation"]
+            ["formal_technical_outcome"]["r_events"]["timeout"]["label"], 1)
         self.assertEqual(
             by_pid[second.prediction_id]["risk"]["r_events_observation"]
             ["events"]["timeout"]["label"], 0)
         stats = self.h.calibration_summary()["technical_r"]
         self.assertEqual(stats["coverage_by_event"]["timeout"]["n_scorable"],
-                         2)
+                         1)
 
     def test_evidence_block_carries_timeout_and_environment_facts(self):
         self.h.executor = SafePythonExecutor(timeout_seconds=1)
         timed = self.predict_r(episode="timed",
                                events={"timeout": .8})
         self.body(timed, episode="timed",
-                  text="import time\ntime.sleep(2)\n")
+                  text="import time\ntime.sleep(2)\n", candidate_complete=False)
+        self.host_timeout(timed)
         self.close_g("timed")
+        self.task["task_id"] = "environment-history-task"
         blocked = self.predict_r(episode="blocked",
                                  events={"environment_failure": .8})
         self.body(blocked, episode="blocked",
                   text="import module_that_does_not_exist_xyz\n")
         self.close_g("blocked")
+        self.task["task_id"] = "next-history-task"
         self.predict_r(events={"implementation_failure": .2,
                                "timeout": .5,
                                "environment_failure": .5},

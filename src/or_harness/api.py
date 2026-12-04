@@ -670,7 +670,8 @@ class ORHarness:
             context_spec: Optional[ActionSpec] = None,
             candidates: Optional[Sequence[ActionSpec]] = None,
             historical: Optional[bool] = None,
-            persist: bool = True) -> PredictionContext:
+            persist: bool = True,
+            wall_clock: Optional[Dict[str, Any]] = None) -> PredictionContext:
         """Build the FROZEN prediction input context for one decision.
 
         This is the phase-2 entry point: ONE call gathers everything a
@@ -980,6 +981,11 @@ class ORHarness:
         else:
             constraints = self._execution_constraints_view(effective_task,
                                                            episode_id)
+        if wall_clock is not None:
+            if historical:
+                raise ValueError("current host wall-clock declarations cannot reconstruct historical conditions")
+            from or_harness.world_model.host_interrupts import wall_clock_condition
+            constraints["host_wall_clock"] = wall_clock_condition(wall_clock)
         if not historical:
             from or_harness.world_model.execution_policy import configured_policy
             constraints["candidate_execution_policy"] = configured_policy()
@@ -1089,6 +1095,10 @@ class ORHarness:
                         formal_execute_count=len(executions),
                         remaining_formal_executes=max(0, prediction_policy(pred)["max_formal_executions"] - len(executions)))
             context.solving_context["candidate_progress"] = progress
+            from or_harness.world_model.host_interrupts import feedback
+            stops = feedback(self, str(task.get("task_id", "")), episode_id)
+            if stops:
+                context.solving_context["host_interruptions"] = stops
         # Keep candidate-related frozen knowledge facts independently of
         # the retired knowledge-change proposal heuristic.
         selected_entries = {str(ref.get("entry_id")) for refs in knowledge.values()
@@ -2658,6 +2668,7 @@ class ORHarness:
                   episode_id: Optional[str] = None, *,
                   candidates: Optional[Sequence[ActionSpec]] = None,
                   limits: Optional[Any] = None,
+                  wall_clock: Optional[Dict[str, Any]] = None,
                   ) -> Dict[str, Any]:
         """Score one or more proposed candidates in one shared frozen context.
 
@@ -2667,6 +2678,9 @@ class ORHarness:
         Shadow/disabled/unscorable decisions authorize no execution."""
         from or_harness.world_model.planner import PlanLimits, PlanResult
         task = prepare_task_inputs(task, self.home)
+        if wall_clock is not None:
+            from or_harness.world_model.host_interrupts import wall_clock_condition
+            wall_clock_condition(wall_clock)  # Validate before creating a planning action.
         limits = (limits if isinstance(limits, PlanLimits)
                   else PlanLimits.from_dict(limits))
         # Both request formats use the same candidate contracts and U.
@@ -2695,9 +2709,19 @@ class ORHarness:
             limits.cost_weights = dict(self.cost_weights)
         specs, rejections = self._candidate_specs(
             task, episode_id, candidates, limits.max_root_candidates)
+        from or_harness.world_model.host_interrupts import timed_out_candidates, same_candidate
+        blocked = timed_out_candidates(self, str(task.get("task_id", "")), problem_identity_version(task))
+        kept = []
+        for spec in specs:
+            match = next((aid for old, aid in blocked if same_candidate(CandidateRef.from_action_spec(spec), old)), None)
+            if match:
+                rejections.append("candidate was terminated by host wall-clock timeout; labels cannot reset permission (" + match + ")")
+            else:
+                kept.append(spec)
+        specs = kept
         result = self._plan_next_strategy_outcome(
             task, episode_id, candidates=specs, limits=limits,
-            candidate_rejections=rejections)
+            candidate_rejections=rejections, wall_clock=wall_clock)
         if rejections:
             result["candidate_rejections"] = rejections
         return result
@@ -2706,7 +2730,8 @@ class ORHarness:
             episode_id: Optional[str] = None, *,
             candidates: Sequence[ActionSpec],
             limits: Any,
-            candidate_rejections: Sequence[str] = ()) -> Dict[str, Any]:
+            candidate_rejections: Sequence[str] = (),
+            wall_clock: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Predict, score and persist one bounded strategy decision.
 
         U uses comparable G and shared available C/R; frozen H+ independently
@@ -2750,6 +2775,13 @@ class ORHarness:
         budget_view = self.budget.view(task_id, episode_id, budget=declared)
         plan.budget_confirmation = (
             budget_view["status"] if declared else "unknown")
+        gate = self._budget_gate(task_id, episode_id)
+        from or_harness.world_model.host_interrupts import wall_clock_condition
+        host_clock = wall_clock_condition(wall_clock)
+        if not gate["allowed"] or host_clock is not None and host_clock["candidate_wall_s"] <= 0:
+            plan.status = "fallback"
+            plan.truncation_reason = gate["reason"] if not gate["allowed"] else "host wall-clock condition leaves no solving time"
+            return plan.to_dict()
         if budget_view["status"] == "exceeded":
             plan.status = "fallback"
             plan.truncation_reason = (
@@ -2821,7 +2853,7 @@ class ORHarness:
         # evidence, capability evidence and constraints.
         plan_context = self.build_prediction_context(
             task, episode_id, snapshot=root, historical=False,
-            candidates=specs, top=limits.max_root_candidates)
+            candidates=specs, top=limits.max_root_candidates, wall_clock=wall_clock)
         predictions: List[Any] = []
         # Per-call cost accounting, IN the loop: each prediction's known
         # spend is charged to the decision action the MOMENT it returns, so
@@ -2879,6 +2911,9 @@ class ORHarness:
 
         def call_allowed(required_calls=1):
             nonlocal stop_reason
+            if wall_clock is not None and wall_clock_condition(wall_clock)["candidate_wall_s"] <= 0:
+                stop_reason = "host wall-clock condition expired before provider invocation"
+                return False
             if calls_made + required_calls > limits.max_model_calls:
                 stop_reason = f"model-call budget exhausted ({limits.max_model_calls})"
                 return False
@@ -3188,6 +3223,8 @@ class ORHarness:
             # selection, not permission for another execution.
             self._scored_decision(self.strategy_predictions.get(prediction_id),
                 action_id=(existing[0].outcome.get("adopted_by_action_id") if existing else None))
+            from or_harness.world_model.host_interrupts import assert_not_interrupted
+            assert_not_interrupted(self, self.strategy_predictions.get(prediction_id))
             if existing:
                 item = existing[0]
                 return {"action_id": item.action_id, "status": item.status,
@@ -4906,8 +4943,15 @@ class ORHarness:
                        reason: str, cancelled: bool = False,
                        attempted_execution_id: Optional[str] = None,
                        cost: Optional[Dict[str, float]] = None,
+                       scope: str = "episode", interrupt_id: Optional[str] = None,
+                       interrupt: Optional[Dict[str, Any]] = None,
                        ) -> Dict[str, Any]:
-        """Archive a SESSION-LEVEL stop (host cancel / hard budget stop).
+        """Archive a host-confirmed stop.
+
+        Default scope=episode retains the terminal interface below.
+        scope=candidate records a sourced, idempotent ActionLog interruption
+        and closes only the actually open candidate window; it does not stop
+        the task or fabricate an undispatched execution.
 
         Called by the HOST after it has CONFIRMED the working process is
         gone (it cancelled it, or it exited). The framework does NOT cancel
@@ -4944,6 +4988,12 @@ class ORHarness:
         Read-only with respect to the budget gate: this is the FINISH path
         the host runs after stopping; it is never gated.
         """
+        if scope == "candidate":
+            from or_harness.world_model.host_interrupts import record_candidate_interrupt
+            return record_candidate_interrupt(self, str(task_id), episode_id, interrupt_id=interrupt_id,
+                reason=reason, report=interrupt, attempted_execution_id=attempted_execution_id, cost=cost, cancelled=cancelled)
+        if scope != "episode" or interrupt_id is not None or interrupt is not None:
+            raise ValueError("interrupt report/id require scope=candidate; original terminal scope is episode")
         key = f"episode_termination|{task_id}|{episode_id or ''}"
         fingerprint = {
             "reason": str(reason), "cancelled": bool(cancelled),

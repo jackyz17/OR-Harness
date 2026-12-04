@@ -77,10 +77,10 @@ from or_harness.core.schema import (
 
 R_FORMAL_OBSERVATION_VERSION = "wm-r-technical/1"
 R_FORMAL_SCORING_VERSION = "wm-r-max-event/1"
-R_OBSERVATION_VERSION = "wm-r-implementation-window/1"
+R_OBSERVATION_VERSION = "wm-r-implementation-window/2"
 
 #: The RISK EVENTS that may supply the U risk term. Implementation uses the
-#: selected candidate window; timeout/environment use the bound formal attempt.
+#: selected candidate window for implementation/timeout; environment uses the formal attempt.
 #: Business risks (task-check failure, reported
 #: infeasibility, budget exhaustion) stay diagnostics and NEVER enter U.
 R_EVENTS: Tuple[str, ...] = ("implementation_failure", "timeout",
@@ -101,9 +101,8 @@ MAX_EVIDENCE_BASIS = 40
 #:
 #: - ``implementation_failure``: a confirmed substantive defect within the
 #:   selected candidate's implementation window, including repaired defects.
-#: - ``timeout``: the attempt was INTERRUPTED by the harness's wall-clock
-#:   limit before a usable result. A solver that stops at ITS OWN time limit
-#:   and still returns a readable result is not this event.
+#: - ``timeout``: the open candidate was forcibly stopped by its applicable
+#:   wall-clock budget before normal completion, including pre/post-execute work.
 #: - ``environment_failure``: the environment blocks the attempt (missing
 #:   dependency/import, licence, permission, sandbox policy, unavailable
 #:   external service). An ordinary code/API error is an implementation
@@ -115,9 +114,11 @@ R_EVENT_DEFINITIONS: Dict[str, str] = {
         "execution and necessary technical verification window, even if repaired; "
         "not mathematical strategy inadequacy or a confirmed environment/framework fault"),
     "timeout": (
-        "the attempt is INTERRUPTED by the harness's wall-clock limit before "
-        "it delivers a usable result; a solver that stops at its own time "
-        "limit and still returns a readable result is NOT this event"),
+        "the current candidate is forcibly terminated within its implementation window "
+        "by exhaustion of an applicable wall-clock budget before normal completion, "
+        "including analysis, modelling, coding and necessary verification; not mathematical "
+        "infeasibility. An independent Execute timeout, OOM, cancellation or a solver's "
+        "internal time limit with a usable result is not automatically this candidate event"),
     "environment_failure": (
         "the attempt is blocked by its environment: a missing dependency or "
         "import, a licence, a permission, unavailable sandbox isolation, or an unavailable "
@@ -154,7 +155,7 @@ R_CONVENTION = {
     "unit": "selected_candidate",
     "scope": "per_event",
     "event_scopes": {"implementation_failure": "selected_candidate_implementation_window",
-                     "timeout": "first_formal_execution",
+                     "timeout": "selected_candidate_implementation_window",
                      "environment_failure": "first_formal_execution"},
     "aggregation": "max_common_event",
     "observation_rule_version": R_OBSERVATION_VERSION,
@@ -1645,7 +1646,7 @@ class ExpectedCost:
     can observe the SAME span instead of defaulting to a single attempt:
 
     - ``"remaining_to_candidate_end"``: the active candidate implementation window,
-      from planning completion to the next real planning start or task termination.
+      from planning completion to the next real planning start, confirmed host candidate stop or task termination.
     - ``"remaining_to_task_end"`` (historical): the cost from
       THIS decision's anchor to the END of the task, covering the later
       modelling, coding, tool calls, solving, checking, repair and retries.

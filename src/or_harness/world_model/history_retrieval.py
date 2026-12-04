@@ -1227,6 +1227,8 @@ def _pool_row(harness, recalled: Dict[str, Any], *,
         "label": implementation.get("label"),
         "basis": implementation.get("reason") or "historical formal receipt only; current implementation coverage unknown",
         "observation_rule_version": implementation.get("observation_rule_version")}
+    technical["r_events"]["timeout"] = copy.deepcopy(implementation.get("timeout") or {
+        "label": None, "basis": "candidate wall-clock termination coverage unknown"})
     record_cell = recalled.get("profile_cell")
     structural = ("same_cell" if query_cell and record_cell == query_cell
                   else "different_cell" if record_cell else "unknown")
@@ -2191,12 +2193,12 @@ def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
     for name in _R_EVENTS:
         local = row.get("r_events", {}).get(name) or {}
         paired = observed.get(name) or {}
-        if name == "implementation_failure":
+        if name in ("implementation_failure", "timeout"):
             from or_harness.world_model.contracts import R_OBSERVATION_VERSION
             if paired.get("observation_rule_version") != R_OBSERVATION_VERSION:
                 paired = {}
             if local.get("observation_rule_version") != R_OBSERVATION_VERSION:
-                local = {"label": None, "basis": "historical formal diagnostic; implementation-window coverage unknown"}
+                local = {"label": None, "basis": "historical formal diagnostic; candidate-window coverage unknown"}
         label = paired.get("label", local.get("label"))
         if isinstance(label, str):
             label = {"occurred": 1, "not_occurred": 0}.get(label)
@@ -2569,7 +2571,7 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
                     for event in row.get("risk_actual") or [] if event.get("label") in (0, 1, "occurred", "not_occurred")
                     and event.get("event") in R_EVENTS
                     and event.get("observation_rule_version") == (
-                        R_OBSERVATION_VERSION if event["event"] == "implementation_failure" else R_FORMAL_OBSERVATION_VERSION)],
+                        R_OBSERVATION_VERSION if event["event"] in ("implementation_failure", "timeout") else R_FORMAL_OBSERVATION_VERSION)],
                 "cost": "refer to the separate candidate-window C facts; no attempt-cost delta inferred"}
 
     for seed in sorted(seeds, key=lambda eid: (-seeds[eid], eid)):

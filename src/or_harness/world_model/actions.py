@@ -49,6 +49,9 @@ from or_harness.world_model.state import MAINTENANCE_TASK_ID, BeliefSnapshot
 ACTION_TYPES = ("model", "select_strategy", "execute_strategy",
                 "verify", "finish_task", "induce")
 
+# Host facts are readable ActionLog records, never selectable strategy actions.
+HOST_FACT_TYPES = ("host_interrupt",)
+
 #: Retired action types: historical records stay READABLE (a frozen log is
 #: never rewritten), but new writes are rejected.
 LEGACY_ACTION_TYPES = ("understand",)
@@ -133,7 +136,7 @@ class ActionRecord:
         if not isinstance(data, dict) or not data.get("action_id"):
             raise ValueError("ActionRecord.action_id is required")
         action_type = str(data.get("action_type", ""))
-        if action_type not in ACTION_TYPES + LEGACY_ACTION_TYPES:
+        if action_type not in ACTION_TYPES + HOST_FACT_TYPES + LEGACY_ACTION_TYPES:
             raise ValueError(
                 f"action_type must be one of {ACTION_TYPES}")
         status = str(data.get("status", "running"))
@@ -216,7 +219,8 @@ class ActionLog:
                     cost: Optional[CostVector] = None,
                     post_snapshot: Optional[BeliefSnapshot] = None,
                     linked_execution_id: Optional[str] = None,
-                    rollup: str = "own") -> ActionRecord:
+                    rollup: str = "own",
+                    ended_at: Optional[float] = None) -> ActionRecord:
         """End: persist the actual result and bind the POST snapshot.
 
         Idempotent replay: same content (status/outcome/cost fingerprint)
@@ -244,8 +248,12 @@ class ActionLog:
         if status not in ACTION_STATUSES or status == "running":
             raise ValueError(f"end status must be one of {ACTION_STATUSES} "
                              "(excluding 'running')")
+        stop = time.time() if ended_at is None else ended_at
+        from or_harness.world_model.implementation_facts import timestamp
+        if ended_at is not None and (timestamp(stop) is None or stop < record.started_at):
+            raise ValueError("action end must be a finite actual time after its start")
         record.status = status
-        record.ended_at = time.time()
+        record.ended_at = stop
         record.outcome = copy.deepcopy(outcome or {})
         # Cost: an explicit cost REPLACES (the caller states the action's
         # total spend); NO cost argument PRESERVES whatever was already

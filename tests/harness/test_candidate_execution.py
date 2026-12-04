@@ -299,7 +299,7 @@ class TestCandidateExecution(CandidateCase):
         with self.assertRaisesRegex(ValueError, "window has ended"):
             self.execute(p, repair="cannot reopen confirmed completion")
 
-    def test_later_timeout_and_environment_facts_do_not_replace_first_labels(self):
+    def test_formal_timeout_stays_diagnostic_and_environment_keeps_first_attempt_scope(self):
         p = self.plan()
         first = self.execute(p)
         self.code.write_text("import missing_candidate_test_dependency_123\n")
@@ -314,7 +314,9 @@ class TestCandidateExecution(CandidateCase):
         events = result["evaluations"][0]["risk"]["r_events_observation"]["events"]
         self.assertEqual(events["timeout"]["label"], 0)
         self.assertEqual(events["environment_failure"]["label"], 0)
-        self.assertEqual(events["timeout"]["scope"], "first_formal_execution")
+        self.assertEqual(events["timeout"]["scope"], "selected_candidate_implementation_window")
+        self.assertEqual(events["timeout"]["observation_rule_version"], "wm-r-implementation-window/2")
+        self.assertEqual(events["environment_failure"]["scope"], "first_formal_execution")
 
     def test_missing_terminal_receipt_never_substitutes_earlier_success(self):
         from or_harness.world_model.episode_closeout import summarize_real_outcome

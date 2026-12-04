@@ -626,6 +626,13 @@ def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor
             "basis": "script wall-clock proxy is not measured inner solver runtime"}
     summary.cost["window"] = {"anchor": anchor, "anchor_action_id": anchor_id,
                               "end": end, "end_basis": end_basis}
+    if end_basis == "host_interrupt":
+        from or_harness.world_model.host_interrupts import interrupt_actions
+        stops = interrupt_actions(actions, prediction_id=prediction.prediction_id, cutoff=cutoff)
+        summary.cost["window"]["termination"] = {
+            "reasons": [a.outcome["host_interrupt"]["reason"] for a in stops if a.ended_at == end],
+            "observed_target": "actual candidate-window spend under the applicable stopping policy",
+            "uninterrupted_full_implementation_cost": "unobserved counterfactual"}
     if scope not in ("remaining_to_task_end", COST_CANDIDATE_SCOPE):
         return
     if scope == COST_CANDIDATE_SCOPE and not candidate_window:
@@ -633,7 +640,7 @@ def observe_cost_window(summary, prediction, actions, records, *, anchor, anchor
             if dim in summary.cost:
                 summary.cost[dim]["complete"] = False
         return
-    complete_end = end_basis in ("finish_task", "next_plan_start") if candidate_window else end_basis == "finish_task"
+    complete_end = end_basis in ("finish_task", "next_plan_start", "host_interrupt") if candidate_window else end_basis == "finish_task"
     actual, sources, facts, rejected = scoped_host_observations(
         actions, records, anchor=anchor, anchor_id=anchor_id,
         end=(end if complete_end else None), cutoff=cutoff,

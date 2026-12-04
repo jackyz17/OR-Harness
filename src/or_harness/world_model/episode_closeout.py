@@ -1540,7 +1540,7 @@ def _observe_declared_cost(summary, harness, prediction, action, records, *, clo
     observe_cost_window(summary, prediction, cost_actions, cost_records,
         anchor=anchor, anchor_id=(prediction.trace.model_info or {}).get("decision_action_id"),
         end=end, end_basis=end_basis, cutoff=closeout_created_at,
-        bound_action=action, terminated_at=(end if end_basis in ('finish_task', 'next_plan_start', 'implementation_complete') else
+        bound_action=action, terminated_at=(end if end_basis in ('finish_task', 'next_plan_start', 'implementation_complete', 'host_interrupt') else
             None if retries_convention(prediction) == RETRIES_FUTURE_VERSION else closeout_created_at or closed_through),
         retry_records=retry_records,
         wm_predictions=harness.strategy_predictions.query(task_id=candidate.task_id,
@@ -1646,7 +1646,14 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
             summary.cost.setdefault("window", {})["selection_action_id"] = selection.action_id
             summary.eligibility["benefit"] = {
                 "eligibility": "unobserved", "reason": "no bound executable result"}
-            summary.notes.append("actual selected implementation; cost only, no fabricated execution or G/R outcome")
+            from or_harness.world_model.r_signal import uses_technical_r, bound_r_observation, candidate_event_observations
+            if uses_technical_r(prediction):
+                fact = bound_r_observation(harness, prediction, None, cutoff=cutoff)
+                if fact.get("host_interrupt_action_ids"):
+                    summary.implementation_observation = fact
+                    summary.observed_events = candidate_event_observations(fact)
+                    summary.risk_events = _pair_predicted_events(prediction, {"events": summary.observed_events}, candidate)
+            summary.notes.append("actual selected implementation; candidate-window facts retained without fabricating an Execution or G result")
             return summary
         summary.eligibility["scope"] = {
             "eligibility": "missing",
@@ -2061,7 +2068,10 @@ def summarize_real_outcome(harness, prediction, *, closed_through=None) -> RealO
             "unit_ids": [execution_id] if execution_id else [],
             "units": {execution_id: unit} if execution_id else {}}
         if multiple:
-            for name in ("timeout", "environment_failure"):
+            if fact.get("observation_rule_version") == R_OBSERVATION_VERSION:
+                from or_harness.world_model.r_signal import candidate_event_observations
+                observed["events"].update(candidate_event_observations(fact))
+            for name in (() if fact.get("observation_rule_version") == R_OBSERVATION_VERSION else ("timeout", "environment_failure")):
                 event = (fact.get("r_events") or {}).get(name) or {}
                 value = event.get("label")
                 label = "occurred" if value == 1 else "not_occurred" if value == 0 else None
@@ -3281,9 +3291,9 @@ def evaluate_strategy_prediction(prediction, summary: RealOutcomeSummary
                     "label_basis": detail.get("basis") or "",
                     "scope": detail.get("scope") or fact.get("scope", "attempt"),
                     "observation_rule_version": (
-                        fact["observation_rule_version"]
+                        detail.get("observation_rule_version") or fact["observation_rule_version"]
                         if name == "implementation_failure"
-                        else EVENT_VOCABULARY_VERSION),
+                        else detail.get("observation_rule_version") or R_FORMAL_OBSERVATION_VERSION),
                     "predicted_probability": probability,
                     "probability_usable": name in valid,
                     "probability_problem": (unusable.get(name)
@@ -3304,7 +3314,7 @@ def evaluate_strategy_prediction(prediction, summary: RealOutcomeSummary
                 "scope": "per_event" if r_scoring_version(prediction) == R_SCORING_VERSION else "attempt",
                 "events": event_rows,
                 "note": ("implementation_failure uses the selected candidate implementation window; "
-                         "timeout/environment_failure target the first formal Execute for candidate-window permissions; "
+                         "timeout uses the candidate wall-clock termination window; environment_failure targets the first formal Execute; "
                          "the maximum used by U is not a joint event"),
             }
     # -- interval ------------------------------------------------------------

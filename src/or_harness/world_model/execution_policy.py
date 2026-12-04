@@ -78,6 +78,8 @@ def authorize_execution(harness, prediction, *, action_id=None):
         prediction.candidate.task_id, prediction.candidate.episode_id), cutoff=time.time())
     if window["end"] is not None:
         raise ValueError("candidate implementation window has ended; obtain a new plan-next selection")
+    from or_harness.world_model.host_interrupts import assert_not_interrupted
+    assert_not_interrupted(harness, prediction)
     previous = [a for a in execution_actions(harness, prediction) if a.action_id != action_id]
     if any(a.status == "running" or a.ended_at is None for a in previous):
         raise ValueError("a formal Execute for this candidate is still unfinished; no overlapping Retry")
