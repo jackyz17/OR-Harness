@@ -200,7 +200,7 @@ class TestEntryFlags(SelectorCase):
         self.seed("S01", n=2, task_prefix="tr")
         self.sbank.add(StrategicEntry(
             entry_id="se_wide", strategy_id="S01",
-            pattern={"predicates": {"resource_coupling": [0.75, 1.0]}},
+            pattern={"predicates": {"family": "routing", "resource_coupling": [0.75, 1.0]}},
             expected_quality_hat=0.95, quality_interval=(0.8, 1.0),
             failure_prob=0.0, status="validated", support_n=5,
             verification={"state": "verified", "claim": "rc>=0.75 holds"},
@@ -213,7 +213,7 @@ class TestEntryFlags(SelectorCase):
         # a plain support count — NO hidden discount formula. There is no
         # utility score to discount.
         self.assertTrue(s01.cross_family)
-        self.assertTrue(any("cross-family" in w for w in s01.risk_warnings))
+        self.assertTrue(any("family LABELS differ" in w for w in s01.risk_warnings))
         self.assertEqual(s01.confidence, 1.0)  # support 5 -> n/5 = 1.0
 
     def test_consultation_marks_entries(self):

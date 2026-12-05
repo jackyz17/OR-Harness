@@ -142,6 +142,11 @@ from or_harness.world_model.state import (
 #: width (relative slack keeps wide honest intervals meaningful).
 PREDICTION_HIT_SLACK = 0.15
 
+# Online reading budgets only. WM/induction retain their own retrieval limits.
+SOLVING_RECALL_LIMITS = {"structural_knowledge": 5, "semantic_knowledge": 5,
+                       "strategic_knowledge": 10, "execution_evidence": 5,
+                       "conditional_statistics": 5}
+
 def _capability_gain_view(prediction: Any) -> Optional[Dict[str, Any]]:
     """The prediction's capability-gain block as READ-ONLY explanatory info.
 
@@ -210,7 +215,13 @@ class ORHarness:
                  planning: bool = True,
                  plan_mode: str = "advise",
                  execution_context: Optional[Dict[str, Any]] = None,
-                 induction_mode: Optional[str] = None):
+                 induction_mode: Optional[str] = None,
+                 recall_limits: Optional[Dict[str, int]] = None):
+        self.recall_limits = dict(SOLVING_RECALL_LIMITS)
+        for key, value in (recall_limits or {}).items():
+            if key not in self.recall_limits or type(value) is not int or value < 0:
+                raise ValueError("recall_limits requires known online categories and nonnegative integer caps")
+            self.recall_limits[key] = value
         # The caller can declare the solving phase and interface before its
         # first action. Freeze these conditions in snapshots.
         if execution_context is None:
@@ -1658,6 +1669,7 @@ class ORHarness:
     def close_episode(self, task_id: str, episode_id: Optional[str] = None,
                       *, terminal_state: str = "completed",
                       finish_action_id: Optional[str] = None,
+                      finish: bool = False,
                       min_calibration_samples: Optional[int] = None,
                       induction_decision=None, execution_id=None,
                       effect_attributions: Optional[
@@ -1676,6 +1688,10 @@ class ORHarness:
         ``finish_action_id`` optionally names the ``finish_task`` action
         that ended the episode (the close-out links to it; it does not
         create a second task lifecycle).
+
+        ``finish=True`` explicitly declares that work has actually ended and
+        records that native fact before settlement. Default False preserves
+        publication-only behavior and supplies no synthetic cost boundary.
 
         ``effect_attributions`` records the agent's utility review of the
         entries THIS episode adopted, in the SAME call: each item is the
@@ -1706,10 +1722,31 @@ class ORHarness:
                 for raw in effect_attributions]
         from or_harness.world_model.episode_closeout import (
             DEFAULT_MIN_CALIBRATION_SAMPLES,
+            EPISODE_TERMINAL_STATES,
             close_episode,
         )
+        if terminal_state not in EPISODE_TERMINAL_STATES:
+            raise ValueError("invalid episode terminal state")
+        if finish and finish_action_id:
+            raise ValueError("declare finish or supply the actual finish_action_id, not both")
         from or_harness.world_model.hplus import resolve_episode
         episode_id=resolve_episode(self,task_id,episode_id,execution_id=execution_id,finish_action_id=finish_action_id)
+        if finish:
+            # Explicit native task-end declaration, BEFORE publication. Plain
+            # closeout remains a publication and never invents a C/R boundary.
+            # A caller cannot declare finish while known real actions run.
+            with self.store.transaction():
+                closed = self.store.get_closeout_registry(task_id, episode_id)
+                running = [a for a in self.actions.query(task_id=task_id)
+                           if a.episode_id == episode_id and a.status == "running"]
+                if closed is None and not running:
+                    ends = [a for a in self.actions.query(task_id=task_id, action_type="finish_task")
+                            if a.episode_id == episode_id and a.status != "running"]
+                    ended = ends[-1] if ends else self.actions.report_action(
+                        "finish_task", task_id, episode_id, status="completed" if terminal_state == "completed" else "failed",
+                        outcome={"terminal_state": terminal_state, "reason": "caller explicitly declared native task completion",
+                                 "source_interface": "close_episode(finish=True)"})
+                    finish_action_id = ended.action_id
         result = close_episode(
             self, task_id, episode_id, terminal_state=terminal_state,
             finish_action_id=finish_action_id,
@@ -2389,7 +2426,9 @@ class ORHarness:
 
         The gate is SCOPE-AWARE, not a bare status check. Only an
         EPISODE-scoped overrun (a cumulative dimension over its limit, or an
-        explicitly recorded episode-termination mark) stops the task; an
+        explicitly recorded episode-termination mark) stops the task. A
+        native explicit finish declaration also ends permission for its
+        episode without inventing a new budget dimension. An
         ATTEMPT-scoped overrun (``latency_s`` on one attempt) is a failure to
         KEEP and retry around, never a reason to forbid every future attempt.
         ``unconfirmed`` is allowed: "not known to exceed" is not "exceeded".
@@ -2415,6 +2454,12 @@ class ORHarness:
                     "reason": ("episode terminated: "
                                + (term.get("reason") or "budget/host stop")),
                     "termination": term}
+        native_end = next((a for a in self.actions.query(task_id=task_id, action_type="finish_task")
+            if a.episode_id == episode_id and a.ended_at is not None and a.source != "hypothetical"
+            and a.outcome.get("source_interface") == "close_episode(finish=True)"), None)
+        if native_end is not None:
+            return {"allowed": False, "view": view, "termination": None,
+                    "reason": "task work was explicitly finished for this episode (" + native_end.action_id + ")"}
         if view.get("episode_exhausted"):
             dims = ", ".join(d["dimension"] for d in view["exceeded_dims"]
                              if d["scope"] == "episode")
@@ -2669,6 +2714,7 @@ class ORHarness:
                   candidates: Optional[Sequence[ActionSpec]] = None,
                   limits: Optional[Any] = None,
                   wall_clock: Optional[Dict[str, Any]] = None,
+                  resume: Optional[str] = None,
                   ) -> Dict[str, Any]:
         """Score one or more proposed candidates in one shared frozen context.
 
@@ -2678,6 +2724,18 @@ class ORHarness:
         Shadow/disabled/unscorable decisions authorize no execution."""
         from or_harness.world_model.planner import PlanLimits, PlanResult
         task = prepare_task_inputs(task, self.home)
+        if resume is not None:
+            decisions = [a for a in self.actions.query(task_id=str(task.get("task_id", "")))
+                         if a.episode_id == episode_id and a.params.get("kind") == "plan_next"]
+            decision = (decisions[-1] if decisions else None) if resume == "latest" else next(
+                (a for a in decisions if a.action_id == resume), None)
+            if decision is None:
+                raise ValueError("no saved plan-next decision in this task/episode to resume")
+            root = self.get_snapshot(decision.pre_snapshot_id) if decision.pre_snapshot_id else None
+            frozen_task = (root.problem_state or {}).get("task_input") if root else None
+            if frozen_task and problem_identity_version(frozen_task) != problem_identity_version(task):
+                raise ValueError("saved planning belongs to different problem inputs; resume cannot authorize changed inputs")
+            return self._planning_receipt(decision)
         if wall_clock is not None:
             from or_harness.world_model.host_interrupts import wall_clock_condition
             wall_clock_condition(wall_clock)  # Validate before creating a planning action.
@@ -2732,6 +2790,29 @@ class ORHarness:
             limits: Any,
             candidate_rejections: Sequence[str] = (),
             wall_clock: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from or_harness.world_model.planner import PlanResult
+        plan = PlanResult(plan_id=PlanResult.new_id(), root_snapshot_id="", decision_action_id=None,
+                          task_id=str(task.get("task_id", "")), episode_id=episode_id, limits=limits)
+        try:
+            return self._evaluate_strategy_plan(task, episode_id, candidates=candidates, limits=limits,
+                candidate_rejections=candidate_rejections, wall_clock=wall_clock, plan=plan)
+        except BaseException as exc:
+            # Settle only this invocation's real action. This says the Python
+            # planning call failed/cancelled, not that an external host process
+            # has stopped. SIGKILL recovery still requires a confirmed host stop.
+            if plan.decision_action_id:
+                with self.store.transaction():
+                    decision = self.actions.get(plan.decision_action_id)
+                    if decision is not None and decision.status == "running":
+                        self.actions.end_action(decision.action_id,
+                            status="cancelled" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "failed",
+                            outcome={**decision.outcome, "status": "failed", "selected_prediction_id": None,
+                                "failure": {"kind": type(exc).__name__, "message": str(exc)},
+                                "selection_withheld": True})
+            raise
+
+    def _evaluate_strategy_plan(self, task, episode_id, *, candidates, limits,
+                               candidate_rejections, wall_clock, plan):
         """Predict, score and persist one bounded strategy decision.
 
         U uses comparable G and shared available C/R; frozen H+ independently
@@ -2754,12 +2835,6 @@ class ORHarness:
         policy = configured_policy()
         if len(selected_attempts(self, task_id)) >= policy["max_candidate_attempts"]:
             raise ValueError("task candidate Attempt limit exhausted (3 selected candidates)")
-        plan = PlanResult(plan_id=PlanResult.new_id(),
-                          root_snapshot_id="",
-                          decision_action_id=None,
-                          task_id=task_id,
-                          episode_id=episode_id,
-                          limits=limits)
         identity_refusals = [reason for reason in candidate_rejections
                              if "identity conflict" in reason]
         if identity_refusals:
@@ -2807,9 +2882,32 @@ class ORHarness:
             if candidate_rejections:
                 result["candidate_rejections"] = candidate_rejections
             return result
-        decision = self.actions.begin_action(
-            "select_strategy", task_id, episode_id, pre_snapshot=root,
-            params={"kind": "plan_next", "protocol": "strategy-outcome",
+        # Claim only this episode in one short transaction. Provider calls
+        # happen after commit; independent tasks never wait on a model call.
+        with self.store.transaction():
+            current_gate = self._budget_gate(task_id, episode_id)
+            if not current_gate["allowed"]:
+                plan.status, plan.truncation_reason = "fallback", current_gate["reason"]
+                return plan.to_dict()
+            pending = [a for a in self.actions.query(task_id=task_id)
+                       if a.episode_id == episode_id and a.status == "running"
+                       and a.params.get("kind") == "plan_next"]
+            if pending:
+                return self._planning_receipt(pending[-1])
+            executing = [a for a in self.actions.query(task_id=task_id)
+                         if a.episode_id == episode_id and a.status == "running"
+                         and a.action_type == "execute_strategy"]
+            if executing:
+                prediction = self.strategy_predictions.get(executing[-1].params.get("prediction_id"))
+                parent = self.actions.get(prediction.trace.model_info.get("decision_action_id")) if prediction else None
+                receipt = self._planning_receipt(parent) if parent else {"selected_prediction_id": None,
+                    "authorization": {"allowed": False, "state": "execution_in_progress", "next": "await_execution"}}
+                receipt["status"] = "execution_in_progress"
+                receipt["execute_action_ids"] = [a.action_id for a in executing]
+                return receipt
+            decision = self.actions.begin_action(
+                "select_strategy", task_id, episode_id, pre_snapshot=root,
+                params={"kind": "plan_next", "plan_id": plan.plan_id, "protocol": "strategy-outcome",
                     "protocol_version": (JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION
                         if prediction_mode == "joint" else STRATEGY_OUTCOME_PROTOCOL_VERSION),
                     "prediction_mode": prediction_mode,
@@ -2870,6 +2968,10 @@ class ORHarness:
         fallback_audit = None
 
         def _charge_call(prediction) -> None:
+            with self.store.transaction():
+                _charge_call_locked(prediction)
+
+        def _charge_call_locked(prediction) -> None:
             nonlocal wm_output_tokens, wm_output_complete
             prediction.trace.model_info["decision_action_id"] = decision.action_id
             if prediction.trace.model_info.get("provider_called") is False:
@@ -2911,6 +3013,9 @@ class ORHarness:
 
         def call_allowed(required_calls=1):
             nonlocal stop_reason
+            if self.actions.get(decision.action_id).status != "running":
+                stop_reason = "planning no longer active; late results cannot authorize execution"
+                return False
             if wall_clock is not None and wall_clock_condition(wall_clock)["candidate_wall_s"] <= 0:
                 stop_reason = "host wall-clock condition expired before provider invocation"
                 return False
@@ -3144,19 +3249,73 @@ class ORHarness:
             "prediction_context_version": plan_context.version}
         if candidate_rejections:
             decision_result["candidate_rejections"] = list(candidate_rejections)
-        self.actions.end_action(decision.action_id, status="completed",
-                                outcome=decision_result)
-        if plan.selected_prediction_id:
-            # Establish the implementation anchor before returning to the
-            # solving Agent. Actual implementation is confirmed by evidence.
-            selection = self.choose_next(decision.action_id, prediction_id=plan.selected_prediction_id)
-            settled = self.actions.get(decision.action_id)
-            settled.outcome["implementation_selection_action_id"] = selection["action_id"]
-            self.actions._update(settled)
+        with self.store.transaction():
+            current = self.actions.get(decision.action_id)
+            if current.status != "running":
+                return self._planning_receipt(current)
+            live_gate = self._budget_gate(task_id, episode_id)
+            if not live_gate["allowed"]:
+                decision_result.update(status="cancelled", selected_prediction_id=None,
+                    selection_withheld=True, truncation_reason=live_gate["reason"])
+                for row in decision_result["candidates"]:
+                    row.update(execution_allowed=False, execution_refusal_reason=live_gate["reason"])
+                self.actions.end_action(decision.action_id, status="cancelled", outcome=decision_result)
+                return self._planning_receipt(self.actions.get(decision.action_id))
+            self.actions.end_action(decision.action_id, status="completed", outcome=decision_result)
+            if plan.selected_prediction_id:
+                selection = self.choose_next(decision.action_id, prediction_id=plan.selected_prediction_id)
+                settled = self.actions.get(decision.action_id)
+                settled.outcome["implementation_selection_action_id"] = selection["action_id"]
+                self.actions._update(settled)
         result = plan.to_dict()
         result.update({key: decision_result[key] for key in (
             "prediction_context_id", "prediction_context_version", "protocol",
             "candidates", "prediction_mode", "prediction_protocol_version", "prediction_fallback")})
+        result["authorization"] = self._planning_receipt(self.actions.get(decision.action_id))["authorization"]
+        return result
+
+    def _planning_receipt(self, decision):
+        """Read the existing ActionLog decision and live execution permission."""
+        from or_harness.world_model.execution_policy import authorize_execution, prediction_policy, execution_actions
+        result = copy.deepcopy(decision.outcome or {})
+        result.update(decision_action_id=decision.action_id,
+            plan_id=decision.params.get("plan_id") or result.get("plan_id"),
+            task_id=decision.task_id, episode_id=decision.episode_id,
+            limits=copy.deepcopy(decision.params.get("limits") or {}),
+            root_snapshot_id=decision.pre_snapshot_id, recovered=True)
+        if decision.status != "completed":
+            result["status"] = "in_progress" if decision.status == "running" else decision.status
+            result["selected_prediction_id"] = None
+        pid = result.get("selected_prediction_id")
+        authorization = {"allowed": False, "prediction_id": pid,
+            "state": result.get("status", decision.status), "selection_action_id": None,
+            "next": "resume_plan" if decision.status == "running" else "plan_next"}
+        if pid:
+            prediction = self.strategy_predictions.get(pid)
+            try:
+                if prediction is None:
+                    raise ValueError("saved prediction is unavailable; obtain a new plan-next selection")
+                gate = self._budget_gate(decision.task_id, decision.episode_id)
+                if not gate["allowed"]:
+                    raise ValueError(gate["reason"])
+                self._scored_decision(prediction, action_id=decision.outcome.get("adopted_by_action_id"))
+                choice, previous = authorize_execution(self, prediction)
+                authorization.update(allowed=True, state="ready", selection_action_id=choice.action_id,
+                    remaining_formal_executes=prediction_policy(prediction)["max_formal_executions"] - len(previous),
+                    repair_note_required=bool(previous), next="execute")
+            except ValueError as exc:
+                authorization.update(state="unavailable", reason=str(exc), next="plan_next")
+                if prediction:
+                    running = [a.action_id for a in execution_actions(self, prediction) if a.status == "running"]
+                    if running:
+                        authorization.update(state="execution_in_progress", next="await_execution", execute_action_ids=running)
+        result["authorization"] = authorization
+        # A recorded forecast is immutable. Only the returned live permission
+        # is refreshed; no stale score row grants a second authorization.
+        for row in result.get("candidates") or []:
+            row["execution_allowed"] = bool(authorization["allowed"] and row.get("prediction_id") == pid)
+            if not row["execution_allowed"]:
+                row["execution_refusal_reason"] = authorization.get("reason") or "not currently authorized"
         return result
 
     def choose_next(self, decision_action_id: str, *,
@@ -3206,6 +3365,13 @@ class ORHarness:
                         "pass one of them, or make them agree")
             chosen = ActionSpec.from_dict(resolved)
         if not rejected:
+            if decision.status != "completed":
+                raise ValueError("planning is not completed; resume plan-next instead of confirming an unfinished/cancelled decision")
+            newer = [a for a in self.actions.query(task_id=decision.task_id)
+                     if a.episode_id == decision.episode_id and a.params.get("kind") == "plan_next"
+                     and a.started_at > decision.started_at]
+            if newer:
+                raise ValueError("planning decision was superseded; resume the current plan-next decision")
             if prediction_id is None:
                 wanted=chosen.to_dict() if chosen is not None else {}
                 matches=[r for r in (decision.outcome or {}).get('candidates') or []
@@ -3230,7 +3396,8 @@ class ORHarness:
                 return {"action_id": item.action_id, "status": item.status,
                         "selected": item.outcome.get("selected"), "rejected": False,
                         "deviation": item.outcome.get("deviation"),
-                        "hplus": item.outcome.get("hplus"), "post_snapshot_id": item.post_snapshot_id}
+                        "hplus": item.outcome.get("hplus"), "post_snapshot_id": item.post_snapshot_id,
+                        "authorization": self._planning_receipt(decision)["authorization"]}
         outcome: Dict[str, Any] = {
             "kind": "plan_next_choice",
             "decision_action_id": decision_action_id,
@@ -3327,7 +3494,8 @@ class ORHarness:
                 "rejected": bool(outcome.get("rejected")),
                 "deviation": outcome.get("deviation"),
                 'hplus':outcome.get('hplus'),
-                "post_snapshot_id": post.snapshot_id}
+                "post_snapshot_id": post.snapshot_id,
+                "authorization": self._planning_receipt(self.actions.get(decision_action_id))["authorization"]}
 
     def plan_decision(self, decision_action_id: str) -> Optional[Dict[str, Any]]:
         """Read back a planning decision record (the select_strategy action
@@ -3456,13 +3624,14 @@ class ORHarness:
         the strategy, and a solve script is a post-strategy artifact."""
         return derivation_report(self.profile(task, cir=cir))
 
-    def recall(self, task: Dict[str, Any], *, top: int = 3,
+    def recall(self, task: Dict[str, Any], *, top: Optional[int] = None,
                exclude: Optional[Sequence[str]] = None,
                candidates: Optional[Sequence[str]] = None,
                memory_mode: str = "cost-aware",
                include_unverified: bool = False,
                vector_top_k: Optional[int] = None,
-               profile: Optional[ProblemProfile] = None) -> Dict[str, Any]:
+               profile: Optional[ProblemProfile] = None,
+               solving: bool = False) -> Dict[str, Any]:
         """Recall accumulated experience for this task.
 
         TWO INDEPENDENT CHANNELS, never blended into one number, and never
@@ -3530,6 +3699,10 @@ class ORHarness:
                 f"({task.get('task_id')!r}): recall would search the wrong "
                 "structural cell. Pass the profile computed from THIS task "
                 "(self.profile(task)), or omit profile= to build one here")
+        if solving:
+            return self._recall_for_solving(task, profile, top=top, exclude=exclude,
+                candidates=candidates, memory_mode=memory_mode, include_unverified=include_unverified)
+        top = 3 if top is None else top
         proposed = (None if candidates is None
                     else sorted({str(c) for c in candidates}))
         recalled = self.selector.recall(profile, top=top, exclude=exclude,
@@ -3629,6 +3802,76 @@ class ORHarness:
                 "offered as candidates — not ranked, not vouched for, and not "
                 "a replacement for predicting and checking the choice")
         return result
+
+    def _recall_for_solving(self, task, profile, *, top, exclude, candidates,
+                            memory_mode, include_unverified):
+        """Online serialization of native memories, isolated from internal recall.
+
+        The legacy Python default remains the rich internal/management path.
+        CLI recall uses this bounded path. A legacy --top may lower each cap,
+        but never raises configured limits or couples their remaining slots.
+        """
+        if top is not None and (type(top) is not int or top < 1):
+            raise ValueError("online recall top must be a positive integer")
+        limits = {k: min(v, top) if top is not None else v for k, v in self.recall_limits.items()}
+        recalled = self.selector.recall(profile, exclude=exclude, candidates=candidates,
+            memory_mode=memory_mode, include_unverified=include_unverified, with_meta=True,
+            knowledge_top=limits["structural_knowledge"], statistics_top=limits["conditional_statistics"])
+        from or_harness.strategy.evidence_views import recall_rule
+        knowledge, statistics, identities = [], [], {}
+        for row in recalled["recall"]:
+            if row.evidence == "strategic_entry":
+                for eid in row.evidence_refs:
+                    entry = self.sbank.get(eid)
+                    if entry is None:
+                        continue
+                    value = recall_rule(entry, profile)
+                    key = (value["entry_id"], value["version"])
+                    if key not in identities:
+                        value["retrieval_sources"] = ["structural"]
+                        identities[key] = value
+                        knowledge.append(value)
+            else:
+                # Statistical support remains in ConditionalStats; no list of
+                # supporting Execution IDs is needed to read an aggregate.
+                statistics.append({"strategy_id": row.strategy_id, "evidence": row.evidence,
+                    "sample_n": len(row.evidence_refs), "observed_quality": row.expected_quality,
+                    "observed_cost": {d: getattr(row.expected_cost, d) for d in row.cost_known_dims},
+                    "failure_rate": row.failure_prob, "cost_measured": row.cost_known_dims,
+                    "conditions": {"profile_cell": group_key(profile), "measurement_scope": "attempt"},
+                    "risk_warnings": row.risk_warnings, "basis": row.basis})
+        retrieval = {"state": "available"}
+        executions = []
+        try:
+            hits = recall_vectors(self, task_text(task), task_profile=profile,
+                include_unverified=include_unverified, diversify=True,
+                knowledge_top_k=limits["semantic_knowledge"],
+                execution_top_k=limits["execution_evidence"], solving=True)
+            for value in hits["strategic_knowledge"]:
+                key = (value["entry_id"], value["version"])
+                if key in identities:
+                    identities[key]["retrieval_sources"].append("semantic")
+                    identities[key]["similarity"] = value["similarity"]
+                else:
+                    value["retrieval_sources"] = ["semantic"]
+                    identities[key] = value
+                    knowledge.append(value)
+            executions = hits["execution_evidence"]
+            retrieval.update({k: hits[k] for k in ("degraded_layers", "execution_selection", "stale_indexed") if k in hits})
+            if hits.get("degraded_layers"):
+                retrieval["state"] = "degraded"
+        except VectorRecallUnavailable as exc:
+            retrieval = {"state": "degraded", "reason": str(exc).replace("; run `orx rebuild-index`", "")}
+        knowledge = knowledge[:limits["strategic_knowledge"]]
+        return {"profile": profile.to_dict(), "task_digest": task_text_digest(task),
+            "strategic_knowledge": knowledge, "execution_evidence": executions,
+            "conditional_statistics": statistics, "retrieval": retrieval,
+            "recall_budget": {"limits": limits, "structural_matched": recalled["n_matched"],
+                "omitted_without_machine_support": recalled.get("omitted_without_machine_support", 0),
+                "returned": {"strategic_knowledge": len(knowledge), "execution_evidence": len(executions),
+                             "conditional_statistics": len(statistics)}},
+            "memory_mode": memory_mode, "include_unverified": include_unverified,
+            "available_solver_families": available_families(), "solver_advisories": solver_advisories(self.bank)}
 
     @staticmethod
     def _recall_basis(recs: List[Any], known: List[str],
@@ -6990,6 +7233,14 @@ class ORHarness:
         # references, not a diagnosis.
         result["reflection_material"] = self._reflection_material(
             record, report, resolved_episode)
+        result["prediction_id"] = prediction_id
+        result["g_attribution_status"] = {"submitted": g_assessment_ref is not None,
+            "assessment_ref": g_assessment_ref,
+            "state": "submitted" if g_assessment_ref is not None else "not_submitted"}
+        result["evidence_refs"] = {"execution_id": execution_id,
+            "execute_action_id": execution_action_id, "prediction_id": prediction_id,
+            "check_action_id": action.action_id,
+            "artifacts": copy.deepcopy(record.execution_features.get("artifacts") or {})}
         if verification_block is not None:
             result["verification"] = copy.deepcopy(verification_block)
         if report["state"] == "failed":
@@ -7016,6 +7267,10 @@ class ORHarness:
                 "`variables`) so the declared check can run. An unchecked "
                 "answer is not evidence that the task was solved, and a check "
                 "that cannot run is not evidence that it was wrong")
+        else:
+            result["next"] = (f"Save this real attempt with orx record --from-staged {execution_id}; "
+                "commit when the available mathematical evidence is sufficient. A passed check covers only its declared scope."
+                if staged else "Reuse this check revision and commit when mathematical evidence is sufficient; then close the episode.")
         return result
 
     def _task_payload_for(self, record: ExecutionRecord,
@@ -7242,8 +7497,6 @@ class ORHarness:
                 "status": (other.quality or {}).get("status"),
                 "objective": (other.quality or {}).get("objective"),
                 "task_check": task_check_state(other),
-                "inspect_ref": ("orx inspect --bank experience --execution "
-                                + str(other.execution_id)),
             })
         prediction = getattr(record, "prediction_snapshot", None)
         prediction_id = (getattr(prediction, "prediction_id", None)
@@ -7251,6 +7504,10 @@ class ORHarness:
         prediction_id = prediction_id or record.execution_features.get("prediction_id")
         from or_harness.world_model.implementation_facts import execution_implementation_evidence, compact_evidence
         implementation = compact_evidence(execution_implementation_evidence(self, record))
+        for fact in implementation.get("facts") or []:
+            # The normal Check receipt already contains the actual execution
+            # identity/artifacts. Full ActionLog audit remains a maintenance read.
+            fact.pop("detail_refs", None)
         return {
             "task_id": record.task_id,
             "implementation_evidence": implementation,
@@ -7258,8 +7515,7 @@ class ORHarness:
             "task_text": text,
             "task_text_digest": record.task_text_digest,
             "task_ref": {
-                "command": (f"orx inspect --bank texts --task "
-                            f"{record.task_id}"),
+                "task_id": record.task_id,
                 "text_digest": record.task_text_digest,
                 "note": ("the original requirements THIS execution was "
                          "produced under; the same task_id with another "
@@ -7272,16 +7528,14 @@ class ORHarness:
                 "method_planned": copy.deepcopy(record.method_planned),
                 "method_actual": copy.deepcopy(record.method_actual),
                 "solver": dict(record.solver or {}),
-                "ref": (("orx inspect --bank predictions --prediction "
-                         + str(prediction_id)) if prediction_id else None),
+                "prediction_ref": prediction_id,
             },
             "solver": dict(record.solver),
             "code_hash": (record.solver or {}).get("code_hash"),
             "artifacts": artifacts,
             "input_resources": copy.deepcopy(record.execution_features.get("input_resources") or []),
             "artifacts_ref": {
-                "command": ("orx inspect --bank experience --execution "
-                            + str(record.execution_id)),
+                "execution_id": record.execution_id,
                 "note": ("immutable script/result/error artifacts captured for "
                          "this execution; the solve result.json is one of "
                          "them and is never overwritten by checks or "
@@ -7290,9 +7544,8 @@ class ORHarness:
             "reported_quality": dict(record.quality or {}),
             "solution_variables": solution_variables,
             "solution_ref": {
-                "command": ("orx inspect --bank experience --execution "
-                            + str(record.execution_id)
-                            + " #execution_features.solution_variables"),
+                "execution_id": record.execution_id,
+                "field": "execution_features.solution_variables",
                 "n_variables": (len(solution) if isinstance(solution, dict)
                                 else None),
                 "note": ("the solution this execution captured; a check that "
@@ -7316,8 +7569,8 @@ class ORHarness:
                 "prove the model matches the task; a failed check does not "
                 "prove the model is wrong; neither decides the next action for "
                 "you. Correct a check or its evidence on this same execution "
-                "when that is the problem; plan a new attempt only for a real "
-                "model/implementation problem. Submit an optional G assessment "
+                "when that is the problem; reuse the selection for a legal local technical repair, "
+                "and plan anew for substantive method changes or ended permission. Submit an optional G assessment "
                 "once as top-level g_attribution in check-task --check, not an "
                 "action report; use g_attribution.assessment in one to three "
                 "sentences with necessary evidence references. Unknown is a "

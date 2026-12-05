@@ -1013,19 +1013,19 @@ class TestVectorRecallCLI(HarnessTestCase):
         proc = run_orx(self.home, "recall", "--task", str(self.task_path))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
-        self.assertIn("vector_recall", out["result"])
-        hits = out["result"]["vector_recall"]["execution_evidence"]
+        self.assertIn("retrieval", out["result"])
+        hits = out["result"]["execution_evidence"]
         self.assertEqual([h["execution_id"] for h in hits],
                          [recorded["execution_id"]])
-        self.assertIn("Text similarity", out["summary"])
+        self.assertIn("executions", out["summary"])
 
     def test_recall_degrades_without_a_backend(self):
         proc = run_orx_without_backend(self.home, "recall", "--task",
                                        str(self.task_path))
         out = json.loads(proc.stdout)
         self.assertNotIn("vector_recall", out["result"])
-        self.assertEqual(out["result"]["degraded"]["path"], "profile_only")
-        self.assertIn("no embedding backend", out["result"]["degraded"]["reason"])
+        self.assertEqual(out["result"]["retrieval"]["state"], "degraded")
+        self.assertIn("no embedding backend", out["result"]["retrieval"]["reason"])
 
     def test_empty_predicate_rule_is_not_reachable_structurally_without_backend(self):
         h = ORHarness(home=self.home)
@@ -1040,14 +1040,13 @@ class TestVectorRecallCLI(HarnessTestCase):
         # The structural channel does not borrow a slot for an empty-predicate
         # rule; the report makes the reason explicit and the missing text
         # channel is labelled degraded rather than "nothing exists".
-        self.assertEqual(out["recommendations"], [])
+        self.assertEqual(out["strategic_knowledge"], [])
+        self.assertEqual(out["conditional_statistics"], [])
         self.assertEqual(
             out["recall_budget"]["omitted_without_machine_support"], 1)
-        self.assertIn("no confirmed machine structural support",
-                      out["recommendations_basis"]["reason"])
         self.assertNotIn("vector_recall", out)
-        self.assertEqual(out["degraded"]["path"], "profile_only")
-        self.assertIn("no embedding backend", out["degraded"]["reason"])
+        self.assertEqual(out["retrieval"]["state"], "degraded")
+        self.assertIn("no embedding backend", out["retrieval"]["reason"])
 
     def test_rebuild_index_dry_run_then_real(self):
         self._execute_and_record()

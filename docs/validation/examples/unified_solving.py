@@ -166,7 +166,7 @@ def run(mode="single", home=None, *, installed_python=None, runtime_root=None):
                 "variables": executed["execution"]["execution_features"]["solution_variables"],
                 "self_check": checked["state"], "g_assessment_ref": checked["g_assessment_ref"]}))
             commitments.append(str(answer))
-            closed, summary = cli("close-episode", "--task", task_id, "--episode", "E", "--terminal", "completed")
+            closed, summary = cli("close-episode", "--task", task_id, "--episode", "E", "--terminal", "completed", "--finish")
             summaries.append(summary)
             closes.append(closed)
             jobs = closed["induction_schedule"]["pending_ids"]

@@ -238,7 +238,7 @@ def _suggested_candidates(hits: Sequence[Dict[str, Any]],
 
 def _execution_entry(harness, item: Dict[str, Any], score: float,
                      task_profile: Optional[ProblemProfile],
-                     query_cell: Optional[str]) -> Optional[Dict[str, Any]]:
+                     query_cell: Optional[str], *, solving=False) -> Optional[Dict[str, Any]]:
     """One execution hit, re-read from the CURRENT record (or None to skip)."""
     record = harness.bank.get(str(item.get("id")))
     if record is None:
@@ -254,6 +254,12 @@ def _execution_entry(harness, item: Dict[str, Any], score: float,
         # text that no longer exists. Excluded from hits (reported as stale).
         return None
     record_cell = group_key(record.profile_snapshot)
+    if solving:
+        from or_harness.strategy.evidence_views import recall_execution
+        return {**recall_execution(harness, record), "similarity": round(score, 6),
+                "status": record.quality.get("status"), "profile_cell": record_cell,
+                "structural_match": "unknown" if query_cell is None else
+                    "same_cell" if record_cell == query_cell else "different_cell"}
     from or_harness.world_model.implementation_facts import execution_implementation_evidence, compact_evidence
     implementation = compact_evidence(execution_implementation_evidence(harness, record))
     if query_cell is None:
@@ -322,7 +328,7 @@ def _execution_entry(harness, item: Dict[str, Any], score: float,
 
 def _knowledge_entry(harness, item: Dict[str, Any], score: float,
                      task_profile: Optional[ProblemProfile],
-                     include_unverified: bool) -> Optional[Dict[str, Any]]:
+                     include_unverified: bool, *, solving=False) -> Optional[Dict[str, Any]]:
     """One strategic-knowledge hit, re-read from the CURRENT entry."""
     entry = harness.sbank.get(str(item.get("id")))
     if entry is None:
@@ -334,6 +340,9 @@ def _knowledge_entry(harness, item: Dict[str, Any], score: float,
     claim_text = document_entry(entry)
     if document_digest(claim_text) != item.get("doc_digest"):
         return None  # the claim text changed; the vector is stale
+    if solving:
+        from or_harness.strategy.evidence_views import recall_rule
+        return {**recall_rule(entry, task_profile), "similarity": round(score, 6)}
     display_text = claim_text if len(claim_text)<=3000 else f"Complete rule by ID: orx inspect --bank strategic --entry {entry.entry_id} ({len(claim_text)} characters)"
     annotations = applicability_annotations(task_profile, entry)
     machine = annotations["machine_applicability"]
@@ -405,7 +414,8 @@ def _extra_priority(row: Dict[str, Any], first_method_name: Any) -> int:
     infers that a change CAUSED an outcome.
     """
     score = 0
-    if int(row.get("failures") or 0) > 0:
+    failures = row.get("failures") or []
+    if (len(failures) if isinstance(failures, list) else int(failures)) > 0:
         score += 2
     if str(row.get("status") or "") == "error":
         score += 1
@@ -499,7 +509,7 @@ def _diversified_execution_rows(harness, scan: Sequence[Tuple[Any, float]],
                                 *, top_k: int, per_task_max: int,
                                 excluded: set,
                                 task_profile: Optional[ProblemProfile],
-                                query_cell: Optional[str]
+                                query_cell: Optional[str], solving=False
                                 ) -> Tuple[List[Dict[str, Any]], int, int,
                                            Dict[str, Any]]:
     """Resolve candidates in similarity order, then pick task representatives.
@@ -517,7 +527,7 @@ def _diversified_execution_rows(harness, scan: Sequence[Tuple[Any, float]],
         if excluded and str(item.get("id")) in excluded:
             excluded_hits += 1
             continue
-        row = _execution_entry(harness, item, score, task_profile, query_cell)
+        row = _execution_entry(harness, item, score, task_profile, query_cell, solving=solving)
         if row is None:
             stale += 1
             continue
@@ -533,7 +543,10 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
                    include_unverified: bool = False,
                    task_profile: Optional[ProblemProfile] = None,
                    exclude_execution_ids: Optional[Sequence[str]] = None,
-                   diversify: bool = False, per_task_max: int = 2
+                   diversify: bool = False, per_task_max: int = 2,
+                   knowledge_top_k: Optional[int] = None,
+                   execution_top_k: Optional[int] = None,
+                   solving: bool = False
                    ) -> Dict[str, Any]:
     """Embedding-first discovery over both memory layers.
 
@@ -559,6 +572,8 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
     induction or licenses promotion.
     """
     backend = getattr(harness, "embedding_index", None)
+    execution_limit = top_k if execution_top_k is None else execution_top_k
+    knowledge_limit = top_k if knowledge_top_k is None else knowledge_top_k
     if backend is None:
         raise VectorRecallUnavailable("no embedding backend configured")
     if not (task_text or "").strip():
@@ -597,15 +612,15 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
         if diversify:
             rows, excluded_hits, stale_exec, report = \
                 _diversified_execution_rows(
-                    harness, scan, top_k=top_k, per_task_max=per_task_max,
+                    harness, scan, top_k=execution_limit, per_task_max=per_task_max,
                     excluded=excluded, task_profile=task_profile,
-                    query_cell=query_cell)
+                    query_cell=query_cell, solving=solving)
             result["execution_evidence"] = rows
             result["execution_selection"] = report
             stale[LAYER_EXECUTION] = stale_exec
         else:
             for item, score in scan:
-                if len(result["execution_evidence"]) >= top_k:
+                if len(result["execution_evidence"]) >= execution_limit:
                     break
                 if excluded and str(item.get("id")) in excluded:
                     # Dropped BEFORE the top_k cut, so a self-hit never
@@ -614,7 +629,7 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
                     excluded_hits += 1
                     continue
                 row = _execution_entry(harness, item, score, task_profile,
-                                       query_cell)
+                                       query_cell, solving=solving)
                 if row is None:
                     stale[LAYER_EXECUTION] += 1
                     continue
@@ -622,10 +637,10 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
 
     if LAYER_STRATEGIC in usable:
         for item, score in _scan(backend, LAYER_STRATEGIC, query_vector):
-            if len(result["strategic_knowledge"]) >= top_k:
+            if len(result["strategic_knowledge"]) >= knowledge_limit:
                 break
             row = _knowledge_entry(harness, item, score, task_profile,
-                                   include_unverified)
+                                   include_unverified, solving=solving)
             if row is None:
                 stale[LAYER_STRATEGIC] += 1
                 continue
@@ -638,7 +653,8 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
         "stale counts index items skipped while filling top_k — items below "
         "the cut are not examined, so a zero here means 'none encountered', "
         "not 'none exist'")
-    result["unindexed"] = _unindexed_summary(harness, backend)
+    if not solving:
+        result["unindexed"] = _unindexed_summary(harness, backend)
     degraded_layers = {layer: {"reason": statuses[layer]["reason"]}
                        for layer in LAYERS if not statuses[layer]["usable"]}
     if degraded_layers:
@@ -649,7 +665,7 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
     # present, the entry path already carries the reusable claim and the
     # evidence stays a discovery signal; suggestions are therefore scoped to
     # the knowledge-empty case, never a second menu bolted on top.
-    if not result["strategic_knowledge"]:
+    if not solving and not result["strategic_knowledge"]:
         result["suggested_candidates"] = _suggested_candidates(
             result["execution_evidence"], structural_empty=True)
     return result

@@ -24,7 +24,8 @@ def seal_budget(result, *, summary=None):
 def build_compact_material(harness, *, strategy_id=None, task_id=None, limit=None,
                            cursor=None, related_top_k=5, purpose="modelling", gate=None,
                            frozen_knowledge=None,query=None,execution_ids=None,seed_execution_ids=None,
-                           retained_execution_ids=None,induction_id=None,episode_id=None):
+                           retained_execution_ids=None,induction_id=None,episode_id=None,
+                           baseline_knowledge=None,detail=False):
     from or_harness.world_model.maintenance import (
         _induction_material_budget, _material_cursor, _parse_material_cursor, _query_text_for, _joint_hplus_for,
     )
@@ -155,6 +156,10 @@ def build_compact_material(harness, *, strategy_id=None, task_id=None, limit=Non
         out['joint_hplus'] = {k:out['joint_hplus'][k] for k in ('n','n_expected','n_none') if k in out['joint_hplus']}
     payload_limit = max(600, budget_limit - min(500, max(256,budget_limit // 8)))
     field_limit = max(150, min(2400, budget_limit // 10))
+    if detail:
+        # Detail delivery uses the same authorized cases and total budget.
+        # It expands an individual method instead of changing evidence gates.
+        field_limit = payload_limit
 
     def add_case(record, target, score=None):
         row = compact_execution(harness, record, field_limit=field_limit)
@@ -166,7 +171,7 @@ def build_compact_material(harness, *, strategy_id=None, task_id=None, limit=Non
                    cursor=_material_cursor(record))
         if score is not None:
             row["discovery"] = {"similarity": score, "meaning": "candidate_for_comparison"}
-        row_limit = min(6000,max(500,payload_limit//3))
+        row_limit = payload_limit if detail else min(6000,max(500,payload_limit//3))
         if chars(row)>row_limit:
             row = {k:row[k] for k in ('execution_id','task_id','identity','method','method_source','outcome','task_check_state','cost','cost_measured','measurement_scope','inspect_hint','cursor','attempts_of_task','independent_task','changes','implementation_evidence')}
             row['method'] = atomic(row['method'],row['inspect_hint']+' #method',max(100,row_limit//3))
@@ -254,10 +259,34 @@ def build_compact_material(harness, *, strategy_id=None, task_id=None, limit=Non
         seal_budget(out)
 
     refresh()
+    if baseline_knowledge is not None:
+        out["baseline_knowledge"] = []
+        out["baseline_coverage"] = {"source": "prediction-time snapshot",
+            "total": len(baseline_knowledge), "omitted": len(baseline_knowledge)}
+        for entry in baseline_knowledge:
+            rule = short_rule(entry)
+            row = {k: copy.deepcopy(rule[k]) for k in ("entry_id", "version", "body", "predicates", "published", "status")}
+            identical = next((i for i, current in enumerate(out["existing_knowledge"])
+                if current.get("entry_id") == row["entry_id"] and current.get("version") == row["version"]
+                and current.get("body") == row["body"]), None)
+            if identical is not None:
+                row.pop("body")
+                row["body_from"] = f"existing_knowledge[{identical}].body"
+            out["baseline_knowledge"].append(row)
+            out["baseline_coverage"]["omitted"] -= 1
+            seal_budget(out)
+            if chars(out) > payload_limit:
+                out["baseline_knowledge"].pop()
+                out["baseline_coverage"]["omitted"] += 1
+        out["baseline_coverage"]["complete"] = out["baseline_coverage"]["omitted"] == 0
     # Recompute the cursor and displayed IDs AFTER final metadata trimming;
     # no budget eviction may create a pagination gap or a fictitious read.
     while chars(out)>payload_limit:
-        if out["existing_knowledge"]:
+        if out.get("baseline_knowledge"):
+            out["baseline_knowledge"].pop()
+            out["baseline_coverage"]["omitted"] += 1
+            out["baseline_coverage"]["complete"] = False
+        elif out["existing_knowledge"]:
             out["existing_knowledge"].pop()
         elif out["related_history"]["executions"]:
             out["related_history"]["executions"].pop()
@@ -309,5 +338,20 @@ def build_compact_material(harness, *, strategy_id=None, task_id=None, limit=Non
         # a page. Their check/task/cursor details remain in the saved session.
         for key in ('selection','tasks','existing_knowledge'):out.pop(key,None)
         out['material']=[{k:row[k] for k in ('execution_id','inspect_hint')} for row in out['material']]
+        seal_budget(out)
+    if induction_id:
+        # Normal review reads through induction-material. Keep real value and
+        # artifact references, but do not redirect it to management commands.
+        def reading_fields(value):
+            if isinstance(value, list):
+                return [reading_fields(item) for item in value]
+            if not isinstance(value, dict):
+                return value
+            return {key: reading_fields([ref for ref in item if not isinstance(ref, str) or not ref.startswith("orx inspect")]
+                                        if key == "detail_refs" and isinstance(item, list) else item)
+                    for key, item in value.items()
+                    if not (key in ("inspect_hint", "detail_ref", "candidate_ref", "report_ref")
+                            and isinstance(item, str) and item.startswith("orx inspect"))}
+        out = reading_fields(out)
         seal_budget(out)
     return out

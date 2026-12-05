@@ -668,6 +668,8 @@ def _merge_existing_knowledge(harness, records: Sequence[Any],
 def build_induction_material(harness, *, view="compact", purpose="modelling", induction_id=None,
                              episode_id=None,query=None,execution_ids=None,**kwargs):
     from or_harness.world_model.hplus import formal, require_job, material_for_job
+    if view not in ("compact", "detail"):
+        raise ValueError("induction material view must be compact or detail")
     if formal(harness):
         try:
             job = require_job(harness, induction_id, task_id=kwargs.get('task_id'),allow_completed=bool(induction_id))
@@ -679,7 +681,8 @@ def build_induction_material(harness, *, view="compact", purpose="modelling", in
                     'reason':str(exc),'material':[],'existing_knowledge':[]}
         from or_harness.world_model.induction_material import build_compact_material
         args = {k:v for k,v in kwargs.items() if k!='task_id'}
-        return material_for_job(harness,job,build_compact_material,purpose=purpose,query=query,execution_ids=execution_ids,**args)
+        return material_for_job(harness,job,build_compact_material,purpose=purpose,query=query,
+                                execution_ids=execution_ids,detail=view == "detail",**args)
     from or_harness.world_model.induction_gate import start_decision
     gate = start_decision(harness, kwargs.get("task_id"),episode_id)
     if gate["state"] in ("skip", "pending"):

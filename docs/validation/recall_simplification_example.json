@@ -1,0 +1,554 @@
+{
+  "notice": "Actual program output excerpts from the same synthetic bank; not production measurements. Full output can be regenerated with recall_simplification_audit.py.",
+  "baseline": "1f7eb574c9638dc040481b99bc0bea1763e335b0",
+  "counts": {
+    "before": {
+      "structural_rules": 8,
+      "semantic_rules": 8,
+      "executions": 10,
+      "statistics": 2
+    },
+    "after": {
+      "unique_rules": 6,
+      "executions": 5,
+      "statistics": 5
+    }
+  },
+  "characters": {
+    "before": 85165,
+    "after": 21015
+  },
+  "wm_material_equal": true,
+  "wm_identity_normalization": [
+    "request_material.sources.snapshot (fresh snapshot ID)"
+  ],
+  "wm_gcr_budget": 100000,
+  "before_excerpt": {
+    "recommendations": [
+      {
+        "strategy_id": "S0",
+        "expected": {
+          "quality": 0.5,
+          "cost": {
+            "llm_tokens": 0.0,
+            "output_tokens": 0.0,
+            "tool_calls": 0.0,
+            "solver_runtime_s": 0.0,
+            "retries": 0.0,
+            "latency_s": 0.0,
+            "remaining_latency_s": 0.0
+          },
+          "failure_prob": 0.5
+        },
+        "evidence": "strategic_entry",
+        "evidence_refs": [
+          "1"
+        ],
+        "confidence": 0.4,
+        "cross_family": false,
+        "risk_warnings": [
+          "entry 1 is offered with verification=unverified: the agent submitted this claim, and its checks (if any) are recorded on the entry — read them before relying on the estimate",
+          "cost not comparable across candidates: no common measured cost dimension (missing data does not count as cheap, and no cost ranking is made here)"
+        ],
+        "basis": "entry 1 (candidate; forward calibration is NOT estimated: n=0, so a 0.0 hit_rate would be an empty default, not a measured zero)",
+        "cost_known_dims": [],
+        "cost_basis_dims": [],
+        "claim": {
+          "text": "Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. ",
+          "kind": "mechanism",
+          "subject": null,
+          "conditions": {
+            "note": "Shared capacity and fixed route demand apply."
+          },
+          "evidence": [],
+          "method": {
+            "name": "capacity bound",
+            "steps": [
+              "Derive valid capacity bounds.",
+              "Solve the reduced integer model."
+            ]
+          }
+        },
+        "knowledge": {
+          "entry_id": "1",
+          "strategy_type": null,
+          "support_n": 2,
+          "verification_state": "unverified",
+          "status": "candidate",
+          "verification": {},
+          "claim": {
+            "text": "Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. ",
+            "kind": "mechanism",
+            "subject": null,
+            "conditions": {
+              "note": "Shared capacity and fixed route demand apply."
+            },
+            "evidence": [],
+            "method": {
+              "name": "capacity bound",
+              "steps": [
+                "Derive valid capacity bounds.",
+                "Solve the reduced integer model."
+              ]
+            }
+          },
+          "predicates": {
+            "family": "routing"
+          },
+          "applicability": [],
+          "actions": [],
+          "fallback_strategy_id": null,
+          "estimate": {
+            "estimated": true,
+            "statistical_support_n": 2,
+            "evidence_executions": 0,
+            "distinct_tasks": 0,
+            "quality_hat": 0.5,
+            "failure_prob": 0.5,
+            "note": "a statistical estimate backs this entry"
+          },
+          "note": "content read from the entry that backs this recommendation; empty lists mean the memory does not record it"
+        },
+        "verification_state": "unverified",
+        "rule_body": {
+          "when": "Shared capacity and fixed route demand apply.",
+          "do": "Derive valid capacity bounds. Solve the reduced integer model.",
+          "expect": "Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective.",
+          "source": "legacy_claim",
+          "predicates": {
+            "family": "routing"
+          }
+        },
+        "machine_applicability": {
+          "state": "compatible",
+          "machine_compatible": true,
+          "checked_conditions": [],
+          "unknown_fields": [],
+          "conflicts": [],
+          "semantic_predicate_keys": [],
+          "family_label": {
+            "claim": "routing",
+            "task": "routing",
+            "relation": "same",
+            "treated_as": "scope_label_not_machine_condition"
+          },
+          "reason": null,
+          "requires_agent_assessment": true,
+          "note": "machine conditions are deterministic checks only. A compatible result is NECESSARY, never sufficient: the full applicability is the rule's `when` and requires the agent's assessment"
+        },
+        "semantic_applicability": {
+          "state": "requires_agent_assessment",
+          "source": "legacy_claim",
+          "when": "Shared capacity and fixed route demand apply.",
+          "note": "the framework does not decide whether this semantic condition holds; read `when` and decide whether to adopt the rule"
+        },
+        "requires_agent_assessment": true,
+        "adoption_state": "not_adopted",
+        "adoption_note": "a retrieval hit or a machine-compatible structure is NOT adoption: the agent decides whether to use the rule after reading its `when`, and records the adoption through the existing used-entry / effect attribution facts"
+      }
+    ],
+    "vector_recall": {
+      "strategic_knowledge": [
+        {
+          "entry_id": "7",
+          "strategy_id": "S6",
+          "similarity": 0.382522,
+          "claim_text": "claim: Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. conditions: Shared capacity and fixed route demand apply. method: capacity bound steps: Derive valid capacity bounds.; Solve the reduced integer model. family routing strategy S6",
+          "expected_quality_hat": 0.5,
+          "expected_cost_hat": {
+            "llm_tokens": 0.0,
+            "output_tokens": 0.0,
+            "tool_calls": 0.0,
+            "solver_runtime_s": 0.0,
+            "retries": 0.0,
+            "latency_s": 0.0,
+            "remaining_latency_s": 0.0
+          },
+          "cost_measured": null,
+          "failure_prob": 0.5,
+          "status": "candidate",
+          "verification_state": "unverified",
+          "support_n": 2,
+          "applicability": [],
+          "risk_conditions": [],
+          "predicates": {
+            "family": "routing"
+          },
+          "structural_match": "compatible",
+          "reusable": true,
+          "rule_body": {
+            "when": "Shared capacity and fixed route demand apply.",
+            "do": "Derive valid capacity bounds. Solve the reduced integer model.",
+            "expect": "Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective.",
+            "source": "legacy_claim",
+            "predicates": {
+              "family": "routing"
+            }
+          },
+          "machine_applicability": {
+            "state": "compatible",
+            "machine_compatible": true,
+            "checked_conditions": [],
+            "unknown_fields": [],
+            "conflicts": [],
+            "semantic_predicate_keys": [],
+            "family_label": {
+              "claim": "routing",
+              "task": "routing",
+              "relation": "same",
+              "treated_as": "scope_label_not_machine_condition"
+            },
+            "reason": null,
+            "requires_agent_assessment": true,
+            "note": "machine conditions are deterministic checks only. A compatible result is NECESSARY, never sufficient: the full applicability is the rule's `when` and requires the agent's assessment"
+          },
+          "semantic_applicability": {
+            "state": "requires_agent_assessment",
+            "source": "legacy_claim",
+            "when": "Shared capacity and fixed route demand apply.",
+            "note": "the framework does not decide whether this semantic condition holds; read `when` and decide whether to adopt the rule"
+          },
+          "requires_agent_assessment": true,
+          "adoption_state": "not_adopted",
+          "adoption_note": "a retrieval hit or a machine-compatible structure is NOT adoption: the agent decides whether to use the rule after reading its `when`, and records the adoption through the existing used-entry / effect attribution facts"
+        }
+      ],
+      "execution_evidence": [
+        {
+          "execution_id": "ex_fixture_8",
+          "implementation_evidence": {
+            "n_facts": 0,
+            "facts": [],
+            "omitted_facts": 0
+          },
+          "task_id": "past-1",
+          "strategy_id": "S8",
+          "similarity": 0.221992,
+          "task_text_excerpt": "Integer route allocation with shared capacity and demand bounds. Public constraints: each route receives a nonnegative integer amount. Public constraints: each route receives a nonnegative integer amo",
+          "task_text_digest": "ebfbd6e80cfd5fb7",
+          "observed_quality": {
+            "feasible": true,
+            "gap": 0,
+            "objective": 9,
+            "status": "optimal"
+          },
+          "observed_cost": {
+            "llm_tokens": 0.0,
+            "output_tokens": 0.0,
+            "tool_calls": 2.0,
+            "solver_runtime_s": 0.0,
+            "retries": 0.0,
+            "latency_s": 3.0,
+            "remaining_latency_s": 0.0
+          },
+          "cost_measured": [
+            "latency_s",
+            "tool_calls"
+          ],
+          "failures": 0,
+          "status": "optimal",
+          "measurement_scope": "attempt",
+          "task_check": "passed",
+          "task_check_limitations": [],
+          "profile_cell": "class=unknown|rc[unknown]|tc[unknown]|rx[unknown]",
+          "structural_match": "same_cell",
+          "method": {
+            "planned": {
+              "name": "direct",
+              "steps_ref": "method.actual.steps"
+            },
+            "actual": {
+              "name": "direct",
+              "steps": [
+                "Derive valid capacity bounds.",
+                "Solve the reduced integer model."
+              ]
+            },
+            "basis": "performed"
+          },
+          "solution_variables": {
+            "x_0": 0,
+            "x_1": 1,
+            "x_10": 10,
+            "x_100": 100,
+            "x_101": 101,
+            "x_102": 102,
+            "x_103": 103,
+            "x_104": 104,
+            "x_105": 105,
+            "x_106": 106,
+            "x_107": 107,
+            "x_108": 108,
+            "x_109": 109,
+            "x_11": 11,
+            "x_110": 110,
+            "x_111": 111,
+            "x_112": 112,
+            "x_113": 113,
+            "x_114": 114,
+            "x_115": 115,
+            "x_116": 116,
+            "x_117": 117,
+            "x_118": 118,
+            "x_119": 119,
+            "x_12": 12,
+            "x_13": 13,
+            "x_14": 14,
+            "x_15": 15,
+            "x_16": 16,
+            "x_17": 17,
+            "x_18": 18,
+            "x_19": 19,
+            "x_2": 2,
+            "x_20": 20,
+            "x_21": 21,
+            "x_22": 22,
+            "x_23": 23,
+            "x_24": 24,
+            "x_25": 25,
+            "x_26": 26,
+            "x_27": 27,
+            "x_28": 28,
+            "x_29": 29,
+            "x_3": 3,
+            "x_30": 30,
+            "x_31": 31,
+            "x_32": 32,
+            "x_33": 33,
+            "x_34": 34,
+            "x_35": 35,
+            "x_36": 36,
+            "x_37": 37,
+            "x_38": 38,
+            "x_39": 39,
+            "x_4": 4,
+            "x_40": 40,
+            "x_41": 41,
+            "x_42": 42,
+            "x_43": 43,
+            "x_44": 44,
+            "x_45": 45,
+            "x_46": 46,
+            "x_47": 47,
+            "x_48": 48,
+            "x_49": 49,
+            "x_5": 5,
+            "x_50": 50,
+            "x_51": 51,
+            "x_52": 52,
+            "x_53": 53,
+            "x_54": 54,
+            "x_55": 55,
+            "x_56": 56,
+            "x_57": 57,
+            "x_58": 58,
+            "x_59": 59,
+            "x_6": 6,
+            "x_60": 60,
+            "x_61": 61,
+            "x_62": 62,
+            "x_63": 63,
+            "x_64": 64,
+            "x_65": 65,
+            "x_66": 66,
+            "x_67": 67,
+            "x_68": 68,
+            "x_69": 69,
+            "x_7": 7,
+            "x_70": 70,
+            "x_71": 71,
+            "x_72": 72,
+            "x_73": 73,
+            "x_74": 74,
+            "x_75": 75,
+            "x_76": 76,
+            "x_77": 77,
+            "x_78": 78,
+            "x_79": 79,
+            "x_8": 8,
+            "x_80": 80,
+            "x_81": 81,
+            "x_82": 82,
+            "x_83": 83,
+            "x_84": 84,
+            "x_85": 85,
+            "x_86": 86,
+            "x_87": 87,
+            "x_88": 88,
+            "x_89": 89,
+            "x_9": 9,
+            "x_90": 90,
+            "x_91": 91,
+            "x_92": 92,
+            "x_93": 93,
+            "x_94": 94,
+            "x_95": 95,
+            "x_96": 96,
+            "x_97": 97,
+            "x_98": 98,
+            "x_99": 99
+          },
+          "failure_summary": [],
+          "method_basis": "performed",
+          "inspect_hint": "orx inspect --bank experience --id ex_fixture_8",
+          "reuse_trace": null
+        }
+      ]
+    }
+  },
+  "after_excerpt": {
+    "strategic_knowledge": [
+      {
+        "entry_id": "1",
+        "version": null,
+        "schema_version": "legacy",
+        "strategy_id": "S0",
+        "body": {
+          "when": "Shared capacity and fixed route demand apply.",
+          "do": {
+            "name": "capacity bound",
+            "steps": [
+              "Derive valid capacity bounds.",
+              "Solve the reduced integer model."
+            ]
+          },
+          "expect": "Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. Preserve integer feasibility and the stated objective. "
+        },
+        "predicates": {
+          "family": "routing"
+        },
+        "applicability": [],
+        "structural_match": {
+          "state": "compatible",
+          "machine_compatible": true,
+          "checked_conditions": [],
+          "unknown_fields": [],
+          "conflicts": [],
+          "semantic_predicate_keys": [],
+          "family_label": {
+            "claim": "routing",
+            "task": "routing",
+            "relation": "same",
+            "treated_as": "scope_label_not_machine_condition"
+          },
+          "reason": null,
+          "requires_agent_assessment": true,
+          "note": "machine conditions are deterministic checks only. A compatible result is NECESSARY, never sufficient: the full applicability is the rule's `when` and requires the agent's assessment"
+        },
+        "published": true,
+        "status": "candidate",
+        "verification_state": "unverified",
+        "support": {
+          "statistical_n": 2,
+          "evidence_executions": 0,
+          "distinct_tasks": 0
+        },
+        "risk_conditions": [],
+        "adoption_state": "not_adopted",
+        "retrieval_sources": [
+          "structural",
+          "semantic"
+        ],
+        "similarity": 0.381758
+      }
+    ],
+    "execution_evidence": [
+      {
+        "execution_id": "ex_fixture_8",
+        "task_id": "past-1",
+        "strategy_id": "S8",
+        "task_text": "Integer route allocation with shared capacity and demand bounds. Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.  Public constraints: each route receives a nonnegative integer amount.",
+        "problem": {
+          "problem_id": "past-1",
+          "family": "routing",
+          "problem_class": "unknown",
+          "scale_features": {},
+          "semantic_coupling": null,
+          "resource_coupling": null,
+          "temporal_coupling": null,
+          "route_complexity": null,
+          "risk_features": {},
+          "source": "derived"
+        },
+        "cir": null,
+        "method": {
+          "actual": {
+            "name": "direct",
+            "steps": [
+              "Derive valid capacity bounds.",
+              "Solve the reduced integer model."
+            ]
+          },
+          "basis": "performed"
+        },
+        "solver": {
+          "config": {
+            "seed": 8
+          },
+          "name": "python"
+        },
+        "config_observed": null,
+        "quality": {
+          "feasible": true,
+          "gap": 0,
+          "objective": 9,
+          "status": "optimal"
+        },
+        "task_check": {
+          "state": "passed",
+          "scope": {
+            "basis": [
+              "synthetic public feasibility"
+            ]
+          },
+          "diffs": []
+        },
+        "failures": [],
+        "cost": {
+          "latency_s": 3.0,
+          "tool_calls": 2.0
+        },
+        "cost_measured": [
+          "latency_s",
+          "tool_calls"
+        ],
+        "measurement_scope": "attempt",
+        "cost_provenance": {},
+        "similarity": 0.221992,
+        "status": "optimal",
+        "profile_cell": "class=unknown|rc[unknown]|tc[unknown]|rx[unknown]",
+        "structural_match": "same_cell"
+      }
+    ],
+    "conditional_statistics": [
+      {
+        "strategy_id": "S0",
+        "evidence": "conditional_stats",
+        "sample_n": 1,
+        "observed_quality": 1.0,
+        "observed_cost": {
+          "latency_s": 3.0,
+          "tool_calls": 2.0
+        },
+        "failure_rate": 0.0,
+        "cost_measured": [
+          "latency_s",
+          "tool_calls"
+        ],
+        "conditions": {
+          "profile_cell": "class=unknown|rc[unknown]|tc[unknown]|rx[unknown]",
+          "measurement_scope": "attempt"
+        },
+        "risk_warnings": [
+          "single observation for S0 in this structural group; treat as weak evidence",
+          "cost not comparable across candidates: no common measured cost dimension (missing data does not count as cheap, and no cost ranking is made here)"
+        ],
+        "basis": "conditional statistics over n=1 executions in this group"
+      }
+    ]
+  },
+  "full_recall_sha256": {
+    "before": "894d9b6236510b01767d932b4e6e9eb11373eefa61616955eb06cea7f9e25021",
+    "after": "7d77498c002955c4baf676a8d7b1ced80ffd5b517f07f64e89bd5e330e6bf27a"
+  }
+}

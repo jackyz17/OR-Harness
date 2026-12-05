@@ -8,6 +8,7 @@ Exit codes: 0 success; 2 usage/precondition error; 1 crash.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import sys
@@ -26,8 +27,8 @@ def _emit(result: Dict[str, Any], summary: str) -> int:
     return 0
 
 
-def _fail(message: str, exit_code: int = 2) -> int:
-    print(json.dumps({"result": {"error": message}, "summary": message},
+def _fail(message: str, exit_code: int = 2, *, result=None) -> int:
+    print(json.dumps({"result": {**(result or {}), "error": message}, "summary": message},
                      ensure_ascii=False, separators=(",", ":")))
     return exit_code
 
@@ -375,6 +376,9 @@ def cmd_profile(args) -> int:
         coupling["health"] = _cir_health(coupling.get("cir"))
         result = {"profile": profile.to_dict(), "derivation": report,
                   "coupling": coupling}
+        from or_harness.adapters.solver import probe_all
+        result["environment"] = {"solvers": [p.to_dict() for p in probe_all()],
+            "executor": h.executor.capabilities() if hasattr(h.executor, "capabilities") else None}
         return _emit(result, _summarize_profile(profile, report, coupling))
     finally:
         h.close()
@@ -476,8 +480,13 @@ def cmd_recall(args) -> int:
                           exclude=args.exclude or [],
                           candidates=args.candidate or None,
                           memory_mode=args.memory_mode,
-                          include_unverified=args.include_unverified)
-        return _emit(result, _summarize_recall(result))
+                          include_unverified=args.include_unverified, solving=True)
+        counts = result["recall_budget"]["returned"]
+        return _emit(result, f"Recalled {counts['strategic_knowledge']} rules, "
+            f"{counts['execution_evidence']} executions and {counts['conditional_statistics']} conditional statistics. "
+            "Read the full methods and rule premises here; a retrieval hit is not adoption. "
+            + ("Semantic retrieval is degraded: " + str(result["retrieval"].get("reason") or "one index is unavailable")
+               if result["retrieval"]["state"] == "degraded" else ""))
     finally:
         h.close()
 
@@ -542,7 +551,7 @@ def cmd_execute(args) -> int:
                 f"task stopped before this attempt started: {exc}. No cost "
                 "was incurred. Finish the episode (record the host stop with "
                 "`orx record --session ...`, then `orx close-episode "
-                "--terminal budget_exhausted`), or clear it deliberately.")
+                "--terminal budget_exhausted`).")
         except ValueError as exc:
             # A prediction-driven precondition failure (unknown prediction,
             # a changed problem, a contradictory explicit argument, a
@@ -560,19 +569,26 @@ def cmd_execute(args) -> int:
             # staged failure so it is not mistaken for "nothing happened".
             staged = h.bank.pending(task_id=str(task.get("task_id", "")))
             staged_ids = [r.execution_id for r in staged]
-            note = (f"the attempt started and FAILED before producing a "
-                    f"record ({type(exc).__name__}: {exc}). Its failure fact "
-                    "is staged (with its measured cost and failure class) "
-                    "and will be counted at close-out"
+            bound = [r for r in staged if r.execution_features.get("prediction_id") == prediction_id]
+            note = (f"execution command failed "
+                    f"({type(exc).__name__}: {exc}). Preserve available staged facts and measured costs"
                     + (f"; staged executions: {staged_ids}" if staged_ids
                        else "")
-                    + ". Retry with a NEW attempt"
-                    + " through plan-next; record the failure with `orx record "
+                    + ". Preserve the failed attempt with `orx record "
                     "--from-staged <execution_id>` to keep it as a fact.")
-            return _fail(note)
+            return _fail(note + " A local repair may reuse the original selection within its allowance; "
+                "a substantive change or unavailable permission requires plan-next.",
+                result={"prediction_id": prediction_id, "status": "command_failed",
+                        "staged_execution_ids": [r.execution_id for r in bound]})
         out = {"execution": record.to_dict(),
                "execution_id": record.execution_id,
-               "action_id": record.action_id}
+               "action_id": record.action_id,
+               "prediction_id": record.execution_features.get("prediction_id") or prediction_id,
+               "status": record.quality.get("status"),
+               "evidence_refs": {"execution_id": record.execution_id,
+                    "artifacts": copy.deepcopy(record.execution_features.get("artifacts") or {})},
+               "next": {"check": f"orx check-task {record.execution_id} --check check.json",
+                        "record": f"orx record --from-staged {record.execution_id}"}}
         q = record.quality
         summary = (f"Execution {record.execution_id} finished with status "
                    f"{q['status']} (feasible={q['feasible']}, "
@@ -614,7 +630,7 @@ def cmd_execute(args) -> int:
                 summary += (f" WARNING: prediction {prediction_id} could NOT "
                             "be bound after the run ("
                             f"{(binding or {}).get('reason') or 'unknown'}); "
-                            "inspect the saved decision and binding evidence; "
+                            "read the returned prediction_binding evidence; "
                             "a recovery link cannot grant execution permission.")
         return _emit(out, summary)
     finally:
@@ -1630,6 +1646,7 @@ def cmd_close_episode(args) -> int:
             args.task, args.episode, terminal_state=args.terminal,
             execution_id=getattr(args,'execution',None),
             finish_action_id=args.finish_action,
+            finish=bool(getattr(args, "finish", False)),
             min_calibration_samples=args.min_samples
             if args.min_samples is not None else None,
             effect_attributions=effect_attributions,
@@ -1883,16 +1900,18 @@ def cmd_plan_next(args) -> int:
         if getattr(args,'cost_scales',None):limits['cost_scales']=_load_json_arg(args.cost_scales)
         plan = h.plan_next(task, episode_id=args.episode,
                            candidates=candidates, limits=limits,
-                           wall_clock=(_load_json_arg(args.wall_clock) if getattr(args, "wall_clock", None) else None))
+                           wall_clock=(_load_json_arg(args.wall_clock) if getattr(args, "wall_clock", None) else None),
+                           resume=getattr(args, "resume", None))
         result = {"plan": plan, "decision_action_id": plan.get(
             "decision_action_id")}
         result['selected_prediction_id']=plan.get('selected_prediction_id')
         result['selected_score']=plan.get('selected_score')
+        result["authorization"] = plan.get("authorization", {"allowed": False, "state": plan.get("status"), "next": "plan_next"})
         # The parameters that were REALLY in force, so a caller never has to
         # infer them from today's configuration.
         result["effective_parameters"] = {
-            "max_model_calls": plan.get("max_model_calls"),
-            "time_budget_s": plan.get("time_budget_s"),
+            "max_model_calls": (plan.get("limits") or {}).get("max_model_calls"),
+            "time_budget_s": (plan.get("limits") or {}).get("time_budget_s"),
         }
         if plan.get("protocol"):
             result["protocol"] = plan["protocol"]
@@ -1904,7 +1923,7 @@ def cmd_plan_next(args) -> int:
         if status == "no_candidates" and plan.get("candidate_rejections"):
             _emit(result, plan.get("truncation_reason"))
             return 2
-        if status in ("disabled", "no_candidates", "fallback"):
+        if status in ("disabled", "no_candidates", "fallback", "in_progress", "execution_in_progress", "failed", "cancelled", "timeout"):
             return _emit(result, f"plan_next returned status={status}: "
                                  f"{plan.get('truncation_reason')}")
         # Every compared candidate carries the prediction it was scored
@@ -2398,7 +2417,8 @@ def build_parser() -> argparse.ArgumentParser:
                             "(no built-in candidate menu: an empty result "
                             "means memory holds nothing here)")
     p.add_argument("--task", required=True)
-    p.add_argument("--top", type=int, default=3)
+    p.add_argument("--top", type=int, default=None,
+                   help="legacy smaller reading cap; cannot raise configured online recall limits")
     p.add_argument("--exclude", nargs="*", default=[])
     p.add_argument("--candidate", action="append", default=None,
                    metavar="STRATEGY_ID",
@@ -2877,8 +2897,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the actual terminal state; completed alone does not "
                         "certify original-task acceptance")
     p.add_argument("--finish-action", default=None, metavar="ACTION_ID",
-                   help="the finish_task action that ended the episode, "
-                        "when one was recorded")
+                   help="existing finish_task action that ended the episode")
+    p.add_argument("--finish", action="store_true",
+                   help="explicitly declare that task work is finished; record its finish_task fact before closeout")
     p.add_argument('--execution',default=None,metavar='EXECUTION_ID',
                    help='choose an existing actual run when several episodes are ambiguous, including an unnamed episode')
     p.add_argument("--induction-decision", choices=["allow", "skip", "pending"], default=None,
@@ -2947,6 +2968,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("plan-next", help="select by U and establish the observation anchor; write the solve code, then execute")
     p.add_argument("--task", required=True)
     p.add_argument("--episode", default=None)
+    p.add_argument("--resume", default=None, metavar="DECISION_ID_OR_LATEST",
+                   help="read a saved/current decision and live authorization without another WM request")
     p.add_argument("--wall-clock", default=None, metavar="JSON_OR_FILE",
                    help="host-supplied candidate/task epoch deadlines, scope and source; visible WM conditions, not WM timeout settings")
     p.add_argument("--candidates", default=None,

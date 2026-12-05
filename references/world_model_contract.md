@@ -95,13 +95,13 @@ Use `prediction_made` to confirm that a forecast exists. Read `trace.unsupported
 
 ## Recall and embedding configuration
 
-Use [recall command fields](commands.md#3-understand-and-retrieve) for structural recommendations, semantic execution/rule hits and their status. `--memory-mode` controls the structural channel; vector retrieval remains available across modes. `--include-unverified` exposes candidates for inspection. Machine `applies|conflicts|unknown` is only structural support; read when/do/expect before adoption. Empty or unmeasured predicates cannot establish a structural match.
+Use [recall command fields](commands.md#3-understand-and-retrieve) for online `strategic_knowledge`, `execution_evidence` and `conditional_statistics`. Rules deduplicate across retrieval channels. Online count limits and serialization are separate from this reference's WM/internal history materials and budgets. `--memory-mode` controls the structural channel; vector retrieval remains independent. Explicit `--include-unverified` preserves optional candidate discovery with true publication states. Machine support is not semantic applicability; read when/do/expect before adoption. Empty or unmeasured predicates cannot establish a structural match.
 
-Use performed `method.actual` before planned intent, read the task check and failure, and cite `--adapted-from` when adapting a real case. `inspect_hint` opens missing detail. Sparse history permits proposing methods directly from the task. If no backend/index can run, `degraded.path=profile_only`, `degraded.reason` and `recall_budget.omitted_without_machine_support` explain the gap. Retain uncertainty and report it to the host.
+Use performed `method.actual` before planned intent, read the task check and failure, and cite `--adapted-from` when adapting a real case. Online recall delivers retained task text and complete effective method steps directly. Sparse history permits independent modelling. `retrieval.state=degraded`, its reason and `recall_budget.omitted_without_machine_support` explain an unavailable channel. Internal legacy recall retains `degraded.reason`; do not confuse its contract with the online CLI output.
 
 ### Embedding configuration
 
-The host supplies the installed backend, index and thresholds. Ordinary solving reuses that setup. If retrieval degrades, read `degraded.reason`, check that this task has the original text, and inspect a known entry directly if needed. An unavailable semantic channel is uncertainty, not proof that knowledge is absent. Give the host the actual diagnostic when backend/index repair is required; do not rebuild the official index or change configuration during solving.
+The installation supplies the backend and index. Ordinary solving reuses that setup. If online retrieval degrades, read `retrieval.reason` and check that this task has its original text. An unavailable semantic channel is uncertainty, not proof of absent knowledge; it does not require whole-bank browsing. Give maintenance the actual diagnostic. Online recall adds neither a minimum similarity threshold nor a character cap; WM thresholds and material budgets retain their existing configuration.
 
 ### Context inspection options
 

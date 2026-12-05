@@ -4,7 +4,7 @@ Follow [SKILL.md](../SKILL.md) for the solving workflow. This reference covers C
 
 Commands emit one JSON line containing `result` and `summary`. Exit codes: `0` success, `2` usage/precondition error, `1` crash. Select the memory directory with `--home DIR` (default `$OR_HARNESS_HOME` or `./or_harness_home`).
 
-Keep CLI JSON stdout separate from stderr. If a planning result cannot be read, inspect the saved decision and prediction before repeating `plan-next`: `orx inspect --bank actions --task T --episode E` returns `result.actions` with the decision's `outcome.selected_prediction_id` and its `plan_next_choice` Selection; read P with `orx inspect --bank predictions --prediction P`. Reuse the original selection while it remains valid and execution is still authorized.
+Keep CLI JSON stdout separate from stderr. Recover unreadable planning output with `plan-next --task task.json --episode E --resume latest`; this reads the saved decision and live permission without repeating WM. Use the original selection only while `authorization.allowed` remains true.
 
 ## 1. Common paths and command index
 
@@ -16,11 +16,10 @@ Routine solving: `profile` → `recall` → `plan-next` → `execute` → `check
 | Select and execute | `plan-next`, `execute` |
 | Verify and save | `check-task`, `record`, `close-episode` |
 | Review a learning opportunity | `induction-material`, `induce`, `induction-status` |
-| Inspect or diagnose | `inspect`, `doctor`, `context`, `snapshot`, `contract`, `calibration`, `budget` |
-| Report or recover | `action`, `amend-cost`, `choose-next`, `bind-strategy` |
-| Maintain the store | `exclude-execution`, `restore-execution`, `retire`, `rebuild-index`, `archive-calibration`, `enforce-window` |
+| Read current task budget | `budget` |
+| Confirm or reject a saved choice, when needed | `choose-next` |
 
-Use [record and cost](#6-record-facts-and-cost) for observed usage, [execution diagnostics](#submission-and-runtime-diagnostics) for failed submissions, and [context expiry](world_model_contract.md#context-reuse-and-expiry) for released inputs. Host integration and maintenance are host responsibilities.
+Use [record and cost](#6-record-facts-and-cost) for observed usage, [execution diagnostics](#submission-and-runtime-diagnostics) for failed submissions, and [context expiry](world_model_contract.md#context-reuse-and-expiry) for released inputs. The same Agent performs native settlement and scheduled induction in the same conversation. An external runner may perform these operations, but is not required.
 
 ## 2. IDs and shared rules
 
@@ -40,35 +39,23 @@ Compare costs only on matching scopes, units and measured dimensions. A solver s
 
 ### `orx profile --task t.json [--cir cir.json] [--allow-empty-cir]`
 
-Read `result.profile`, `result.derivation`, and `result.coupling.{health,modeling_guidance}`. CIR comes from `--cir` or `task.coupling`. For `cir_format` errors, correct the field named in `result.error.hint`. Use `--allow-empty-cir` only for an intentional empty CIR. See [CIR schema and examples](modeling.md).
+Read `result.profile`, `result.derivation`, `result.coupling.{health,modeling_guidance}` and `result.environment` (solver API hints and executor conditions). Module discovery does not establish backend, license or sandbox usability. CIR comes from `--cir` or `task.coupling`. For `cir_format` errors, correct the field named in `result.error.hint`. Use `--allow-empty-cir` only for an intentional empty CIR. See [CIR schema and examples](modeling.md).
 
-### `orx recall --task t.json [--top 3] [--exclude S04 S06] [--candidate ID ...] [--memory-mode M] [--include-unverified]`
+### `orx recall --task t.json [--exclude S04 S06] [--candidate ID ...] [--memory-mode M]`
 
-Find related execution evidence and strategic knowledge. `--top` caps returned hits; `--candidate` filters strategy IDs. Structural modes: `none` (empty), `cases` (statistics), `strategic` or `cost-aware` (adds knowledge). Vector retrieval remains available in all modes. `--include-unverified` exposes unpublished candidates, not admitted rules.
+Read `result.strategic_knowledge`, `result.execution_evidence`, `result.conditional_statistics`, `result.retrieval` and `result.recall_budget`. Knowledge has one complete `body` (when/do/expect), entry/version, predicates, publication/verification state and retrieval sources. Execution evidence includes full retained task text, actual method, meaningful planned differences, solver/config, true Check state, failures/observed repairs and measured cost/scope. It omits solution vectors and audit graphs; the original records remain intact. Conditional statistics are observations, not WM predictions.
 
-| Result field | What to read |
-|---|---|
-| `profile` | Problem structure |
-| `recommendations[]` | Applicable rules or conditional statistics |
-| `recommendations_basis`, `recall_budget` | Matching basis and coverage |
-| `vector_recall.execution_evidence[]` | Actual methods, checks, costs and failures |
-| `vector_recall.strategic_knowledge[]` | Rules, applicability and verification |
-| `evidence_candidates[]`, `vector_recall.suggested_candidates[]` | Past methods to consider |
-| `available_solver_families`, `solver_advisories` | Solver families and observed advisories |
+Default online caps are 5 structural rules, 5 semantic rules, 10 unique rules, 5 executions and 5 statistical groups. Rules deduplicate by entry/version and retain both retrieval sources. Executions cover distinct historical tasks first, with useful same-task failure/repair controls when slots remain. There is no minimum semantic similarity or total character cap. Read complete methods here and assess applicability; a hit is not adoption. With sufficient material, continue solving. With no useful memory, model independently.
 
-Read `result.recommendations`, `result.recommendations_basis` and the available retrieval/degradation fields. Check a rule's premises and `rule.view_version` before adoption. `structural_match` is `applies|conflicts|unknown`; similarity is cosine similarity. Empty or unknown predicates are not structural matches. Semantic-only rules require vector retrieval. Adapt `method.actual` rather than merely `method.planned`; cite the cases with `--adapted-from`. Use `inspect_hint` for missing details.
+Legacy `--top N` may lower the independent caps but cannot raise the configured limits. `--candidate`/`--exclude` retain their structural filters. Structural modes remain `none`, `cases`, `strategic` and `cost-aware`; semantic retrieval remains independent. Explicit `--include-unverified` preserves the existing optional unpublished-candidate discovery, within the same caps and with true publication states. Ordinary recall does not include an extra held-claims list.
 
-If retrieval is degraded, read `degraded.reason` and `recall_budget.omitted_without_machine_support`. Report backend/index problems to the host; do not treat withheld rules as structural matches or rebuild the official index during solving. See [retrieval modes and configuration](world_model_contract.md#recall-and-embedding-configuration).
+`retrieval.state=degraded` distinguishes an unavailable channel from a successful empty search. Report its reason if maintenance is needed; no whole-bank reading is required. Online limits do not apply to WM or induction retrieval. Python internal/management callers retain rich `recall()` by default; use `solving=True` for this online result. See [retrieval configuration](world_model_contract.md#recall-and-embedding-configuration).
 
 ### Embedding configuration
 
 See [retrieval diagnostics and host configuration](world_model_contract.md#embedding-configuration). No per-task configuration change is needed for ordinary recall.
 
-### `orx context --task t.json [--episode ep1] [--top 3] [--cir cir.json] [--math JSON] [--include-unverified] [--no-persist]`
-
-Build and save a frozen prediction input for inspection or explicit reuse. `plan-next` builds its own shared context. Use `--no-persist` to preview or `orx context --context-id CTX_ID` to read an existing context. Read `result.context_id`, `joint.math`, `joint.unknowns`, `missing` and `degraded[]`. See [input identity and context reuse](world_model_contract.md#1-prediction-inputs).
-
-## 4. Plan and inspect predictions
+## 4. Plan and select
 
 ### Candidate format
 
@@ -85,15 +72,19 @@ Pass a JSON list or a file to `--candidates`. A minimal method has a name, concr
 
 Use `strategy_id` for a recorded method. Without one, the method receives a `cand_<hash8>` ID. Different solver or configuration choices are distinct candidates. See [candidate contracts](strategy_outcome.md#2-propose-candidates-and-inspect-saved-forecasts).
 
-### Stored forecasts and their conventions
-
-`orx inspect --bank predictions --prediction P` returns the forecast at `result.prediction.prediction` and the kind at `result.prediction.kind`. If no candidate has eligible U, read the refusal, `failure.kind` and notes; repair the input/provider settings before planning again. See [forecast diagnostics](world_model_contract.md#stored-forecasts-and-their-conventions).
-
 ### `orx [--world-model URL::MODEL] plan-next --task t.json [--episode E] --candidates specs.json [--cost-scales JSON_OR_FILE] [--horizon 1] [--max-calls N] [--time-budget S]`
 
-Jointly predict G/C/R/H+ for all candidates in one call using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`.
+Jointly predict G/C/R/H+ for all candidates in one call using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score`, `result.authorization` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`.
 
 If `selected_prediction_id` is null, read `plan.status`, `truncation_reason`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`; resolve that cause before planning again. Decision completion establishes the implementation observation anchor. Write the selected method's code, then execute using P. No separate selection call is required. Local technical repair can reuse P and its original selection with `--repair-note TEXT`; a substantive strategy change requires a fresh decision in the same episode.
+
+`authorization` supplies live permission, original Selection ID, remaining formal Executes and the legal next operation. `in_progress` returns the existing decision without another WM call. To recover a result, use:
+
+```bash
+orx plan-next --task task.json --episode E --resume latest
+```
+
+A saved decision ID can replace `latest`. Resume refreshes permission without creating a Prediction or Selection. A fresh candidate list starts normal replanning and ends old candidate permission. A cancelled/failed plan never acquires permission from a late response. A still-running external process requires real supervision; a framework state is not proof that the process stopped.
 
 `--cost-scales` declares resource scales. `--execution-context runner.json` overrides `OR_EXECUTION_CONTEXT`; a legacy phase does not enter C. See [scoring](strategy_outcome.md#3-score-one-or-more-candidates).
 
@@ -130,11 +121,11 @@ json.dump(result, open('result.json', 'w'))
 
 Stamp `config` and `method_performed` with the current `OR_ACTION_ID`. The performed steps must describe what ran. Executor observations take precedence over script read-back and configured settings. Declare adopted rule versions with `--used-entry-ids 3@2,5@1`; use `--used-entry-ids ''` to declare none. Cite past cases with `--adapted-from` and `--adaptation`.
 
-Read `result.execution_id`, `action_id`, `execution`, `prediction_binding`, `method_planned`/`method_actual`, quality and failures. `solution_variables` retains up to 2000 variables. An exit-2 precondition refusal before starting is not a spent attempt; fix the named cause. Check and record every real attempt, including failures. Local technical repairs reuse P within its remaining allowance; substantive solver/method/config/scope changes or exhausted allowance require fresh `plan-next`.
+Read `result.execution_id`, `result.prediction_id`, `result.status`, `result.evidence_refs`, `result.next`, `action_id`, `execution`, `prediction_binding`, `method_planned`/`method_actual`, quality and failures. `solution_variables` retains up to 2000 variables. An exit-2 precondition refusal before starting is not a spent attempt; fix the named cause. Check and record every real attempt, including failures. Local technical repairs reuse P within its remaining allowance; substantive solver/method/config/scope changes or exhausted allowance require fresh `plan-next`.
 
 #### File input and isolation
 
-For file tasks declare only public files in `task.input_resources` and read them at `inputs/<path>`. Text-only tasks omit the list. Do not scan the workspace or benchmark directory for undeclared inputs. See [file declarations, input hashes and isolation](modeling.md#file-input-and-isolation).
+For file tasks declare only public files in `task.input_resources` and read them at `inputs/<path>`. Text-only tasks omit the list. Do not scan the workspace or unrelated directories for undeclared inputs. See [file declarations, input hashes and isolation](modeling.md#file-input-and-isolation).
 
 #### Submission and runtime diagnostics
 
@@ -170,7 +161,7 @@ Check a staged or recorded execution without rerunning the solver or consuming a
 
 Check original-task fidelity and feasibility before trusting a solver optimum. Add enhanced verification only for a concrete unresolved doubt that could change the conclusion. Stop when the available evidence is sufficient. Declare only applicable checks; the tool cannot infer uncovered task requirements. See [self-check principles](self_check.md) and [G attribution schema](episode_closeout.md#g-attribution-evidence).
 
-Read `result.state`, `report.checks[]`, `report.diffs[]`, `report.scope.{basis,unchecked,note}`, `reflection_material` and `result.g_assessment_ref`.
+Read `result.state`, `result.g_attribution_status`, `result.evidence_refs`, `report.checks[]`, `report.diffs[]`, `report.scope.{basis,unchecked,note}`, `reflection_material` and `result.g_assessment_ref`.
 
 - `passed`: declared checks held; not a proof of model fidelity.
 - `failed`: locate the cause before acting.
@@ -182,11 +173,7 @@ Use `--verification` to attach independent verification (JSON or file, including
 
 These conditions are not an extra task requirement. For H+=1, `hplus_verification` may record the frozen knowledge hypothesis's verification conditions. Reuse sufficient evidence or report `not_checked`/`unavailable`. Do not add a full solve just to complete these conditions.
 
-Submit G attribution only through this interface, not `action --report verify`. Honest Unknown is valid; do not repeat checks or solves to force a numeric label. Invalid declarations are rejected before writing. External benchmark reference comparisons are after commitment, outside the retry loop. See [check and reference contracts](self_check.md#cli-check-contract).
-
-### `orx bind-strategy --prediction ID --action ACTION_ID`
-
-Recover a historical association only. Inspect `binding_mismatch` versus `binding_unknown`; close-out decides eligibility by signal. This command grants no execution permission. See [binding compatibility](strategy_outcome.md#optional-cli-selection-confirmation-and-historical-binding).
+Submit G attribution only through this interface, not `action --report verify`. Honest Unknown is valid; do not repeat checks or solves to force a numeric label. Invalid declarations are rejected before writing. See [check and reference contracts](self_check.md#cli-check-contract).
 
 ## 6. Record facts and cost
 
@@ -196,7 +183,7 @@ Recover a historical association only. Inspect `binding_mismatch` versus `bindin
 orx record --from-staged EX [--usage-file JSON_OR_PATH] [--used-entry-ids ENTRY@VERSION]
 ```
 
-Save the original attempt with its check and receipts, including failures. `--method`, `--method-actual` and `--used-entry-ids` fill missing fields, not existing declarations. Supply missing adoption metadata through `record --from-staged EX --used-entry-ids ENTRY@VERSION`; do not repeat an otherwise valid solve merely to fill it. An explicit declaration of no adoption is not a missing field. Save attempts even if cost measurements are incomplete. Use `amend-cost` for late observations.
+Save the original attempt with its check and receipts, including failures. `--method`, `--method-actual` and `--used-entry-ids` fill missing fields, not existing declarations. Supply missing adoption metadata through `record --from-staged EX --used-entry-ids ENTRY@VERSION`; do not repeat an otherwise valid solve merely to fill it. An explicit declaration of no adoption is not a missing field. Save attempts even if cost measurements are incomplete. Late cost correction is a separate maintenance operation; incomplete measurements do not block saving the fact.
 
 Read `result.recorded`, `result.prediction_checks[]`, `result.cost_completeness`, `cost_feedback`, `index_sync` and `unrecorded_staged_executions[]`. Only declared adoptions support entry prediction checks; an observation without an entry prediction has `hit=null`.
 
@@ -226,45 +213,25 @@ Use this shape for actual whole-attempt usage, replacing values with measurement
 
 `OR_HOST_USAGE_FILE` supplies a configured fallback. `--usage-host openclaw` resolves the host's per-execution or session report; `generic` resolves its generic report. Save a real attempt even with incomplete cost, and use `amend-cost` for a later actual report.
 
-### `orx amend-cost <execution_id> [--override llm_tokens=1840,tool_calls=9] [--usage-file JSON|PATH] [--usage-host HOST] [--usage-source host] [--mode replace|increment] [--source agent_observed|agent_estimate|provider_usage] [--force]`
+### `orx budget --task ID [--episode ep1]`
 
-Update a recorded cost with matching scope and provenance. Default `replace`; `increment` adds an observed amount. Read `cost`, `cost_measured`, `still_missing` and `usage` if supplied.
+Read `status`, `exceeded_dims`, `episode_exhausted`, `attempt_limited`. Changing declared limits is a maintenance operation. Unknown usage leaves the budget unconfirmed. Exhaustion or a confirmed host stop blocks new planning/execution. Formal attempt increments (0/1/1 for three attempts) differ from C's started corrective-round observation. See [budget states and legal recovery](strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).
 
-### `orx snapshot --task t.json [--episode ep1]`
+## 7. Close the episode
 
-Inspect progress and budget; save a compact condition receipt. For reusable prediction inputs use `context`. See [context reuse and expiry](world_model_contract.md#context-reuse-and-expiry).
+### `orx close-episode --task ID [--episode ep1] [--terminal completed|failed|aborted|budget_exhausted] [--finish] [--finish-action ACTION_ID] [--attribute-effect JSON ...] [--min-samples N]`
 
-### `orx action --report TYPE --task t.json [--episode ep1] [--params JSON] [--outcome JSON] [--cost JSON] | --amend-cost ACTION_ID --cost JSON`
-
-Report actual external actions (`model|select_strategy|verify|finish_task`) with task JSON, not bare task ID. `--params`, `--outcome`, `--cost` are JSON objects/files. An action report does not submit G attribution. Read the returned action ID, status and outcome; retain real evidence references and actual cost. A `verify` report cannot replace `check-task`.
-
-### Implementation and correction reports
-
-The host reports `implementation_facts`, `implementation_coverage` and `correction_coverage` with the selected P, actual event/action times and evidence references. Unknown or incomplete coverage must remain explicit. These are host-supplied facts. Solving Agents retain actual failure/repair/check artifacts and report uncertainties through the configured host; they must not fabricate event identities, coverage or root causes to obtain a numeric label. Read [observation meanings](episode_closeout.md#implementation-observation-and-correction-counting).
-
-### `orx budget --task ID [--episode ep1] [--declare llm_tokens=50000,...]`
-
-Read `status`, `exceeded_dims`, `episode_exhausted`, `attempt_limited`; `--declare` saves limits. Unknown usage leaves the budget unconfirmed. Exhaustion or a confirmed host stop blocks new planning/execution. Formal attempt increments (0/1/1 for three attempts) differ from C's started corrective-round observation. See [budget states and legal recovery](strategy_outcome.md#4-budgets-stops-and-archiving-an-interrupted-run).
-
-## 7. Close out and inspect calibration
-
-### `orx close-episode --task ID [--episode ep1] [--terminal completed|failed|aborted|budget_exhausted] [--finish-action ACTION_ID] [--attribute-effect JSON ...] [--min-samples N]`
-
-Close with the actual terminal state after commitment. Evaluate bound predictions, publish calibration and schedule H+ reviews. Link a recorded finish with `--finish-action`.
+After commitment, `--finish` explicitly records the actual task-end fact before settlement, without a separate action command. It refuses to invent an ending while known actions run and reuses an existing finish on replay. Without this flag, closeout retains its publication-only semantics and supplies no new C/R boundary. Close with the actual terminal state. Evaluate bound predictions, publish calibration and schedule H+ reviews. Link a recorded finish with `--finish-action`.
 
 Read `result.closeout`, `result.task_checks`, `cost_completeness_warnings`, `entry_usage`, and `induction_schedule.pending_ids`. Resolve `unfinished_actions` before closing again. Review actual adoptions, including H+=0, through `entry_usage.entries[]` and `entry_usage.effect_review.pending`.
 
 `--attribute-effect '{"entry_id":"N","execution_id":"EX_USED","verdict":"helped|neutral|unrelated|refuting","note":"...","lifecycle_action":"keep|demote|promote"}'` is repeatable. Judgements require evidence; `refuting` keeps its default pause unless explicitly managed. Publication, adoption and effect are distinct. See [existing-entry utility](induction.md#existing-entry-use-and-utility).
 
-### `orx calibration [--min-samples N] [--rebuild]`
-
-Read published `wm-calib/3` statistics by model, metric, unit and scope. Read each reported denominator; low support is `insufficient_evidence` with `reliability:null`. `--rebuild` is for repair/migration, not a routine solve step. See [calibration and retention](episode_closeout.md).
-
 ## 8. Offline induction
 
 ### `orx induction-material [--induction-id J] [--strategy S] [--task T] [--episode E] [--limit N] [--cursor C] [--related-top-k K] [--purpose modelling|implementation] [--query TEXT] [--executions EX1,EX2] [--view compact|detail]`
 
-Read the scheduled review and comparable evidence. Choose modelling or implementation purpose; use `--query`/`--executions` to select comparisons. Read `result.material[]`, `related_history.executions[]`, `existing_knowledge`, `comparison_table` and `budget.next_cursor`. Use `inspect_hint` for full cases and `--cursor` for more material. See [choosing comparisons](induction.md#read-material-and-choose-comparisons).
+Read the scheduled review and comparable evidence. Choose modelling or implementation purpose; use `--query`/`--executions` to select comparisons. Read `result.material[]`, `related_history.executions[]`, `existing_knowledge`, `comparison_table` and `budget.next_cursor`. For a missing method detail, use the same `induction-material` with `--view detail --executions EX`; `--cursor` pages controls. Both retain the existing evidence budget. `baseline_knowledge` and `baseline_coverage` describe the delivered frozen baseline; current-library rules cannot replace it. See [choosing comparisons](induction.md#read-material-and-choose-comparisons).
 
 ### `orx induce --induction-id J --submission JSON_OR_FILE [--dry-run] [--force]`
 
@@ -276,7 +243,9 @@ Submit one review object: `result` (`new_rule|revision|evidence_added|already_co
 
 Read `result.completed`, `result.pending_ids`, `result.signal_counts`, `result.observation_counts`. Resume pending IDs with `induction-material`. H+=1 requires one review, not publication; H+=0 adds no review. See [review outcomes](induction.md#read-publication-completion-and-learning-separately).
 
-## 9. Diagnostics and inspection
+## 9. Independent diagnostics and inspection
+
+The following sections are for maintenance and narrowly scoped diagnosis, not routine solving. They preserve native capabilities; this documentation is not an enforced access boundary. Runtime tool/data exposure is the integrator's responsibility.
 
 ### `orx doctor`
 
@@ -332,6 +301,34 @@ Archive out-of-window calibration detail; close-out also performs maintenance.
 ### `orx enforce-window [--window-episodes N] [--open-grace-days D] [--dry-run]`
 
 Enforce the evidence window while protecting calibration and late-check scopes. Preview first when inspecting impact.
+
+### `orx context --task t.json [--episode ep1] [--top 3] [--cir cir.json] [--math JSON] [--include-unverified] [--no-persist]`
+
+Build and save a frozen prediction input for inspection or explicit reuse. `plan-next` builds its own shared context. Use `--no-persist` to preview or `orx context --context-id CTX_ID` to read an existing context. Read `result.context_id`, `joint.math`, `joint.unknowns`, `missing` and `degraded[]`. See [input identity and context reuse](world_model_contract.md#1-prediction-inputs).
+### Stored forecasts and their conventions
+
+`orx inspect --bank predictions --prediction P` returns the forecast at `result.prediction.prediction` and the kind at `result.prediction.kind`. If no candidate has eligible U, read the refusal, `failure.kind` and notes; repair the input/provider settings before planning again. See [forecast diagnostics](world_model_contract.md#stored-forecasts-and-their-conventions).
+### `orx bind-strategy --prediction ID --action ACTION_ID`
+
+Recover a historical association only. Inspect `binding_mismatch` versus `binding_unknown`; close-out decides eligibility by signal. This command grants no execution permission. See [binding compatibility](strategy_outcome.md#optional-cli-selection-confirmation-and-historical-binding).
+### `orx amend-cost <execution_id> [--override llm_tokens=1840,tool_calls=9] [--usage-file JSON|PATH] [--usage-host HOST] [--usage-source host] [--mode replace|increment] [--source agent_observed|agent_estimate|provider_usage] [--force]`
+
+Update a recorded cost with matching scope and provenance. Default `replace`; `increment` adds an observed amount. Read `cost`, `cost_measured`, `still_missing` and `usage` if supplied.
+
+### `orx snapshot --task t.json [--episode ep1]`
+
+Inspect progress and budget; save a compact condition receipt. For reusable prediction inputs use `context`. See [context reuse and expiry](world_model_contract.md#context-reuse-and-expiry).
+
+### `orx action --report TYPE --task t.json [--episode ep1] [--params JSON] [--outcome JSON] [--cost JSON] | --amend-cost ACTION_ID --cost JSON`
+
+Report actual external actions (`model|select_strategy|verify|finish_task`) with task JSON, not bare task ID. `--params`, `--outcome`, `--cost` are JSON objects/files. An action report does not submit G attribution. Read the returned action ID, status and outcome; retain real evidence references and actual cost. A `verify` report cannot replace `check-task`.
+
+### Implementation and correction reports
+
+The host reports `implementation_facts`, `implementation_coverage` and `correction_coverage` with the selected P, actual event/action times and evidence references. Unknown or incomplete coverage must remain explicit. These are host-supplied facts. Solving Agents retain actual failure/repair/check artifacts and report uncertainties through the configured host; they must not fabricate event identities, coverage or root causes to obtain a numeric label. Read [observation meanings](episode_closeout.md#implementation-observation-and-correction-counting).
+### `orx calibration [--min-samples N] [--rebuild]`
+
+Read published `wm-calib/3` statistics by model, metric, unit and scope. Read each reported denominator; low support is `insufficient_evidence` with `reliability:null`. `--rebuild` is for repair/migration, not a routine solve step. See [calibration and retention](episode_closeout.md).
 
 ## Input lifecycle and fixed-memory maintenance
 

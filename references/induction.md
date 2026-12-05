@@ -4,6 +4,8 @@ Inspect `implementation_evidence` alongside mathematical methods: compare failin
 
 Compare recorded executions to extract a method, test its scope, and submit the review. Use [SKILL.md](../SKILL.md) for solving and close-out.
 
+The original solving Agent continues this phase in the same conversation after native settlement. No separate reviewer or additional model is needed. Preserve the configured building, control or frozen mode.
+
 ## Contents
 
 - [When to start induction](#when-to-start-induction)
@@ -258,12 +260,10 @@ orx induction-material --induction-id J --cursor CURSOR_FROM_BUDGET
 | `induction_gate` | The frozen hypothesis, verification conditions, `source_fact_ref`, and prediction-time `baseline_snapshot_ref`. |
 | `budget.next_cursor` | The next page of current-task controls. |
 
-Compare retries to diagnose failures and independent cases to test transfer. Pending reviews retain delivered execution facts. The default response budget is 32,000 characters (`OR_HARNESS_INDUCTION_MATERIAL_CHARS`). Follow `inspect_hint` to open a compact or reference-only case.
+Compare retries to diagnose failures and independent cases to test transfer. Pending reviews retain delivered execution facts. The default response budget is 32,000 characters (`OR_HARNESS_INDUCTION_MATERIAL_CHARS`). If a method is delivered by reference, request its detail through the same material interface; the budget and authorization remain unchanged.
 
 ```bash
-orx inspect --bank experience --execution EX1
-orx inspect --bank strategic --entry ENTRY --rule-version candidate
-orx inspect --bank values --value VALUE_REF
+orx induction-material --induction-id J --view detail --executions EX1
 ```
 
 After answering, cite available reference answers, checker results, or user feedback with their source and coverage. Use original-constraint checks or a derivation to support claims about feasibility and why a step transfers.
@@ -407,8 +407,8 @@ bodies reuse their version.
 
 ### Already covered or no reusable increment
 
-Inspect `source_fact_ref` and `baseline_snapshot_ref` from
-`result.induction_gate`. For `already_covered`, identify the rule version in
+Read the actual trigger in `material` and frozen rules in `baseline_knowledge`; `baseline_coverage` reports omitted rules. A `body_from` points to the identical body already delivered in `existing_knowledge`, not to current knowledge substituted for an old version. `source_fact_ref` and `baseline_snapshot_ref` in
+`result.induction_gate` remain the immutable evidence identities. For `already_covered`, identify the rule version in
 the prediction-time snapshot that covers the executed method and cite both
 references. If the evidence supports neither a rule nor a no-increment conclusion,
 submit `insufficient_evidence`.

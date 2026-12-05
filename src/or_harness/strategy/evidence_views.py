@@ -198,6 +198,73 @@ def method_view(record):
     return dedupe_methods(raw['method_planned'],raw['method_actual'])
 
 
+def recall_rule(entry, profile):
+    """Read one native rule body once, without its management/history graph.
+
+    Versioned bodies are hydrated by StrategicBank; legacy content keeps its
+    existing compatibility reader. No publication or predicate is inferred.
+    """
+    from or_harness.strategy.applicability import machine_applicability
+    from or_harness.core.schema import claim_evidence_refs, claim_scope_tasks
+    rule = entry.rule or {}
+    claim = entry.claim or {}
+    body = copy.deepcopy(rule.get("body")) if rule.get("body") else {
+        "when": copy.deepcopy((claim.get("conditions") or {}).get("note") or entry.predicates),
+        "do": copy.deepcopy(claim.get("method") or entry.actions or None),
+        "expect": claim.get("text")}
+    return {
+        "entry_id": entry.entry_id, "version": rule.get("view_version"),
+        "schema_version": rule.get("schema_version", "legacy"),
+        "strategy_id": entry.strategy_id, "body": body,
+        "predicates": copy.deepcopy(entry.predicates),
+        "applicability": copy.deepcopy(entry.applicability),
+        "structural_match": machine_applicability(profile, entry.predicates),
+        "published": entry.is_published, "status": entry.status,
+        "verification_state": entry.verification_state,
+        "support": {"statistical_n": entry.support_n,
+                    "evidence_executions": len(claim_evidence_refs(entry)),
+                    "distinct_tasks": len(claim_scope_tasks(entry))},
+        "risk_conditions": copy.deepcopy(entry.risk_conditions),
+        "adoption_state": "not_adopted",
+    }
+
+
+def recall_execution(harness, record):
+    """Complete reusable work from an existing fact; no solution/audit expansion."""
+    f = record.execution_features or {}
+    method = dedupe_methods(record.method_planned, record.method_actual)
+    actual, planned = record.method_actual, record.method_planned
+    if actual and planned:
+        # Ignore presentation/source differences, but retain every substantive
+        # difference. An absent actual method never becomes an observed one.
+        from or_harness.world_model.execution_policy import same_method
+        if same_method(planned, actual) and same_method(actual, planned):
+            method.pop("planned", None)
+    check = f.get("task_check") or {}
+    from or_harness.strategy.vector_recall import _failure_summary
+    profile = record.profile_snapshot.to_dict()
+    profile.pop("annotations", None)
+    text = (harness.store.get_task_text(record.task_id, record.task_text_digest)
+            if record.task_text_digest else None) or f.get("retained_task_text")
+    return {
+        "execution_id": record.execution_id, "task_id": record.task_id,
+        "strategy_id": record.strategy_id,
+        "task_text": text if text is not None else {"unknown": "task text not retained"},
+        "problem": profile, "cir": copy.deepcopy(record.cir_snapshot),
+        "method": method, "solver": copy.deepcopy(record.solver),
+        "config_observed": copy.deepcopy(f.get("execution_config") or f.get("config_observed")),
+        "quality": copy.deepcopy(record.quality),
+        "task_check": {"state": task_check_state(record),
+                       "scope": copy.deepcopy(check.get("scope")),
+                       "diffs": copy.deepcopy(check.get("diffs") or [])},
+        "failures": _failure_summary(record),
+        "cost": {d: getattr(record.cost, d) for d in sorted(record.cost.measured_dims())},
+        "cost_measured": sorted(record.cost.measured_dims()),
+        "measurement_scope": record.measurement_scope,
+        "cost_provenance": copy.deepcopy(f.get("cost_provenance") or {}),
+    }
+
+
 def _pair_ref(row, field):
     evaluation_id = row.get("evaluation_id")
     if not evaluation_id:

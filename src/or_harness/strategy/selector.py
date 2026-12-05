@@ -226,7 +226,9 @@ class Selector:
                candidates: Optional[Sequence[str]] = None,
                memory_mode: str = "cost-aware",
                include_unverified: bool = False,
-               with_meta: bool = False
+               with_meta: bool = False,
+               knowledge_top: Optional[int] = None,
+               statistics_top: Optional[int] = None
                ) -> Any:
         """Recall accumulated experience for this problem signature.
 
@@ -288,8 +290,13 @@ class Selector:
         consulted: List[str] = []
         recs: List[Recommendation] = []
         for strategy_id in ids:
-            for rec in self._collect(strategy_id, profile, entries, cells,
-                                     memory_mode, cost_basis):
+            rows = self._collect(strategy_id, profile, entries, cells,
+                                 memory_mode, cost_basis)
+            if statistics_top is not None and any(r.evidence == "strategic_entry" for r in rows):
+                cell = cells.get(strategy_id)
+                if cell is not None and cell.n > 0:
+                    rows.append(self._from_stats(strategy_id, cell, cost_basis=cost_basis))
+            for rec in rows:
                 # Only rows backed by a STRATEGIC ENTRY carry entry numbers;
                 # a conditional-stats row's refs are execution ids. The row's
                 # own ``evidence`` field says which, so no id-prefix guess is
@@ -307,7 +314,12 @@ class Selector:
         recs.sort(key=lambda r: (rank.get(r.evidence, 2), r.strategy_id,
                                  r.evidence_refs[:1]))
         budget = max(1, int(top))
-        shown = recs[:budget]
+        if knowledge_top is None and statistics_top is None:
+            shown = recs[:budget]
+        else:
+            shown = ([r for r in recs if r.evidence == "strategic_entry"][:max(0, knowledge_top or 0)]
+                     + [r for r in recs if r.evidence == "conditional_stats"][:max(0, statistics_top or 0)])
+            budget = max(0, knowledge_top or 0) + max(0, statistics_top or 0)
         if not with_meta:
             return shown
         return {

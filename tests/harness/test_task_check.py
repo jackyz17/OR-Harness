@@ -511,9 +511,10 @@ class TestRepairTrajectoryIsReadable(TaskCheckCase):
         self.assertTrue(material["guidance"])
         # The material is tied to THIS execution and prefers references.
         self.assertEqual(material["solution_ref"]["n_variables"], 2)
-        self.assertIn("--execution " + relaxed.execution_id,
-                      material["solution_ref"]["command"])
-        self.assertIn("--task t1", material["task_ref"]["command"])
+        self.assertEqual(material["solution_ref"]["execution_id"], relaxed.execution_id)
+        self.assertEqual(material["solution_ref"]["field"], "execution_features.solution_variables")
+        self.assertEqual(material["task_ref"]["task_id"], "t1")
+        self.assertNotIn("orx inspect", json.dumps(material))
         self.assertIn("submitted_script", material["artifacts"])
         self.assertIn("verification_evidence", material)
         self.assertIn("candidate", material)

@@ -1,7 +1,8 @@
 """Frozen binary induction scheduling, durable work and factual receipts.
 
-The solving agent executes; the outer building agent consumes the returned
-work. A job never calls a model or writes a method on the agent's behalf.
+The solving agent continues the returned review work after settlement in
+the same conversation. A job never calls a model or writes a method on the
+agent's behalf. An optional runner can invoke the same native interfaces.
 """
 from __future__ import annotations
 
@@ -316,7 +317,7 @@ def schedule_view(items, unobserved=()):
                 "complete": "orx induce --induction-id " + j["induction_id"] + " --submission JSON",
                 "legacy_complete": "orx induce --induction-id " + j["induction_id"] + " --relation JSON --review JSON (advanced/compatibility)",
                 "required": "one compact submission or a sourced insufficient_evidence review"} for j in pending],
-            "handoff": "outer building agent must settle pending_ids before declaring library building complete"}
+            "handoff": "continue pending reviews with the same Agent in this conversation before completing the building stream"}
 
 
 def require_job(harness, induction_id=None, *, task_id=None, material_id=None, allow_completed=False):
@@ -426,9 +427,12 @@ def material_for_job(harness,job,builder,**kwargs):
         kwargs['frozen_knowledge']=frozen_rules(harness,job)
         gate['knowledge_basis']='prediction-time snapshot'
     from or_harness.strategy.evidence_access import held_records
+    baseline = frozen_rules(harness,job) if job['signal'].get('source_snapshot_ref') else None
+    if baseline is None:
+        gate['baseline_unavailable'] = 'prediction-time knowledge baseline was not saved; current knowledge cannot replace it'
     result=builder(harness,gate=gate,task_id=job['task_id'],seed_execution_ids=job['execution_ids'],
         retained_execution_ids=list(held_records(harness,job['induction_id'])),induction_id=job['induction_id'],
-        episode_id=job['episode_id'],**kwargs)
+        episode_id=job['episode_id'],baseline_knowledge=baseline,**kwargs)
     with harness.store.transaction():
         current=get_job(harness,job['induction_id'])
         if current['state']=='completed':return result

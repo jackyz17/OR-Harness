@@ -10,7 +10,7 @@ Use this page for scored candidate selection, utility, and execution binding. Fo
 
 `plan-next` freezes one shared input, jointly forecasts G/C/R/H+ for the proposed methods and selects by U. Each candidate keeps its own prediction ID, score and H+. Stable score ties preserve proposal order. Planning spend is separate from the subsequent candidate window. The host owns prediction-mode and experimental configuration.
 
-Read `result.selected_prediction_id`, `result.selected_score`, and the candidates' `prediction_status`, `execution_allowed`, `execution_refusal_reason`, and `score`. If no candidate is selected, use `result.plan.status`, `truncation_reason`, and the refusal details to adjust the proposal or configuration.
+Read `result.selected_prediction_id`, `result.selected_score`, `result.authorization`, and the candidates' `prediction_status`, `execution_allowed`, `execution_refusal_reason`, and `score`. If no candidate is authorized, use the returned status and refusal details. Same-Episode overlapping planning returns the existing in-progress decision without another WM call. A running Execute must settle before conflicting replanning. Different tasks/Episodes remain independent.
 
 Use the selected P in `execute --prediction P`. It claims the scored prediction and records adoption before starting the solver. A local technical repair keeps P and the original selection, with `--repair-note TEXT`. Each task permits three selected candidate Attempts; each permits at most three real Executes (first plus two retries, or fewer under `OR_HARNESS_MAX_EXECUTION_RETRIES`). Real failures consume slots; pre-execution authorization/path refusals do not. Substantive solver, method, material config or problem-scope changes, ended windows and exhausted allowances require a new real decision. Reconfirming a selection never resets it. See [the H+ review handoff](induction.md#when-to-start-induction) for the separate induction decision.
 
@@ -20,11 +20,12 @@ Use the selected P in `execute --prediction P`. It claims the scored prediction 
 orx --world-model URL::MODEL plan-next --task t.json --episode ep1 \
   --candidates '[{"name":"joint assignment","steps":["Build the coupled model","Solve and check original constraints"],"solver":"highs","config":{"time_limit":60}}]'
 # P = result.selected_prediction_id
-orx inspect --bank predictions --prediction P
+# Recover lost output only when needed, without another WM call:
+orx plan-next --task t.json --episode ep1 --resume latest
 ```
 
-The same candidate list format handles one or more proposals. Inspection reads
-the saved forecast without a new model call. The Python service
+The same candidate list format handles one or more proposals. Resume reads
+the saved decision and live permission without a new model call. The Python service
 `ORHarness.predict_strategy_outcome()` remains the planner's prediction entry;
 advanced Python callers can reuse an explicit frozen context. Independent API
 forecasts remain readable and need a scored plan before formal execution.
@@ -235,7 +236,7 @@ Keep any staged EX, actual measured spend and the host's reason. The command end
 
 **A budget does not replace the solver's/executor's own limits.** The executor's per-attempt wall clock (`timeout_seconds`) and a script's own solver time limit still apply and are separate: one bounds a single attempt's EXECUTION, the other caps the whole solution's SPEND. They are not the same default and must not be copied from one to the other. `latency_s` (what is MEASURED) is likewise not the same as `timeout_seconds` (what is ALLOWED).
 
-The host enforces its session caps. For the OpenClaw deployment, these are 100 tool calls and 1,800 seconds. Follow [session stop reporting](commands.md#6-record-facts-and-cost) after the host confirms a stop.
+The actual host owns its session caps and process supervision. After a confirmed intermediate candidate stop, use `record --session --scope candidate --interrupt-id ID --interrupt REPORT` with actual cause, phase, round, timestamps, applicable wall budget and provenance. It ends the open candidate without closing the episode; an unchanged candidate cannot regain permission by relabelling. Next planning receives saved feedback and, when supplied, real `--wall-clock` conditions. Unknown causes remain unknown. Final task termination retains the default episode scope. See [session stop reporting](commands.md#6-record-facts-and-cost).
 
 ## 5. Associating the real execution (before it runs)
 

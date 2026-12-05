@@ -35,15 +35,13 @@ from typing import Dict, Set
 #: the docs that is in NEITHER set is a docs bug the runtime test reports.
 DOCUMENTED_RESULT_KEYS: Dict[str, Dict[str, Set[str]]] = {
     "profile": {
-        "required": {"coupling", "profile", "derivation"},
+        "required": {"coupling", "profile", "derivation", "environment"},
         "conditional": {"error"},
     },
     "recall": {
-        "required": {"recommendations", "recommendations_basis", "profile"},
-        "conditional": {"held_claims", "vector_recall", "degraded",
-                        "available_solver_families", "solver_advisories",
-                        "task_digest", "evidence_candidates",
-                        "evidence_candidates_note"},
+        "required": {"strategic_knowledge", "execution_evidence", "conditional_statistics",
+                     "retrieval", "recall_budget", "profile"},
+        "conditional": {"available_solver_families", "solver_advisories", "task_digest"},
     },
     "context": {
         "required": {"context_id"},
@@ -52,7 +50,7 @@ DOCUMENTED_RESULT_KEYS: Dict[str, Dict[str, Set[str]]] = {
     "plan-next": {
         # The plan object rides under ``plan``: candidates, status, ids and
         # costs are inside it, not at the top level.
-        "required": {"plan", "decision_action_id", "effective_parameters","selected_prediction_id","selected_score"},
+        "required": {"plan", "decision_action_id", "effective_parameters","selected_prediction_id","selected_score", "authorization"},
         "conditional": {"protocol", "candidate_rejections"},
     },
     "choose-next": {
@@ -62,12 +60,12 @@ DOCUMENTED_RESULT_KEYS: Dict[str, Dict[str, Set[str]]] = {
         "conditional": set(),
     },
     "execute": {
-        "required": {"execution_id", "execution", "action_id"},
+        "required": {"execution_id", "execution", "action_id", "prediction_id", "status", "evidence_refs", "next"},
         "conditional": {"prediction_binding"},
     },
     "check-task": {
         "required": {"state", "report", "staged", "execution_id",
-                     "action_id"},
+                     "action_id", "prediction_id", "g_attribution_status", "evidence_refs"},
         "conditional": {"next", "reflection_material", "verification", "g_assessment_ref"},
     },
     "record": {

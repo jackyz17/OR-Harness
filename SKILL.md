@@ -11,11 +11,13 @@ description: >
 
 Use one memory directory (`--home` or `OR_HARNESS_HOME`) throughout the task stream. Configure `--world-model URL::MODEL` and `OR_WM_API_KEY` for planning.
 
-In formal experiments, cross-task memory comes only through the configured Harness banks. Per-task scratch files are allowed; do not persist extra solving notes for reuse across tasks.
+Use the configured Harness banks for cross-task memory; per-task scratch files are temporary.
 
 ## Workflow
 
 Prepare/recall → select → execute and self-check/record → commit/close → complete any scheduled review. A substantive strategy change returns to selection. Local technical repairs may reuse the frozen selection within its execution allowance; a corrected check stays on the same execution.
+
+The same Agent completes solving, settlement and any scheduled induction in the same conversation. No separate reviewer, Agent or new conversation is needed. These native operations work without an external runner. Keep the configured building or frozen mode.
 
 ### 1. Prepare and recall
 
@@ -26,14 +28,16 @@ For file tasks, declare only public inputs in `input_resources`:
 
 ```bash
 orx profile --task task.json
-orx recall --task task.json --top 5
+orx recall --task task.json
 ```
 
-Read the returned profile, applicable rules and related executions once; reuse those fields and inspect only a missing detail needed for the next decision. Check rule premises before adoption.
+Read `result.strategic_knowledge`, `result.execution_evidence` and `result.conditional_statistics`. Recall delivers complete rule bodies, task text and methods within independent count limits. Assess rule premises before adoption; a hit is not use. When material is sufficient, proceed with the mathematics. Empty or degraded recall permits independent modelling; it does not prove no relevant knowledge exists.
+
+Profile's `result.environment` supplies solver API hints and executor conditions. Module discovery leaves runtime/backend/license usability unknown.
 
 ### 2. Select a method
 
-Before planning, inspect data/schema/scale and mathematical structure; read `doctor` or `execution_constraints` for APIs and limits. Discovered modules have unknown backend/license usability. Use tiny artificial instances for API checks and report analysis/probing/coding costs through host usage.
+Before planning, examine data/schema/scale and mathematical structure using the prepared environment receipt. Use tiny artificial instances for API checks and retain actual analysis/probing/coding costs through the configured usage reporting.
 Original-task LP relaxations, subproblems, search/enumeration, column generation, optimization-based reductions, solver comparisons and real-instance code trials belong inside formal execute.
 
 Put one or more concrete methods in `candidates.json` with `name`, `steps`, `solver`, and any execution `config`. Generate candidates from mathematical structure and execution requirements; solver display order carries no recommendation. When several reasonable, available paths compete, consider substantive differences in formulation, algorithm, interface, config or scope; avoid trivial variants around one interface. Missing interface history means uncertainty, and abundant history does not establish suitability. One reasonable candidate is sufficient; there is no fixed count or solver quota. Distinguish modelling interfaces (such as PuLP) from their actual engines.
@@ -44,9 +48,9 @@ Put one or more concrete methods in `candidates.json` with `name`, `steps`, `sol
 orx --world-model URL::MODEL plan-next --task task.json --episode E --candidates candidates.json
 ```
 
-Read `result.selected_prediction_id` (P), `result.selected_score`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`. With no selected P, inspect `result.plan.status`, `truncation_reason` and refusal details; correct the cause before planning again. Decision completion establishes the implementation observation anchor. See [planning commands](references/commands.md#4-plan-and-inspect-predictions).
+Read `result.selected_prediction_id` (P), `result.selected_score`, the selected method/solver/config in `result.plan`, and `result.authorization`. With no authorized P, read the returned status and refusal. If output was lost, use `plan-next --task task.json --episode E --resume latest` to recover the saved result without another WM request. An in-progress result means wait for the running call or use confirmed-stop recovery; it is not execution permission. Decision completion establishes the observation anchor. See [planning commands](references/commands.md#4-plan-and-select).
 
-C covers planning completion through confirmed candidate completion, the next planning start or task end, including current-candidate checks and repairs. It excludes later independent candidates and planning calls. The host reports Agent usage; Harness adds independent in-window world-model output once. See [C observations](references/episode_closeout.md#c-observations) for the shared boundary.
+C covers planning completion through confirmed candidate completion, a confirmed host candidate stop, the next planning start or task end, including current-candidate checks and repairs. It excludes later independent candidates and planning calls. The host reports Agent usage; Harness adds independent in-window world-model output once. See [C observations](references/episode_closeout.md#c-observations) for the shared boundary.
 
 Carry the selected `capability_gain.verification_conditions` into the solve. See [strategy_outcome.md](references/strategy_outcome.md) for scoring and settings.
 
@@ -68,21 +72,9 @@ order: does the model correctly express the task, and does the actual result
 satisfy that model and the task? A solver's `optimal` proves only that the
 written model was solved; it does not prove the model is the task.
 
-Every task needs the base check on the objective, variable meaning and domain,
-units, key constraints, feasibility, and the agreement of objective value,
-constraint residuals and solver status. Add an enhanced check (enumeration,
-independent script, bound/dual, second exact algorithm or solver) only when
-there is a concrete reason: uncertain optimality, an anomalous value, an
-ambiguous constraint reading, a solver/independent disagreement, or a structure
-the base check cannot cover. Use the minimum sufficient verification: keep
-adding targeted checks while an unresolved doubt can still change the
-conclusion, and stop once the evidence is sufficient. Do not run a complete
-independent re-solve as a default step for every task, and do not treat a fixed
-number of checks as an automatic limit.
+Check variable meaning and domains, units, key constraints, feasibility, objective recomputation and consistency with solver status. A second solver can agree on the same wrong model: establish model-to-task fidelity first. Add a targeted enhanced check only for a concrete unresolved doubt that could change the conclusion, and stop once evidence is sufficient. A full independent re-solve is not a default requirement. See [self-check detail and complementary examples](references/self_check.md).
 
-
-
-A second solver can agree on the same wrong model. Check model-to-statement correspondence first. H+=1 verification conditions test the knowledge hypothesis, not a second task requirement: reuse evidence, keep `not_checked`/`unavailable` honest, and use an affordable targeted mechanism check when needed. See [self-check detail and complementary examples](references/self_check.md).
+H+=1 verification conditions test the frozen knowledge hypothesis, not a second task requirement. Reuse sufficient evidence, retain `not_checked`/`unavailable` honestly, and use a proportionate mechanism check when needed.
 
 `check.json` declares the deterministic checks the framework can compute; it is
 not the whole self-check, and an inapplicable basis must not be declared for
@@ -101,7 +93,7 @@ orx check-task EX --check check.json [--verification verify.json]
 orx record --from-staged EX
 ```
 
-Submit the final attributed check before `record` and `close-episode`. `result.g_assessment_ref` acknowledges that revision. `check-task` is the sole G submission interface; `action --report verify` reports external actions only. Re-check for changed facts or a corrected check, never to obtain a G label. The full enums and evidence requirements are in [G attribution](references/episode_closeout.md#g-attribution-evidence).
+Submit the final attributed check before `record` and `close-episode`. `result.g_attribution_status` and, when submitted, `result.g_assessment_ref` acknowledge that revision. `check-task` is the sole G submission interface. Re-check for changed facts or a corrected check, never to obtain a G label. The full enums and evidence requirements are in [G attribution](references/episode_closeout.md#g-attribution-evidence).
 
 Read `result.state`:
 
@@ -115,37 +107,37 @@ Read `result.state`:
 
 A failed or errored verification is evidence, not a pass. `--verification` attaches `agent_reported` evidence to the same EX without creating a solving attempt.
 
-Record verification artifacts and actual cost through the existing verify action or host usage report. A new solving method or substantially revised answer returns to plan-next and execute; verification cannot bypass binding/retry limits.
+Attach verification artifacts through `check-task --verification` and actual usage through `record --usage-file` when available. A new solving method or substantially revised answer returns to plan-next and execute; verification cannot bypass binding/retry limits.
 
 `reflection_material` carries the task reference, method, artifacts, solution,
 check report and prior attempts. Reuse the returned evidence; batch necessary
-reads rather than issuing an inspect per field or rereading unchanged material. Record every real
-Execute with `record --usage-file`. Each task permits at most three selected
+reads rather than rereading unchanged material. Record every real
+Execute with `record --from-staged EX`, even if usage remains incomplete. Each task permits at most three selected
 candidate Attempts; each permits the first Execute plus at most two local
 repair retries (or the smaller configured allowance). Retries keep P and use
 `--repair-note TEXT`. Real failed executions consume this allowance. A changed
 solver interface, method, material configuration or problem scope, an ended
 window, or exhausted allowance requires fresh `plan-next`; reselecting a label
 does not reset permission. Do not use all retries when the strategy should be
-abandoned. A re-check on one execution consumes no Execute slot. See
+abandoned. A host-confirmed candidate timeout ends its permission permanently; use a materially different candidate and fresh planning when remaining budgets allow. A re-check on one execution consumes no Execute slot. See
 [self-check detail and examples](references/self_check.md) and
 [task-check fields](references/commands.md#5-execute-and-check).
 
 ### 4. Commit the answer and close the episode
 
-After the final check (including supported G attribution or honest Unknown) and record, commit the result and state the self-check's coverage. Then close with the actual terminal state (`completed`, `failed`, `aborted`, or `budget_exhausted`). T is the task ID. Do not make closeout the normal point for collecting G attribution; do not run another plain `check-task` after the final attributed check unless facts or the acceptance basis changed.
+After the final check (including supported G attribution or honest Unknown) and record, commit the result and state the self-check's coverage. Declare actual task completion with `--finish` and close with the actual terminal state (`completed`, `failed`, `aborted`, or `budget_exhausted`). T is the task ID. Do not make closeout the normal point for collecting G attribution; do not run another plain `check-task` after the final attributed check unless facts or the acceptance basis changed.
 
 ```bash
-orx close-episode --task T --episode E --terminal STATE
+orx close-episode --task T --episode E --terminal STATE --finish
 ```
-
-In a benchmark, the evaluator scores the committed answer against any reference outside the solving and retry loop.
 
 Close-out returns `result.entry_usage`: adopted rule versions, usage totals and adoptions still needing an effect judgement. Review whether each rule changed a specific step, prevented an error or was incidental. Submit a supported `helped|neutral|unrelated|refuting` verdict with `--attribute-effect` on the same close call, including the entry, actual adopted EX and a short sourced note. This also works with H+=0. Publication/check status and adoption counts are not utility. See [existing-entry use and utility](references/induction.md#existing-entry-use-and-utility) for the JSON example and version-specific management.
 
 Close-out publishes calibration and returns scheduled induction IDs in `result.induction_schedule.pending_ids`. When building the library, review each executed prediction with H+ = 1. Continue to the next task when no review is scheduled.
 
 ### 5. Run offline induction
+
+Continue as the same Agent in this conversation after settlement. This is a new phase, not a new Agent or reviewer.
 
 H+=1 requires one review; H+=0 adds no induction job. Fetch evidence for each
 scheduled induction ID J.
@@ -154,24 +146,13 @@ scheduled induction ID J.
 orx induction-material --task T --induction-id J
 ```
 
-Assess the frozen hypothesis against the actual method, original requirements and checked evidence. Compare the same strategic-knowledge baseline with and without a proposed when/do/expect mechanism that changes a future decision; similar executions are material, not rule coverage. Keep stable roles, premises, reductions, boundaries or implementation repairs, rather than a replay of task steps. Textbook methods can fill a useful knowledge gap.
+Assess the frozen hypothesis against the actual method, original requirements, checks and delivered prediction-time baseline. Extract a supported when/do/expect mechanism that changes a future decision, not a replay of task steps. Existing executions are evidence, not rule coverage. Compare the baseline and proposed increment using [review decisions and durable knowledge](references/induction.md#review-decisions).
 
-A positive trigger requests a real review, not necessarily a new rule. `already_covered`, `no_new_knowledge` and `insufficient_evidence` are legitimate. Record `hypothesis_outcome` separately from the learning result, especially when execution revealed a different finding. Reuse sufficient evidence and keep causes unknown when unsupported. Post-answer reference feedback supports offline review without changing the committed answer. See [review decisions](references/induction.md#review-decisions) and [durable knowledge](references/induction.md#durable-knowledge-must-be-usable-by-a-future-decision).
+A positive trigger requires a review, not a new rule. `already_covered`, `no_new_knowledge` and `insufficient_evidence` are legitimate. Keep the original `hypothesis_outcome` separate from any incidental finding; retain unknown causes and unfinished verification honestly.
 
-Submit that conclusion as ONE compact JSON object with
-`orx induce --induction-id J --submission ...`. It contains `result`, the
-`rule` in **when / do / expect** (no separate predicates needed), one `basis`
-with `kind`, real evidence `refs` and a short `analysis`, plus an optional
-`publication` choice. Choose `result` as `new_rule`, `revision`,
-`evidence_added`, `already_covered`, `no_new_knowledge` or
-`insufficient_evidence`; use that single field instead of restating the
-conclusion under several names. If material is insufficient, a short
-`insufficient_evidence` submission can settle J without a rule. See
-[minimal submissions](references/induction.md#minimal-submissions) for the
-field table and [detailed comparisons](references/induction.md#complete-review-submissions)
-for examples.
+Submit one compact object with `orx induce --induction-id J --submission review.json`: `result`, a when/do/expect `rule` when needed, and `basis` with `kind`, real evidence `refs` and brief `analysis`; `publication` is optional. Revisions and added evidence name the existing rule version. An `insufficient_evidence` review can settle J without a rule or basis. See [minimal submissions](references/induction.md#minimal-submissions) for fields and [complete submissions](references/induction.md#complete-review-submissions) for examples.
 
-When unsure about the input, optionally add `--dry-run` to the same submission command. Fix any reported field or evidence reference, then remove `--dry-run` to submit. A successful preview leaves J pending; run `orx induction-status` after the real submission.
+Optional `--dry-run` previews without settling J. Correct named errors, then submit without it. Read `result.induction_receipt`; use `induction-status` when completion is unclear.
 
 ### 6. Continue with the next task
 
