@@ -69,7 +69,7 @@ An exception or failed assertion needs a cause-specific response. Repair an erro
 
 Normal order is execute → sufficient self-check → final `check-task` → record → commit → closeout. Each Check writes a verify action/revision on the staged or recorded EX; a changed check needs its own current attribution or leaves G Unknown.
 
-CLI validity is separate from mathematical sufficiency. `--check` is optional: no computable basis yields `insufficient`. Omitting `g_attribution` leaves G Unknown. Neither supplies mathematical evidence.
+Choose concrete Check bases as needed, not as a cumulative checklist. CLI validity, mathematical sufficiency and G=1 eligibility are distinct: a Check with no computable basis is `insufficient`, and attribution text alone is not acceptance evidence. For a sufficiently verified EX, select the smallest meaningful supported basis and reuse existing evidence for sourced attribution. Preserve the actual evaluation state when no evidence applies; do not invent checks to obtain G=1. `--check` is optional; omitting `g_attribution` leaves G Unknown.
 
 Omit `reference_objective` without a trusted independent value. An explicitly useful `reference_source=self_derived` check tests consistency, not independence; an omitted source is treated the same way. Select other fields for actual needs using the [command shapes](commands.md#5-execute-and-check).
 

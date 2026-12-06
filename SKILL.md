@@ -121,9 +121,17 @@ candidate Attempts; each permits the first Execute plus at most two local
 repair retries (or the smaller configured allowance). Retries keep P and use
 `--repair-note TEXT`. Real failed executions consume this allowance. A changed
 solver interface, method, material configuration or problem scope, an ended
-window, or exhausted allowance requires fresh `plan-next`; reselecting a label
+window, or exhausted allowance requires fresh `plan-next` for further formal
+solving; reselecting a label
 does not reset permission. Do not use all retries when the strategy should be
-abandoned. A host-confirmed candidate timeout ends its permission permanently; use a materially different candidate and fresh planning when remaining budgets allow. A re-check on one execution consumes no Execute slot. See
+abandoned. A host-confirmed candidate timeout permanently revokes that candidate's
+execution permission. Re-plan with a materially different legal candidate only
+when new formal solving is needed and budgets allow. A successful EX already
+retained and readable may instead receive necessary self-check, Check/G
+attribution, record and legal closeout without new planning or a candidate
+Attempt; mathematical validation and delivery requirements still apply.
+Host-process recovery and timeout routing are handled by the host integration.
+A re-check on one execution consumes no Execute slot. See
 [self-check detail and examples](references/self_check.md) and
 [task-check fields](references/commands.md#5-execute-and-check).
 
