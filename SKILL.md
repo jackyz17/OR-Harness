@@ -67,51 +67,55 @@ orx execute --task task.json --prediction P --code ws/solve.py --workspace ws
 
 ### 3b. Self-check the answer, then decide to repair, re-solve or commit
 
-After `execute`, return to the ORIGINAL task and answer two questions, in
-order: does the model correctly express the task, and does the actual result
-satisfy that model and the task? A solver's `optimal` proves only that the
-written model was solved; it does not prove the model is the task.
-
-Check variable meaning and domains, units, key constraints, feasibility, objective recomputation and consistency with solver status. A second solver can agree on the same wrong model: establish model-to-task fidelity first. Add a targeted enhanced check only for a concrete unresolved doubt that could change the conclusion, and stop once evidence is sufficient. A full independent re-solve is not a default requirement. See [self-check detail and complementary examples](references/self_check.md).
+Confirm original-task fidelity, variable domains and assumptions, feasibility,
+objective correctness and support for the claimed conclusion. A solver's
+`optimal` concerns the written model; a second solver can agree on the same
+wrong model. Reuse existing code checks, results, derivations and credible
+solver bounds. Stop when these support the conclusion and no concrete doubt
+could materially change it. Otherwise choose the cheapest targeted check for
+that doubt. A complete independent re-solve is not the default. Optional
+certificates, scripts and Check fields are alternatives, not cumulative
+requirements; see [the minimum sufficient path and submissions](references/self_check.md).
 
 H+=1 verification conditions test the frozen knowledge hypothesis, not a second task requirement. Reuse sufficient evidence, retain `not_checked`/`unavailable` honestly, and use a proportionate mechanism check when needed.
 
-`check.json` declares the deterministic checks the framework can compute; it is
-not the whole self-check, and an inapplicable basis must not be declared for
-form. After reviewing the captured method/code/result, include one sourced
-`g_attribution` in the same JSON through the [G attribution interface](references/episode_closeout.md#g-attribution-evidence).
-Use `method_fidelity` and `acceptance_scope` honestly. G=1 requires faithful
-execution, original-task completion and sufficient credible verification by the
-current Agent. Faithful, evaluable execution with
-insufficient original-task verification is G=0, even when the failure cause is
-unknown. Missing evaluation opportunity or key external evidence remains Unknown;
-use `evidence_status` to distinguish Agent insufficiency from evidence loss. EX is
+`check.json` declares applicable framework checks and, when supported, one
+concise sourced `g_attribution` reusing that evidence; it is not another
+mathematical proof. Leave `reference_objective` out without a trusted independent
+value unless a specific `self_derived` consistency check is useful; copying the
+solver objective supplies no independent evidence.
+G=1 requires faithful execution, original-task completion and sufficient
+credible verification. Faithful, evaluable execution with insufficient
+verification is G=0; lost key external evidence or evaluation opportunity
+remains Unknown. Keep this distinction through the existing
+[G evidence contract](references/episode_closeout.md#g-attribution-evidence),
+without extra checks merely to obtain a numeric label. EX is
 `result.execution_id` from `execute`.
 
 ```bash
-orx check-task EX --check check.json [--verification verify.json]
+orx check-task EX --check check.json
 orx record --from-staged EX
 ```
 
-Submit the final attributed check before `record` and `close-episode`. `result.g_attribution_status` and, when submitted, `result.g_assessment_ref` acknowledge that revision. `check-task` is the sole G submission interface. Re-check for changed facts or a corrected check, never to obtain a G label. The full enums and evidence requirements are in [G attribution](references/episode_closeout.md#g-attribution-evidence).
+Submit the final check before record and closeout. Read its
+`result.g_attribution_status` and, when submitted, `result.g_assessment_ref`;
+`check-task` is the sole G submission interface.
 
 Read `result.state`:
 
 - `passed`: the declared checks held; not proof that the model matches the task,
   and not a block on planning a different candidate.
-- `failed`: a declared check found a violation. Decide whether the task reading,
-  model, implementation or check is wrong; fix a bad check on the SAME
-  execution and re-plan for a substantive strategy change. A local code/API repair may reuse P with `--repair-note TEXT`.
+- `failed`: a declared check found a violation; identify whether the task,
+  model, implementation or verifier is responsible before acting.
 - `insufficient`: neither a pass nor a failure, and not by itself a reason for a
   complete re-solve.
 
-A failed or errored verification is evidence, not a pass. `--verification` attaches `agent_reported` evidence to the same EX without creating a solving attempt.
-
-Attach verification artifacts through `check-task --verification` and actual usage through `record --usage-file` when available. A new solving method or substantially revised answer returns to plan-next and execute; verification cannot bypass binding/retry limits.
-
-`reflection_material` carries the task reference, method, artifacts, solution,
-check report and prior attempts. Reuse the returned evidence; batch necessary
-reads rather than rereading unchanged material. Record every real
+A failed or errored verification is not a pass. Correct check declarations,
+references and evidence on the SAME EX. Optional `--verification` attaches
+existing `agent_reported` evidence; see the [payload and late-check contract](references/self_check.md#cli-check-contract).
+Reuse `reflection_material` and report available usage through
+`record --usage-file`. Recheck changed facts or corrected material;
+each revision needs its own attribution. Record every real
 Execute with `record --from-staged EX`, even if usage remains incomplete. Each task permits at most three selected
 candidate Attempts; each permits the first Execute plus at most two local
 repair retries (or the smaller configured allowance). Retries keep P and use

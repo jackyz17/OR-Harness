@@ -147,19 +147,19 @@ A pre-runtime rejection retains its action, reason and spent cost, but `runtime_
 
 ### `orx check-task <execution_id> [--check JSON] [--verification JSON_OR_FILE] [--episode ep1]`
 
-Check a staged or recorded execution without rerunning the solver or consuming another attempt. Normal order: execute → minimum sufficient self-check → final attributed check → record → commit → close. Each call writes a check revision; a later check without attribution does not inherit the previous assessment. Recheck only changed facts or a corrected check.
+Check a staged or recorded execution without rerunning the solver or consuming another attempt. Normal order: execute → minimum sufficient self-check → final check with supported G attribution or honest Unknown → record → commit → close. Use the [minimal submissions](self_check.md#minimal-submissions); choose checks for actual mathematical needs, not every supported field. Each call writes a revision; a later check does not inherit the prior G attribution.
 
 | Check key | Use |
 |---|---|
-| `reference_objective` | Compare a sourced value; include `reference_source`, `reference_version`, optional `tolerance` |
-| `reference_status` | Check reported solver status |
-| `integer` | Check named `variables` or recorded variables; default tolerance `1e-6`; only if task requires integrality |
-| `recompute_objective` | Recompute with task-derived coefficients |
-| `semantic_probe` | Apply `{path, equals\|min\|max\|in}` to recorded fields |
+| `reference_objective` | Optional sourced value, with `reference_source`, available `reference_version` and optional `tolerance`. Omit without a trusted independent value; `self_derived` is only an explicitly intended consistency check |
+| `reference_status` | Optional expected solver status; agreement does not establish model fidelity |
+| `integer` | Optional `{variables: [names], tolerance: number}`; omitted `variables` uses recorded variables, default tolerance `1e-6`. Only for task-required integrality |
+| `recompute_objective` | `{coefficients: {variable: number}, constant?: number, tolerance?: number}`; coefficients must come from the task, variables from the recorded solution |
+| `semantic_probe` | `[{path: string, equals\|min\|max\|in: value}]`; paths start at the execution record, e.g. `quality.objective` or `execution_features.solution_variables.x` |
 | `intent` | Mark a `relaxation` or `intermediate` result |
 | `g_attribution` | Sourced assessment, separate from the acceptance/check verdict |
 
-Check original-task fidelity and feasibility before trusting a solver optimum. Add enhanced verification only for a concrete unresolved doubt that could change the conclusion. Stop when the available evidence is sufficient. Declare only applicable checks; the tool cannot infer uncovered task requirements. See [self-check principles](self_check.md) and [G attribution schema](episode_closeout.md#g-attribution-evidence).
+Check model-to-statement fidelity and mathematical sufficiency using the [self-check principles](self_check.md). Omitted `--check` yields `insufficient`; omitted `g_attribution` leaves G Unknown. Select applicable fields rather than completing the table as a checklist.
 
 Read `result.state`, `result.g_attribution_status`, `result.evidence_refs`, `report.checks[]`, `report.diffs[]`, `report.scope.{basis,unchecked,note}`, `reflection_material` and `result.g_assessment_ref`.
 
@@ -167,13 +167,13 @@ Read `result.state`, `result.g_attribution_status`, `result.evidence_refs`, `rep
 - `failed`: locate the cause before acting.
 - `insufficient`: the check could not decide; not a failure or a reason by itself to re-solve.
 
-A failed or errored verification is not a pass. Check model-to-statement correspondence before trusting solver agreement. Correct check/evidence errors on the SAME execution. A substantive strategy change requires new planning; a local implementation repair may reuse the same P within its allowance. Reuse the returned original task, method, solution, artifacts and prior-attempt references; do not reread an entire chain unnecessarily. An empty `unchecked` list is not complete task coverage.
+A failed or errored verification is not a pass. Correct declarations and evidence on the SAME execution; substantive mathematical repairs follow the existing planning/retry rules. See [failure and late-check handling](self_check.md#failed-insufficient-and-erroneous-checks).
 
-Use `--verification` to attach independent verification (JSON or file, including script/output/result). It is agent-reported evidence on the same execution, not a new attempt or framework verdict. Script errors and assertion violations are not passes. See [verification payload](self_check.md#independent-verification-payload).
+Optional `--verification` attaches existing evidence as `agent_reported`; use the [minimal submissions and payloads](self_check.md#minimal-submissions).
 
 These conditions are not an extra task requirement. For H+=1, `hplus_verification` may record the frozen knowledge hypothesis's verification conditions. Reuse sufficient evidence or report `not_checked`/`unavailable`. Do not add a full solve just to complete these conditions.
 
-Submit G attribution only through this interface, not `action --report verify`. Honest Unknown is valid; do not repeat checks or solves to force a numeric label. Invalid declarations are rejected before writing. See [check and reference contracts](self_check.md#cli-check-contract).
+Submit G attribution here, not through `action --report verify`; invalid declarations are rejected before writing. Reuse the returned IDs; see [generated references and caller declarations](self_check.md#cli-check-contract), including the caller's stable `acceptance_id`.
 
 ## 6. Record facts and cost
 

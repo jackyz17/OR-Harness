@@ -147,35 +147,18 @@ Closeout publishes versioned facts for later predictions. New inputs use only ev
 
 Submit `g_attribution` once as a **top-level** key inside `check-task EX --check check.json` (API: `check_task_result(EX, check)`). This is the single submission interface. It is an assessment of the captured execution and check, not part of `acceptance_rule.spec`, and is not submitted through `action --report verify`. Misplaced or invalid declarations are rejected before the check/action is written; the error identifies the field or unresolved reference. A generic check may omit attribution and leaves G Unknown.
 
-A successful submission returns `g_assessment_ref`, bound to this execution and check revision. The verify action's `outcome.g_assessment_ref` and Evaluation's `benefit.attribution_ref` identify the immutable assessment. Use `inspect --bank evaluations` to resolve it; it cannot be reused for a different attempt or check.
+A successful submission returns `g_assessment_ref`, bound to this execution and check revision; the verify action's `outcome.g_assessment_ref` and Evaluation's `benefit.attribution_ref` identify it.
 
-Compare the frozen prediction with the actual method, captured script, result, logs, and check differences. Identify the affected premise, step, or execution condition only when those sources support it. Distinguish a confirmed cause from a hypothesis still to check and from an unknown cause; do not force `failure_source`. Solver `optimal`, a self-authored check passing, or disagreement with a reference alone establishes neither semantic correctness nor a failure cause.
+Reuse the reviewed method, code/result and mathematical evidence. `g_attribution.assessment` needs one to three sourced sentences connecting them to the assessment; keep confirmed causes, hypotheses and unknown causes distinct. Attribution is not another mathematical proof. Use the [minimal final-check example](self_check.md#minimal-submissions).
 
-Use the existing `g_attribution.assessment` for one to three sentences with necessary evidence references. Do not repeat the complete method, task, solution vector, or all checks; retain multiple independent causes when the facts require them. For example: "The captured script deducts coach capacity only in the start week, while the task excludes coaches from production throughout both training weeks, overstating second-week capacity. See the original training constraint and the captured script's availability calculation." If the script or timing has not been verified, state this as a hypothesis instead. Use reference answers and external correctness feedback only after the answer is committed, for offline analysis; do not return to solving to change that answer.
-
-```json
-{
-  "semantic_probe": [{"path":"execution_features.solution_variables.CFC", "equals":1}],
-  "g_attribution": {
-    "method_fidelity":"faithful",
-    "failure_source":"candidate_method",
-    "acceptance_scope":"original_task",
-    "acceptance_id":"factory-coupling/v1",
-    "source":"agent audit of the captured implementation and result",
-    "assessment":"The task requires BE and CFC at one factory; the candidate and code select separately, and the recorded assignments violate that condition.",
-    "evidence_refs":["artifacts.submitted_script", "artifacts.workspace_result"]
-  }
-}
-```
-
-- Use `method_fidelity=faithful|deviated|unknown`, `failure_source=candidate_method|implementation|environment|reference_conflict|unknown` (use `unknown` on an uncontested pass), and `acceptance_scope=original_task|partial|unknown`. Name the stable acceptance standard in `acceptance_id` and record the source and grounds of the assessment.
+- Use `method_fidelity=faithful|deviated|unknown`, `failure_source=candidate_method|implementation|environment|reference_conflict|unknown` (use `unknown` on an uncontested pass), and `acceptance_scope=original_task|partial|unknown`. Supply the stable task-standard name in `acceptance_id`, with `source`, `assessment` and `evidence_refs`; [reference ownership](self_check.md#cli-check-contract) distinguishes declarations from generated IDs.
 - A `faithful`/`deviated` claim needs code evidence (`artifacts.submitted_script` or `solver.code_hash`); `original_task` coverage needs result evidence (`artifacts.workspace_result` or `execution_features.solution_variables`). Every declared reference must actually exist in this execution. If evidence is unavailable, use the corresponding `unknown` assessment and cite only available evidence (an empty `evidence_refs` is allowed for wholly unknown fidelity and coverage). This does not weaken numeric-label requirements. Inspect `method_actual` and match the recorded plan to the candidate.
 - Under `wm-g-faithful/2`, G=1 requires faithful execution, an evaluable result and sufficient credible original-task verification. G=0 records failure to complete or establish that verification: partial self-check coverage, Agent-supplied `insufficient` checks, self-derived/circular evidence alone, or confirmed wrong answers with an unknown cause. G=0 does not prove the mathematical method wrong and does not require `failure_source=candidate_method`. Keep the actual cause and evidence, including unknown causes. The task-check verdict stays unchanged.
 - Optional `evidence_status=sufficient|agent_insufficient|unavailable|invalid_standard|unknown` describes the assessment's evidence state. `agent_insufficient` records an observed verification limitation. `unavailable` means key framework/host/external facts are lost or inaccessible; `invalid_standard` means a defective task/reference prevents trustworthy evaluation. These and genuinely unknown evidence responsibility preserve Unknown. The status cannot bypass code/result references or create a positive label. When omitted, a valid bound check and attribution establish available evidence; inadequate coverage or support is Agent insufficiency. Without valid attribution, execution/result evidence or revision binding, G remains Unknown.
 
 An unresolved conflict with a trusted independent reference yields G=0 when execution is faithful and evaluable. Record `failure_source=reference_conflict` and the actual conflicting facts; an unresolved cause is not missing opportunity. If the reference/standard itself has an evidenced defect that prevents evaluation, use `evidence_status=invalid_standard` and preserve Unknown. A sufficiently supported independent original-task check can establish G=1 after resolving the bad reference; merely claiming the reference wrong cannot. Hidden reference answers remain outside the solving/retry loop: use them only after answer commitment for observation and induction, without revising the submitted answer.
 
-Use minimum sufficient verification; neither Unknown nor G=0 requires an extra solve or repeated `check-task`. Unknown remains legitimate for unexecuted/deviating methods, pure technical failures without evaluable results, external disruption, missing attribution/bindings or key facts, and defective standards. It does not replace an observed failure to verify. Unknown keeps its reason and coverage and contributes no numeric G error. Read historical observations with their original rule version.
+Unknown is legitimate for unexecuted/deviating methods, technical failures without evaluable results, external disruption, missing attribution/bindings or key facts, and defective standards; it does not replace an observed failure to verify. Preserve its reason and coverage; it contributes no numeric G error. Neither Unknown nor G=0 calls for repeated checks or solving. Read historical observations with their original rule version.
 
 ## 6. Retention and late evidence
 
