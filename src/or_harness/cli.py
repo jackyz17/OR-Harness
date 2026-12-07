@@ -1889,7 +1889,8 @@ def cmd_plan_next(args) -> int:
                              "described methods or ActionSpec objects")
         limits = {"horizon": args.horizon,
                   "max_model_calls": args.max_calls,
-                  "time_budget_s": getattr(args, "time_budget", None)}
+                  "time_budget_s": getattr(args, "time_budget", None),
+                  "wm_reserve_s": getattr(args, "wm_reserve", None)}
         limits = {k: v for k, v in limits.items() if v is not None}
         if getattr(args, "benefit_kind", None):
             limits["benefit_kind"] = args.benefit_kind
@@ -2383,8 +2384,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "the adapter default 300). This is the "
                              "maximum time ONE blocking socket operation "
                              "may stall, not a hard deadline on the whole "
-                             "request; the caller's own budget check bounds "
-                             "the call in aggregate")
+                             "request; plan-next separately enforces its "
+                             "monotonic HTTP deadline")
     parser.add_argument("--wm-max-tokens", type=int, default=None,
                         metavar="N",
                         help="output token budget for a world-model call "
@@ -2986,14 +2987,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "observation. Any other value is refused")
     p.add_argument("--max-calls", type=int, default=6,
                    help="max world-model calls for the whole decision")
-    p.add_argument("--time-budget", type=float, default=120.0,
+    p.add_argument("--time-budget", type=float, default=None,
                    dest="time_budget", metavar="S",
-                   help="wall-clock budget for the WHOLE planning decision, "
-                        "in seconds (default 120). Before each call the "
-                        "remaining budget is passed down as that call's "
-                        "timeout, and after the last call the elapsed time "
-                        "is re-checked. Exhaustion returns a truncation "
-                        "reason and KEEPS the calls already paid for")
+                   help="total monotonic planning budget in seconds (default 480). "
+                        "An explicit total without --wm-reserve preserves legacy zero reserve")
+    p.add_argument("--wm-reserve", type=float, default=None, metavar="S",
+                   help="minimum WM time reserved from preprocessing (default 360 "
+                        "with the default 480 total). Recommended: --time-budget 480 --wm-reserve 360")
     p.add_argument("--benefit-kind", default=None, metavar="KIND",
                    help="the benefit CONVENTION this decision compares under: "
                         "'solution_quality' (how well the solver solved the "

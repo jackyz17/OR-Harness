@@ -77,13 +77,13 @@ class MockHttp(HttpChatProvider):
         if self.mutate:
             self.mutate(payload)
         raw = self.raw_content(payload) if self.raw_content else json.dumps(payload)
-        return io.BytesIO(json.dumps({"choices": [{"finish_reason": self.finish_reason, "message": {"content": raw}}],
+        return json.dumps({"choices": [{"finish_reason": self.finish_reason, "message": {"content": raw}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 50,
-                      "completion_tokens_details": {"reasoning_tokens": 20}}}).encode())
+                      "completion_tokens_details": {"reasoning_tokens": 20}}}).encode()
 
     def predict(self, request, timeout_s=None):
         self.requests.append(copy.deepcopy(request))
-        with patch("urllib.request.urlopen", side_effect=self.response):
+        with patch("or_harness.deadline_http.read_url", side_effect=self.response):
             result = super().predict(request, timeout_s)
         self.results.append(result)
         return result

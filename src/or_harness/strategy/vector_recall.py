@@ -59,6 +59,7 @@ from or_harness.strategy.embedding_index import (
     document_execution,
 )
 from or_harness.strategy.selector import is_publishable
+from or_harness.deadline import check_deadline, PlanningDeadlineExceeded
 
 #: Characters of the task text echoed back with an execution hit. The point
 #: of returning the excerpt at all: a surfaced memory without its text is a
@@ -395,11 +396,15 @@ def _knowledge_entry(harness, item: Dict[str, Any], score: float,
     return out
 
 
-def _scan(index, layer: str, query_vector: List[float]) -> List[Tuple[Any, float]]:
+def _scan(index, layer: str, query_vector: List[float], *,
+          deadline: Optional[float] = None) -> List[Tuple[Any, float]]:
     """Cosine scores of every item, best first (ties broken by id)."""
-    scored = [(item, cosine(query_vector, item.get("vector") or []))
-              for item in index.items(layer)]
+    scored = []
+    for item in index.items(layer):
+        check_deadline(deadline)
+        scored.append((item, cosine(query_vector, item.get("vector") or [])))
     scored.sort(key=lambda pair: (-pair[1], str(pair[0].get("id") or "")))
+    check_deadline(deadline)
     return scored
 
 
@@ -509,7 +514,8 @@ def _diversified_execution_rows(harness, scan: Sequence[Tuple[Any, float]],
                                 *, top_k: int, per_task_max: int,
                                 excluded: set,
                                 task_profile: Optional[ProblemProfile],
-                                query_cell: Optional[str], solving=False
+                                query_cell: Optional[str], solving=False,
+                                deadline: Optional[float] = None
                                 ) -> Tuple[List[Dict[str, Any]], int, int,
                                            Dict[str, Any]]:
     """Resolve candidates in similarity order, then pick task representatives.
@@ -524,6 +530,7 @@ def _diversified_execution_rows(harness, scan: Sequence[Tuple[Any, float]],
     excluded_hits = 0
     stale = 0
     for item, score in scan:
+        check_deadline(deadline)
         if excluded and str(item.get("id")) in excluded:
             excluded_hits += 1
             continue
@@ -546,12 +553,17 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
                    diversify: bool = False, per_task_max: int = 2,
                    knowledge_top_k: Optional[int] = None,
                    execution_top_k: Optional[int] = None,
-                   solving: bool = False
+                   solving: bool = False,
+                   query_vector: Optional[Sequence[float]] = None,
+                   deadline: Optional[float] = None
                    ) -> Dict[str, Any]:
     """Embedding-first discovery over both memory layers.
 
     Raises :class:`VectorRecallUnavailable` (never a partial result) when the
     channel cannot run at all; the caller turns that into ``degraded``.
+    ``query_vector`` bypasses encoding only; it is validated against the
+    existing index dimensions and otherwise follows the identical path.
+    ``deadline`` is an optional absolute monotonic preprocessing deadline.
     Eligibility (publishability, lifecycle, staleness) is applied BEFORE the
     ``top_k`` cut, so an ineligible item never occupies a slot that a usable
     memory could have taken.
@@ -571,6 +583,7 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
     ``execution_selection`` — it never raises a claim's support, gates
     induction or licenses promotion.
     """
+    check_deadline(deadline)
     backend = getattr(harness, "embedding_index", None)
     execution_limit = top_k if execution_top_k is None else execution_top_k
     knowledge_limit = top_k if knowledge_top_k is None else knowledge_top_k
@@ -591,7 +604,18 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
         raise VectorRecallUnavailable(reason)
 
     try:
-        query_vector = backend.backend.embed_query(task_text)
+        from or_harness.strategy.embedding_index import embed_query, validate_vectors
+        if query_vector is None:
+            query_vector = embed_query(backend.backend, task_text, deadline=deadline)
+        else:
+            query_vector = validate_vectors([query_vector], 1,
+                                           dimension=backend.backend.dimension)[0]
+        for status in usable.values():
+            if status.get("dimension") and len(query_vector) != int(status["dimension"]):
+                raise ValueError("query vector dimension does not match the existing index")
+        check_deadline(deadline)
+    except PlanningDeadlineExceeded:
+        raise
     except Exception as exc:  # noqa: BLE001 - any backend failure degrades
         raise VectorRecallUnavailable(
             f"embedding backend error: {type(exc).__name__}: {exc}") from exc
@@ -608,18 +632,19 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
     excluded_hits = 0
 
     if LAYER_EXECUTION in usable:
-        scan = _scan(backend, LAYER_EXECUTION, query_vector)
+        scan = _scan(backend, LAYER_EXECUTION, query_vector, deadline=deadline)
         if diversify:
             rows, excluded_hits, stale_exec, report = \
                 _diversified_execution_rows(
                     harness, scan, top_k=execution_limit, per_task_max=per_task_max,
                     excluded=excluded, task_profile=task_profile,
-                    query_cell=query_cell, solving=solving)
+                    query_cell=query_cell, solving=solving, deadline=deadline)
             result["execution_evidence"] = rows
             result["execution_selection"] = report
             stale[LAYER_EXECUTION] = stale_exec
         else:
             for item, score in scan:
+                check_deadline(deadline)
                 if len(result["execution_evidence"]) >= execution_limit:
                     break
                 if excluded and str(item.get("id")) in excluded:
@@ -636,7 +661,8 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
                 result["execution_evidence"].append(row)
 
     if LAYER_STRATEGIC in usable:
-        for item, score in _scan(backend, LAYER_STRATEGIC, query_vector):
+        for item, score in _scan(backend, LAYER_STRATEGIC, query_vector, deadline=deadline):
+            check_deadline(deadline)
             if len(result["strategic_knowledge"]) >= knowledge_limit:
                 break
             row = _knowledge_entry(harness, item, score, task_profile,
@@ -668,6 +694,7 @@ def recall_vectors(harness, task_text: str, *, top_k: int = 5,
     if not solving and not result["strategic_knowledge"]:
         result["suggested_candidates"] = _suggested_candidates(
             result["execution_evidence"], structural_empty=True)
+    check_deadline(deadline)
     return result
 
 

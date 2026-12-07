@@ -55,6 +55,7 @@ import json
 import math
 import os
 import time
+from or_harness.deadline import check_deadline, PlanningDeadlineExceeded
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from or_harness.core.schema import PREDICTED_COST_DIMENSIONS
@@ -469,14 +470,18 @@ def _brier(labels: Sequence[int], probabilities: Sequence[float]
 # ---------------------------------------------------------------------------
 
 def _retrieve_view(harness, text: str, *, top_k: int,
-                   task_profile: Any) -> Tuple[List[Dict[str, Any]],
+                   task_profile: Any, query_vector=None,
+                   deadline: Optional[float] = None) -> Tuple[List[Dict[str, Any]],
                                                Optional[str]]:
     from or_harness.strategy.vector_recall import (
         VectorRecallUnavailable, recall_vectors,
     )
     try:
         result = recall_vectors(harness, text, top_k=top_k,
-                                task_profile=task_profile)
+                                task_profile=task_profile,
+                                query_vector=query_vector, deadline=deadline)
+    except PlanningDeadlineExceeded:
+        raise
     except VectorRecallUnavailable as exc:
         return [], str(exc)
     except Exception as exc:  # noqa: BLE001 - any backend fault degrades
@@ -1301,7 +1306,9 @@ def build_history_retrieval(
         cutoff: Optional[float] = None,
         paired_feedback: Optional[Dict[str, Any]] = None,
         strategy_calibration: Optional[Dict[str, Any]] = None,
-        pool_size: Optional[int] = None) -> Dict[str, Any]:
+        pool_size: Optional[int] = None,
+        query_vectors: Optional[Dict[str, List[float]]] = None,
+        deadline: Optional[float] = None) -> Dict[str, Any]:
     """Gather ONE frozen local+global history block for this decision.
 
     Read-only: embeds the views, reads the existing index/records/pairs and
@@ -1310,6 +1317,7 @@ def build_history_retrieval(
     from or_harness.strategy.embedding_index import (
         LAYER_EXECUTION, describe_backend,
     )
+    check_deadline(deadline)
     backend = getattr(harness, "embedding_index", None)
     config = history_config(backend)
     if pool_size is not None:
@@ -1381,6 +1389,19 @@ def build_history_retrieval(
                          "method_digest": view.get("method_digest")}
                         for view in views]
     block["candidate_views"] = _candidate_views(candidates)
+    # Keep one common pool and exactly the existing per-view texts/order.
+    # Reject a whole failed/missing batch; never retry individual queries or
+    # continue with a partially populated pool.
+    from or_harness.strategy.embedding_index import embed_queries, EmbeddingBatchError, validate_vectors
+    if query_vectors is None:
+        query_vectors = embed_queries(backend.backend, [v["text"] for v in views], deadline=deadline,
+                                      expected_dimension=int(status.get("dimension") or 0))
+    if any(v["text"] not in query_vectors for v in views):
+        raise EmbeddingBatchError("precomputed history queries are missing vectors")
+    vectors = validate_vectors([query_vectors[v["text"]] for v in views], len(views),
+        dimension=int(status.get("dimension") or backend.backend.dimension))
+    query_vectors = {view["text"]: vector for view, vector in zip(views, vectors)}
+    check_deadline(deadline)
     merged: Dict[str, Dict[str, Any]] = {}
     degraded_reason: Optional[str] = None
     # The PROBLEM view is compared against the execution item's TASK-TEXT
@@ -1401,23 +1422,22 @@ def build_history_retrieval(
     task_vector_items = [item for item in indexed_items
                          if item.get("task_vector")]
     if problem_view is not None and task_vector_items:
-        try:
-            query_vector = backend.backend.embed_query(problem_view["text"])
-        except Exception as exc:  # noqa: BLE001 - backend fault degrades
-            degraded_reason = (f"embedding backend error: "
-                               f"{type(exc).__name__}: {exc}")
-        else:
-            problem_channel = "task_text_vector"
-            for item in task_vector_items:
-                task_scores[str(item.get("id"))] = _cosine(
-                    query_vector, item["task_vector"])
+        query_vector = query_vectors[problem_view["text"]]
+        problem_channel = "task_text_vector"
+        for item in task_vector_items:
+            check_deadline(deadline)
+            task_scores[str(item.get("id"))] = _cosine(
+                query_vector, item["task_vector"])
     for view in views:
+        check_deadline(deadline)
         if view.get("kind") == "problem" and problem_channel == \
                 "task_text_vector":
             continue
         rows, reason = _retrieve_view(harness, view["text"],
                                       top_k=config["pool_size"],
-                                      task_profile=profile)
+                                      task_profile=profile,
+                                      query_vector=query_vectors[view["text"]],
+                                      deadline=deadline)
         if reason is not None:
             degraded_reason = reason
             break
@@ -1459,6 +1479,7 @@ def build_history_retrieval(
         dropped[reason] = dropped.get(reason, 0) + 1
 
     for execution_id, entry in merged.items():
+        check_deadline(deadline)
         view_scores = entry["scores"]
         if not _passes_admission(view_scores, floors):
             continue
@@ -1513,6 +1534,7 @@ def build_history_retrieval(
             "local_history: no recalled execution reached the similarity "
             "floor; the signals receive the global statistics only (this is "
             "not 'nothing exists' — executions may exist below the floor)")
+    check_deadline(deadline)
     return block
 
 

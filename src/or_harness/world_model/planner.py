@@ -34,14 +34,16 @@ class PlanLimits:
 
     ``max_model_calls`` caps the number of world-model invocations of the
     whole decision (one joint call normally, one per candidate in independent mode). ``time_budget_s`` caps the
-    wall-clock of the evaluation phase. alpha/beta/gamma and cost_weights
+    wall-clock from plan_next entry. ``wm_reserve_s`` ends preprocessing
+    that many seconds before the total deadline; it does not extend the
+    deadline or change the provider's own socket timeout. alpha/beta/gamma and cost_weights
     are the evaluation yardstick for THIS comparison — configurable, never
     re-tuned here, and always echoed into the plan record."""
 
     max_root_candidates: int = 3
     horizon: int = 1
     max_model_calls: int = 6
-    time_budget_s: float = 120.0
+    time_budget_s: float = 480.0
     #: alpha/beta/gamma/cost_weights of None = "not overridden" — the
     #: caller (ORHarness.plan_next) fills them from its own configured
     #: evaluation yardstick. An explicit value (including an explicit
@@ -62,6 +64,13 @@ class PlanLimits:
     benefit_kind: Optional[str] = None
     benefit_metric: Optional[str] = None
     benefit_unit: Optional[str] = None
+    wm_reserve_s: float = 360.0
+
+    def __post_init__(self):
+        if (not math.isfinite(self.time_budget_s) or self.time_budget_s <= 0
+                or not math.isfinite(self.wm_reserve_s)
+                or not 0 <= self.wm_reserve_s < self.time_budget_s):
+            raise ValueError("planning requires finite time_budget_s > wm_reserve_s >= 0")
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -69,6 +78,7 @@ class PlanLimits:
             "horizon": int(self.horizon),
             "max_model_calls": int(self.max_model_calls),
             "time_budget_s": float(self.time_budget_s),
+            "wm_reserve_s": float(self.wm_reserve_s),
             "alpha": self.alpha,
             "beta": self.beta,
             "gamma": self.gamma,
@@ -88,7 +98,11 @@ class PlanLimits:
             max_root_candidates=int(data.get("max_root_candidates", 3)),
             horizon=int(data.get("horizon", 1)),
             max_model_calls=int(data.get("max_model_calls", 6)),
-            time_budget_s=float(data.get("time_budget_s", 120.0)),
+            time_budget_s=float(data.get("time_budget_s", 480.0)),
+            # An old explicit total-only override keeps its no-reserve
+            # meaning. A new unconfigured decision starts with 480/360.
+            wm_reserve_s=float(data.get("wm_reserve_s",
+                0.0 if "time_budget_s" in data else 360.0)),
             alpha=(None if data.get("alpha") is None
                    else float(data["alpha"])),
             beta=(None if data.get("beta") is None

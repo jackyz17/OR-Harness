@@ -1870,7 +1870,8 @@ class StrategyOutcomeService:
             prediction.trace.model_info.setdefault(key, value)
 
     def predict_joint(self, context, candidates, *, timeout_s=None,
-                      benefit_convention=None):
+                      benefit_convention=None, deadline=None,
+                      preprocessing_deadline=None):
         """One atomic candidate set and one real-call receipt, including failures.
 
         Candidate records share wm_call_id. Only the receipt owner stores usage
@@ -1880,13 +1881,20 @@ class StrategyOutcomeService:
         from or_harness.world_model.usage import usage_cost_vector
         from or_harness.world_model.provider import _take_final_answer, _truthy_env
         dump_failed = _truthy_env("OR_WM_DUMP_FAILED_RESPONSE")
-        deadline = time.monotonic() + timeout_s if timeout_s is not None else None
+        from or_harness.deadline import check_context_deadline, PlanningDeadlineExceeded
+        if deadline is None and timeout_s is not None:
+            deadline = time.monotonic() + timeout_s
+        check_context_deadline(self.store, context, preprocessing_deadline)
         prepare_context(self.store, context)
         with lease_context(self.store, context):
             request_error = None
             try:
+                check_context_deadline(self.store, context, preprocessing_deadline)
                 request = build_joint_strategy_outcome_request(context, candidates,
                     provider=self.provider, benefit_convention=benefit_convention, harness=self._harness())
+                check_context_deadline(self.store, context, preprocessing_deadline)
+            except PlanningDeadlineExceeded:
+                raise
             except Exception as exc:
                 request_error = f"{type(exc).__name__}: {exc}"
                 from or_harness.world_model.contracts import R_CONVENTION
@@ -1929,13 +1937,18 @@ class StrategyOutcomeService:
                 failure = {"kind": "joint_request_construction", "detail": request_error}
             elif (request.get("request_size") or {}).get("sendable") is False:
                 failure = {"kind": "request_over_budget", "detail": "joint request was not sent"}
+            elif preprocessing_deadline is not None and time.monotonic() >= preprocessing_deadline:
+                failure = {"kind": "preprocessing_overrun", "detail": "preprocessing deadline elapsed before provider invocation"}
             elif deadline is not None and time.monotonic() >= deadline:
                 failure = {"kind": "planning_timeout", "detail": "planning deadline elapsed before provider invocation"}
             else:
                 called = True
                 try:
+                    from or_harness.world_model.provider import HttpChatProvider
+                    kwargs = ({"deadline": deadline}
+                              if getattr(self.provider.predict, "__func__", None) is HttpChatProvider.predict else {})
                     result = self.provider.predict(request, timeout_s=(
-                        max(.001, deadline - time.monotonic()) if deadline is not None else None))
+                        max(.001, deadline - time.monotonic()) if deadline is not None else None), **kwargs)
                 except Exception as exc:
                     result = getattr(exc, "provider_result", None)
                     failure = diagnose_provider_failure(result, exc)
@@ -2037,12 +2050,18 @@ class StrategyOutcomeService:
                         error["errno"] = exc.errno
                     parsed[0].trace.model_info["failed_response_dump_error"] = error
             final_answer = None
-            return save(parsed, called=called, state="returned")
+            saved = save(parsed, called=called, state="returned")
+            if failure is not None and failure.get("kind") == "preprocessing_overrun":
+                from or_harness.world_model.conditions import release_context
+                release_context(self.store, context.context_id, reason="preprocessing_overrun")
+            return saved
 
     def predict(self, context: Any, candidate: CandidateRef,
                 *, timeout_s: Optional[float] = None,
                 benefit_baseline_hint: Optional[Dict[str, Any]] = None,
                 benefit_convention: Optional[Dict[str, Any]] = None,
+                deadline: Optional[float] = None,
+                preprocessing_deadline: Optional[float] = None,
                 ) -> StrategyOutcomePrediction:
         """One provider call, parsed and persisted (failures included).
 
@@ -2056,12 +2075,17 @@ class StrategyOutcomeService:
         exception the caller must catch to learn the model is down.
         """
         from or_harness.world_model.conditions import prepare_context, lease_context
+        from or_harness.deadline import check_context_deadline
+        if deadline is None and timeout_s is not None:
+            deadline = time.monotonic() + timeout_s
+        check_context_deadline(self.store, context, preprocessing_deadline)
         prepare_context(self.store, context)
         with lease_context(self.store, context):
             request = build_strategy_outcome_request(
                 context, candidate, benefit_baseline_hint=benefit_baseline_hint,
                 benefit_convention=benefit_convention,
                 provider=self.provider, harness=self._harness())
+            check_context_deadline(self.store, context, preprocessing_deadline)
             pending = self._failed(context, candidate, "invalid",
                 "provider call started; result and usage are unknown until a response is saved",
                 failure={"kind": "in_flight", "state": "pending"})
@@ -2117,11 +2141,22 @@ class StrategyOutcomeService:
                 strip_request_diagnostics,
             )
             wire_request = strip_request_diagnostics(request)
+            if preprocessing_deadline is not None and time.monotonic() >= preprocessing_deadline:
+                prediction = self._failed(context, candidate, "invalid",
+                    "preprocessing deadline elapsed before provider invocation",
+                    failure={"kind": "preprocessing_overrun"})
+                save_result(prediction)
+                from or_harness.world_model.conditions import release_context
+                release_context(self.store, context.context_id, reason="preprocessing_overrun")
+                return prediction
             provider_called = True
             try:
                 try:
+                    from or_harness.world_model.provider import HttpChatProvider
+                    kwargs = ({"deadline": deadline}
+                              if getattr(self.provider.predict, "__func__", None) is HttpChatProvider.predict else {})
                     result = self.provider.predict(wire_request,
-                                                   timeout_s=timeout_s)
+                        timeout_s=(max(.001, deadline - time.monotonic()) if deadline is not None else None), **kwargs)
                 except TypeError:
                     result = self.provider.predict(wire_request)
             except Exception as exc:  # provider adapter failure
