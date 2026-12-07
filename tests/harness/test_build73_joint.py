@@ -245,15 +245,15 @@ class TestBuild73Joint(HarnessTestCase):
         import io
         from or_harness.cli import main
         seen = []
-        def response(http_request, timeout=None):
+        def response(http_request, **transport):
             body = json.loads(http_request.data)
             request = json.loads(body["messages"][1]["content"])
             seen.append((body, request))
             result = self.provider.predict(request)
-            return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(result["payload"])},
-                "finish_reason": "stop"}], "usage": result["usage"]}).encode())
+            return json.dumps({"choices": [{"message": {"content": json.dumps(result["payload"])},
+                "finish_reason": "stop"}], "usage": result["usage"]}).encode()
         out = io.StringIO()
-        with patch("urllib.request.urlopen", side_effect=response), patch.dict("os.environ", {"OR_WM_API_KEY": "test-key"}), contextlib.redirect_stdout(out):
+        with patch("or_harness.deadline_http.read_url", side_effect=response), patch.dict("os.environ", {"OR_WM_API_KEY": "test-key"}), contextlib.redirect_stdout(out):
             code = main(["--home", str(Path(self.home) / "cli-home"), "--world-model", "https://scripted.invalid/v1::fixture",
                 "plan-next", "--task", json.dumps(self.task), "--episode", "CLI",
                 "--candidates", json.dumps(self.candidates)])

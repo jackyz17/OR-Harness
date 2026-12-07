@@ -287,7 +287,8 @@ class TestSyntheticBackendAdmission(IdentityCase):
                      "strategy_id": record.strategy_id, "similarity": score}], None
 
         before = copy.deepcopy(record.to_dict())
-        with patch.object(backend, "embed_query", return_value=query_vector), patch(
+        with patch.object(backend, "embed_documents", create=True,
+                side_effect=lambda texts, **kw: [query_vector[:] for _ in texts]), patch(
                 "or_harness.world_model.history_retrieval._retrieve_view", side_effect=retrieve):
             block = build_history_retrieval(harness, task=task, profile=profile,
                                             candidates=candidates, cutoff=200.0)

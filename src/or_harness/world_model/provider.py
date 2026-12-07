@@ -267,7 +267,8 @@ class HttpChatProvider(WorldModelProvider):
         return prepare_keyed_request(request) if active else request
 
     def predict(self, request: Dict[str, Any],
-                timeout_s: Optional[float] = None) -> Dict[str, Any]:
+                timeout_s: Optional[float] = None, *,
+                deadline: Optional[float] = None) -> Dict[str, Any]:
         """One explicit POST to {base_url}/chat/completions.
 
         Returns the parsed payload and usage, or a structured error with
@@ -279,16 +280,17 @@ class HttpChatProvider(WorldModelProvider):
         The effective socket timeout is ``min(timeout_s, self.timeout_s)``
         — the provider never waits longer than the caller's budget allows.
 
-        NOTE on what that bounds: a socket timeout is the maximum time a
-        SINGLE blocking socket operation may stall, not a hard deadline on
-        the whole request. A response that trickles bytes for longer than
-        the timeout is not interrupted by it, so this bounds the wait per
-        operation and the caller's post-call clock check is what bounds
-        the call in aggregate. ``describe()`` and the returned
-        ``diagnostics.effective`` report the value actually in force.
+        A socket timeout bounds one blocking operation only. With a caller
+        budget/deadline, a disposable HTTP transport is separately terminated
+        at the absolute monotonic deadline, including a trickling response.
+        No caller budget retains the existing socket-only behaviour.
         """
         # Validate the values that will actually be sent, even if a caller
         # changed this instance's output limit or thinking flag after init.
+        from or_harness.deadline import check_deadline
+        if deadline is None and timeout_s is not None:
+            deadline = time.monotonic() + float(timeout_s)
+        check_deadline(deadline, "planning")
         self._validate_thinking_budget()
         effective_timeout = self.timeout_s
         if timeout_s is not None:
@@ -366,8 +368,9 @@ class HttpChatProvider(WorldModelProvider):
             method="POST")
         started = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
-                raw = resp.read().decode("utf-8", "replace")
+            from or_harness.deadline_http import read_url
+            raw = read_url(req, timeout=effective_timeout, deadline=deadline,
+                           phase="planning").decode("utf-8", "replace")
             latency = time.monotonic() - started
         except urllib.error.HTTPError as exc:
             detail = ""
@@ -464,6 +467,7 @@ class HttpChatProvider(WorldModelProvider):
                     "temperature": self.temperature,
                     "timeout_s": effective_timeout,
                     "provider_timeout_s": self.timeout_s,
+                    "hard_deadline_enforced": deadline is not None,
                     "model": self.model,
                 },
             },

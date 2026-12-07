@@ -682,7 +682,8 @@ class ORHarness:
             candidates: Optional[Sequence[ActionSpec]] = None,
             historical: Optional[bool] = None,
             persist: bool = True,
-            wall_clock: Optional[Dict[str, Any]] = None) -> PredictionContext:
+            wall_clock: Optional[Dict[str, Any]] = None,
+            deadline: Optional[float] = None) -> PredictionContext:
         """Build the FROZEN prediction input context for one decision.
 
         This is the phase-2 entry point: ONE call gathers everything a
@@ -763,6 +764,8 @@ class ORHarness:
         # structural judgments; checking the supplied artifacts FIRST is what
         # stops a snapshot built from a different structure from passing the
         # identity check and then being kept alongside the new CIR.
+        from or_harness.deadline import check_deadline
+        check_deadline(deadline)
         effective_task = task_with_effective_cir(task, cir)
         resolved_cir = effective_task.get("coupling")
         profile = self.profile(effective_task)
@@ -825,6 +828,28 @@ class ORHarness:
         if snapshot is None:
             snapshot = self.snapshot(effective_task, episode_id, persist=persist)
 
+        # One invocation-local query batch for normal recall and all history
+        # perspectives. Preserve each path's exact text/preprocessing.
+        query_vectors = None
+        if not historical and self.embedding_index is not None:
+            from or_harness.strategy.embedding_index import embed_queries, LAYERS, LAYER_EXECUTION
+            from or_harness.world_model.history_retrieval import build_query_views
+            statuses = {layer: self.embedding_index.status(layer) for layer in LAYERS}
+            texts = ([task_text(effective_task)] if recall_result is None and
+                     any(s.get("usable") for s in statuses.values()) else [])
+            if statuses[LAYER_EXECUTION].get("usable"):
+                retrieval_candidates = [context_spec] if context_spec is not None else list(candidates or [])
+                texts.extend(view["text"] for view in build_query_views(
+                    effective_task, profile, retrieval_candidates))
+            if texts:
+                dimensions = {int(s["dimension"]) for s in statuses.values()
+                              if s.get("usable") and s.get("dimension")}
+                if len(dimensions) > 1:
+                    from or_harness.strategy.embedding_index import EmbeddingBatchError
+                    raise EmbeddingBatchError("usable embedding indices have inconsistent dimensions")
+                query_vectors = embed_queries(self.embedding_index.backend, texts, deadline=deadline,
+                    expected_dimension=next(iter(dimensions), 0))
+        check_deadline(deadline)
         bounding: Dict[str, Any] = {}
         if recall_result is not None:
             if historical:
@@ -872,7 +897,9 @@ class ORHarness:
             recall_result = self.recall(
                 effective_task, top=top,
                 include_unverified=include_unverified,
-                vector_top_k=vector_top_k)
+                vector_top_k=vector_top_k, deadline=deadline,
+                query_vector=(query_vectors or {}).get(task_text(effective_task)))
+            check_deadline(deadline)
             if snapshot is not None:
                 # A CURRENT gathering around a caller-supplied snapshot is
                 # still bounded to that snapshot's moment: the snapshot is
@@ -899,6 +926,7 @@ class ORHarness:
                     "view, so the knowledge component is EMPTY BY ABSENCE — "
                     "today's bank was NOT consulted to fill the gap")
         else:
+            check_deadline(deadline)
             knowledge = verified_knowledge_view(profile, self.sbank)
         # M4: the published EXPERIENCE calibration of the strategy-outcome
         # service (closed episodes only). Frozen into the context as its
@@ -944,6 +972,7 @@ class ORHarness:
             strategy_calibration = calibration_summary_for_context(
                 self,
                 model_identity=self.strategy_predictions.model_identity_label)
+            check_deadline(deadline)
             # The compact per-episode prediction-execution pairs of closed
             # episodes (M5). Built from the SAME closed-episode window as
             # the summary above, so it can never carry an active episode's
@@ -960,6 +989,7 @@ class ORHarness:
             paired_feedback_block = paired_feedback_for_context(
                 self,
                 model_identity=self.strategy_predictions.model_identity_label)
+            check_deadline(deadline)
             selection_candidates: List[Any] = []
             if context_spec is not None:
                 selection_candidates.append(context_spec)
@@ -976,6 +1006,7 @@ class ORHarness:
             recall_result, task_digest=task_text_digest(task),
             top_k=max(1, vector_top_k or top),
             include_unverified=include_unverified)
+        check_deadline(deadline)
         recorded_choices = self._recorded_choice_summary(
             str(task.get("task_id", "")), episode_id) if not historical else {}
         evidence = capability_evidence_with_sources(
@@ -1016,6 +1047,7 @@ class ORHarness:
         spec_list = ([context_spec] if context_spec is not None
                      else list(candidates or []))
         strategies = [s.strategy_id for s in spec_list if s.strategy_id]
+        check_deadline(deadline)
         # ONE frozen historical-execution retrieval for this decision. It is
         # gathered NOW for a current decision and bounded to the decision
         # moment (the root snapshot's time): an execution recorded after the
@@ -1052,7 +1084,9 @@ class ORHarness:
                 # The published internal observation projection covers the
                 # full calibration window; detailed pairs remain display-bounded.
                 paired_feedback=paired_feedback_block,
-                strategy_calibration=strategy_calibration)
+                strategy_calibration=strategy_calibration,
+                query_vectors=query_vectors, deadline=deadline)
+            check_deadline(deadline)
             # Detailed pair selection omits the internal observation projection.
             # Freeze the compact facts for retrieved episodes when attempt views
             # are enabled: their neighbours may be outside the display ceiling.
@@ -1143,9 +1177,12 @@ class ORHarness:
         context.notes.append(
             "this context is the FROZEN input of a prediction; building it "
             "performed no model call, no solver execution and no induction")
+        check_deadline(deadline)
         if persist:
             from or_harness.world_model.conditions import persist_context
             persist_context(self.store, context)
+        from or_harness.deadline import check_context_deadline
+        check_context_deadline(self.store, context, deadline)
         return context
 
     def get_prediction_context(self,
@@ -1501,6 +1538,8 @@ class ORHarness:
             timeout_s: Optional[float] = None,
             benefit_baseline_hint: Optional[Dict[str, Any]] = None,
             benefit_convention: Optional[Dict[str, Any]] = None,
+            deadline: Optional[float] = None,
+            preprocessing_deadline: Optional[float] = None,
             ) -> "StrategyOutcomePrediction":
         """Predict ONE candidate's consequences under the wm-so/1 protocol.
 
@@ -1620,7 +1659,8 @@ class ORHarness:
         prediction = service.predict(
             context, candidate_ref, timeout_s=timeout_s,
             benefit_baseline_hint=benefit_baseline_hint,
-            benefit_convention=benefit_convention)
+            benefit_convention=benefit_convention, deadline=deadline,
+            preprocessing_deadline=preprocessing_deadline)
         # The frozen input reference, on every outcome (failures included):
         # a failed call was still made against this input.
         prediction.trace.model_info["prediction_context_id"] = \
@@ -2723,6 +2763,7 @@ class ORHarness:
         limits. Execute that ID directly; actual adoption is recorded by execute.
         Shadow/disabled/unscorable decisions authorize no execution."""
         from or_harness.world_model.planner import PlanLimits, PlanResult
+        planning_started = time.monotonic()
         task = prepare_task_inputs(task, self.home)
         if resume is not None:
             decisions = [a for a in self.actions.query(task_id=str(task.get("task_id", "")))
@@ -2779,7 +2820,8 @@ class ORHarness:
         specs = kept
         result = self._plan_next_strategy_outcome(
             task, episode_id, candidates=specs, limits=limits,
-            candidate_rejections=rejections, wall_clock=wall_clock)
+            candidate_rejections=rejections, wall_clock=wall_clock,
+            planning_started=planning_started)
         if rejections:
             result["candidate_rejections"] = rejections
         return result
@@ -2789,13 +2831,37 @@ class ORHarness:
             candidates: Sequence[ActionSpec],
             limits: Any,
             candidate_rejections: Sequence[str] = (),
-            wall_clock: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            wall_clock: Optional[Dict[str, Any]] = None,
+            planning_started: Optional[float] = None) -> Dict[str, Any]:
         from or_harness.world_model.planner import PlanResult
+        from or_harness.deadline import PlanningDeadlineExceeded
+        from or_harness.strategy.embedding_index import EmbeddingBatchError
+        started = time.monotonic() if planning_started is None else planning_started
+        deadline = started + limits.time_budget_s
+        preprocessing_deadline = deadline - limits.wm_reserve_s
         plan = PlanResult(plan_id=PlanResult.new_id(), root_snapshot_id="", decision_action_id=None,
                           task_id=str(task.get("task_id", "")), episode_id=episode_id, limits=limits)
         try:
             return self._evaluate_strategy_plan(task, episode_id, candidates=candidates, limits=limits,
-                candidate_rejections=candidate_rejections, wall_clock=wall_clock, plan=plan)
+                candidate_rejections=candidate_rejections, wall_clock=wall_clock, plan=plan,
+                started=started, deadline=deadline, preprocessing_deadline=preprocessing_deadline)
+        except (PlanningDeadlineExceeded, EmbeddingBatchError) as exc:
+            # A failed batch/expired preprocessing is not an empty memory and
+            # must never authorize a WM call with different input semantics.
+            failure = {"kind": exc.kind, "detail": str(exc)}
+            outcome = {"kind": "plan_next_evaluation", "status": "failed",
+                "failure": failure, "selected_prediction_id": None,
+                "selection_withheld": True, "model_calls_made": 0,
+                "planning_elapsed_s": time.monotonic() - started,
+                "truncation_reason": str(exc)}
+            if plan.decision_action_id:
+                with self.store.transaction():
+                    action = self.actions.get(plan.decision_action_id)
+                    if action is not None and action.status == "running":
+                        self.actions.end_action(action.action_id, status="failed", outcome=outcome)
+                return self._planning_receipt(self.actions.get(plan.decision_action_id))
+            return {**plan.to_dict(), **outcome,
+                "authorization": {"allowed": False, "state": "failed", "next": "plan_next"}}
         except BaseException as exc:
             # Settle only this invocation's real action. This says the Python
             # planning call failed/cancelled, not that an external host process
@@ -2812,7 +2878,8 @@ class ORHarness:
             raise
 
     def _evaluate_strategy_plan(self, task, episode_id, *, candidates, limits,
-                               candidate_rejections, wall_clock, plan):
+                               candidate_rejections, wall_clock, plan,
+                               started, deadline, preprocessing_deadline):
         """Predict, score and persist one bounded strategy decision.
 
         U uses comparable G and shared available C/R; frozen H+ independently
@@ -2919,7 +2986,8 @@ class ORHarness:
                     },
                     "limits": limits.to_dict()})
         plan.decision_action_id = decision.action_id
-        started = time.monotonic()
+        from or_harness.deadline import check_deadline
+        check_deadline(preprocessing_deadline)
         calls_made = 0
         stop_reason: Optional[str] = None
         # The convention DECLARED for this decision (if any) is pushed into
@@ -2951,7 +3019,10 @@ class ORHarness:
         # evidence, capability evidence and constraints.
         plan_context = self.build_prediction_context(
             task, episode_id, snapshot=root, historical=False,
-            candidates=specs, top=limits.max_root_candidates, wall_clock=wall_clock)
+            candidates=specs, top=limits.max_root_candidates, wall_clock=wall_clock,
+            deadline=preprocessing_deadline)
+        from or_harness.deadline import check_context_deadline
+        check_context_deadline(self.store, plan_context, preprocessing_deadline)
         predictions: List[Any] = []
         # Per-call cost accounting, IN the loop: each prediction's known
         # spend is charged to the decision action the MOMENT it returns, so
@@ -3022,7 +3093,7 @@ class ORHarness:
             if calls_made + required_calls > limits.max_model_calls:
                 stop_reason = f"model-call budget exhausted ({limits.max_model_calls})"
                 return False
-            if time.monotonic() - started >= limits.time_budget_s:
+            if time.monotonic() >= deadline:
                 stop_reason = f"planning time budget exhausted ({limits.time_budget_s}s)"
                 return False
             if declared and self.budget.view(task_id, episode_id, budget=declared)["status"] == "exceeded":
@@ -3046,7 +3117,8 @@ class ORHarness:
             try:
                 joint = self.strategy_predictions.predict_joint(plan_context,
                     [CandidateRef.from_action_spec(spec) for spec in specs],
-                    timeout_s=max(0.001, limits.time_budget_s - (time.monotonic() - started)),
+                    timeout_s=max(0.0, deadline - time.monotonic()),
+                    deadline=deadline, preprocessing_deadline=preprocessing_deadline,
                     benefit_convention=declared_convention)
             except ContextExpired as exc:
                 joint = []
@@ -3084,7 +3156,9 @@ class ORHarness:
                     prediction = self.predict_strategy_outcome(
                         task, CandidateRef.from_action_spec(spec), episode_id,
                         context=plan_context,
-                        timeout_s=max(0.001, limits.time_budget_s - (time.monotonic() - started)),
+                        timeout_s=max(0.0, deadline - time.monotonic()),
+                        deadline=deadline,
+                        preprocessing_deadline=preprocessing_deadline if calls_made == 0 else None,
                         benefit_convention=declared_convention)
                 except ContextExpired as exc:
                     stop_reason = str(exc)
@@ -3247,6 +3321,10 @@ class ORHarness:
             "benefit_convention": copy.deepcopy(plan.benefit_convention),
             "prediction_context_id": plan_context.context_id,
             "prediction_context_version": plan_context.version}
+        preprocessing_failure = next((p.trace.model_info["failure"] for _, p in predictions
+            if (p.trace.model_info.get("failure") or {}).get("kind") == "preprocessing_overrun"), None)
+        if preprocessing_failure:
+            decision_result["failure"] = copy.deepcopy(preprocessing_failure)
         if candidate_rejections:
             decision_result["candidate_rejections"] = list(candidate_rejections)
         with self.store.transaction():
@@ -3268,6 +3346,8 @@ class ORHarness:
                 settled.outcome["implementation_selection_action_id"] = selection["action_id"]
                 self.actions._update(settled)
         result = plan.to_dict()
+        if preprocessing_failure:
+            result["failure"] = copy.deepcopy(preprocessing_failure)
         result.update({key: decision_result[key] for key in (
             "prediction_context_id", "prediction_context_version", "protocol",
             "candidates", "prediction_mode", "prediction_protocol_version", "prediction_fallback")})
@@ -3631,7 +3711,9 @@ class ORHarness:
                include_unverified: bool = False,
                vector_top_k: Optional[int] = None,
                profile: Optional[ProblemProfile] = None,
-               solving: bool = False) -> Dict[str, Any]:
+               solving: bool = False,
+               query_vector: Optional[Sequence[float]] = None,
+               deadline: Optional[float] = None) -> Dict[str, Any]:
         """Recall accumulated experience for this task.
 
         TWO INDEPENDENT CHANNELS, never blended into one number, and never
@@ -3777,7 +3859,7 @@ class ORHarness:
                 self, task_text(task),
                 top_k=vector_top_k or max(1, top),
                 include_unverified=include_unverified,
-                task_profile=profile)
+                task_profile=profile, query_vector=query_vector, deadline=deadline)
         except VectorRecallUnavailable as exc:
             result["degraded"] = {"path": "profile_only",
                                   "reason": str(exc)}

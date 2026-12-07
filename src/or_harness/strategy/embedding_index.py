@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence, Tuple
 
 from or_harness.core.schema import ExecutionRecord, StrategicEntry
+from or_harness.deadline import check_deadline, PlanningDeadlineExceeded
 #: ONE digest convention across the harness: the same truncation, the same
 #: sort-keys/compact separators, the same ``default=str`` width rules. The
 #: helper is imported rather than re-implemented so an index digest can
@@ -190,19 +191,25 @@ class OpenAICompatibleEmbeddingBackend:
         self.dimension = 0
         self.timeout_seconds = float(timeout_seconds)
 
-    def embed_documents(self, texts: Sequence[str]) -> List[List[float]]:
-        vectors = self._request(list(texts))
+    def embed_documents(self, texts: Sequence[str], *,
+                        deadline: Optional[float] = None) -> List[List[float]]:
+        vectors = self._request(list(texts), deadline=deadline)
         if vectors:
             self.dimension = len(vectors[0])
         return vectors
 
-    def embed_query(self, text: str) -> List[float]:
-        vectors = self._request([text])
+    def embed_query(self, text: str, *,
+                    deadline: Optional[float] = None) -> List[float]:
+        vectors = self._request([text], deadline=deadline)
         if vectors:
             self.dimension = len(vectors[0])
         return vectors[0]
 
-    def _request(self, texts: List[str]) -> List[List[float]]:
+    def _request(self, texts: List[str], *,
+                 deadline: Optional[float] = None) -> List[List[float]]:
+        check_deadline(deadline)
+        if not texts:
+            return []
         body = json.dumps({"model": self.model_id, "input": texts}).encode("utf-8")
         request = urllib.request.Request(
             self.base_url,
@@ -211,17 +218,89 @@ class OpenAICompatibleEmbeddingBackend:
                      "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request,
-                                    timeout=self.timeout_seconds) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        ordered = sorted(payload["data"], key=lambda item: item.get("index", 0))
-        return [list(map(float, item["embedding"])) for item in ordered]
+        from or_harness.deadline_http import read_url
+        raw = read_url(request, timeout=self.timeout_seconds, deadline=deadline)
+        payload = json.loads(raw.decode("utf-8"))
+        check_deadline(deadline)
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            raise EmbeddingBatchError("embedding response count does not match input count")
+        by_index = {}
+        for row in rows:
+            check_deadline(deadline)
+            index = row.get("index") if isinstance(row, dict) else None
+            if type(index) is not int or not 0 <= index < len(texts) or index in by_index:
+                raise EmbeddingBatchError("embedding response has missing, duplicate or invalid index")
+            by_index[index] = row.get("embedding")
+        vectors = validate_vectors([by_index[i] for i in range(len(texts))],
+                                   len(texts), dimension=self.dimension)
+        check_deadline(deadline)
+        return vectors
 
     def describe(self) -> Dict[str, Any]:
         """Non-sensitive description: model + host only, never credentials."""
         host = self.base_url.split("//", 1)[-1].split("/", 1)[0]
         return {"source": "remote", "model_id": self.model_id,
                 "endpoint_host": host, "dimension": self.dimension}
+
+
+class EmbeddingBatchError(ValueError):
+    """Reject the complete batch: partial/misaligned vectors cannot be used."""
+
+    kind = "embedding_batch_failed"
+
+
+def validate_vectors(vectors: Any, count: int, *, dimension: int = 0
+                     ) -> List[List[float]]:
+    if not isinstance(vectors, (list, tuple)) or len(vectors) != count:
+        raise EmbeddingBatchError("embedding vector count does not match query count")
+    result = []
+    width = dimension
+    for vector in vectors:
+        if not isinstance(vector, (list, tuple)) or not vector:
+            raise EmbeddingBatchError("embedding vector is missing or empty")
+        width = width or len(vector)
+        if len(vector) != width:
+            raise EmbeddingBatchError("embedding vector dimensions do not match")
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in vector):
+            raise EmbeddingBatchError("embedding vector must contain finite numbers")
+        result.append(list(map(float, vector)))
+    return result
+
+
+def embed_queries(backend: EmbeddingBackend, texts: Sequence[str], *,
+                  deadline: Optional[float] = None,
+                  expected_dimension: int = 0) -> Dict[str, List[float]]:
+    """Batch exact, unmodified texts once. No retry or backend substitution.
+
+    Deduplicate only byte-identical queries; the raw recall text and the
+    whitespace-collapsed history problem remain distinct when they differ.
+    """
+    check_deadline(deadline)
+    unique = list(dict.fromkeys(text for text in texts if (text or "").strip()))
+    if not unique:
+        return {}
+    try:
+        vectors = (backend.embed_documents(unique, deadline=deadline)
+                   if isinstance(backend, OpenAICompatibleEmbeddingBackend)
+                   else backend.embed_documents(unique))
+        check_deadline(deadline)
+        vectors = validate_vectors(vectors, len(unique), dimension=expected_dimension or backend.dimension)
+    except PlanningDeadlineExceeded:
+        raise
+    except Exception as exc:
+        raise EmbeddingBatchError(f"query batch failed: {type(exc).__name__}: {exc}") from exc
+    return dict(zip(unique, vectors))
+
+
+def embed_query(backend: EmbeddingBackend, text: str, *,
+                deadline: Optional[float] = None) -> List[float]:
+    check_deadline(deadline)
+    vector = (backend.embed_query(text, deadline=deadline)
+              if isinstance(backend, OpenAICompatibleEmbeddingBackend)
+              else backend.embed_query(text))
+    check_deadline(deadline)
+    return vector
 
 
 def create_embedding_backend(backend: Optional[str] = None
