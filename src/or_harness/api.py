@@ -1001,7 +1001,7 @@ class ORHarness:
                 candidates=selection_candidates, scope=None)
             # Relevant completed H+ reviews, selected before the request budget.
             from or_harness.world_model.hplus import feedback
-            hplus_feedback = feedback(self, task=task, budget_chars=3000)
+            hplus_feedback = feedback(self, task=task)
         retrieval_view = build_retrieval_view(
             recall_result, task_digest=task_text_digest(task),
             top_k=max(1, vector_top_k or top),
@@ -1040,10 +1040,13 @@ class ORHarness:
             provider=self.world_model.describe(),
             prompt_template_version=self._prompt_template_version(),
             tools=constraints.get("available_solver_families") or [],
-            knowledge_content=memory_content_digest(
-                knowledge=knowledge, retrieval=retrieval_view,
-                entries=([] if historical
-                         else self.sbank.list(include_dormant=True))))
+            knowledge_content={
+                **memory_content_digest(
+                    knowledge=knowledge, retrieval=retrieval_view,
+                    entries=([] if historical
+                             else self.sbank.list(include_dormant=True))),
+                "inventory_scope": "historical_scoped_view" if historical else "frozen_bank",
+            })
         spec_list = ([context_spec] if context_spec is not None
                      else list(candidates or []))
         strategies = [s.strategy_id for s in spec_list if s.strategy_id]

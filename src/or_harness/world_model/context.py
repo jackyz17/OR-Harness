@@ -2038,13 +2038,9 @@ class PredictionContext:
           :func:`_project_retrieval_for_provider`). The stored context keeps
           the full payload and both channel lists for traceability — the
           trimming is confined to this view.
-        - **The request has a bounded size.** Everything that enters here
-          (the joint block, the retrieval evidence, the capability evidence,
-          the calibration block) is measured, and the view reports its own
-          size so an oversized request is VISIBLE rather than discovered as
-          a truncated answer. ``max_chars`` trims the OPTIONAL diagnostic
-          blocks (never the problem statement, the candidate or the
-          calibration) and names what it dropped.
+        - **Selection is not budget trimming.** This view retains selected
+          material; the assembled messages/schema are measured and bounded once
+          by enforce_full_request_budget.
         - **Content over key names.** The single content is re-classified
           from its MERGED fields, so a verified entry is never downgraded to
           ``legacy`` merely because the summarising channel lacked the
@@ -2201,18 +2197,8 @@ class PredictionContext:
         if _truthy_env("OR_HARNESS_WM_NUMERICAL_ANCHORS"):
             from or_harness.world_model.history_retrieval import add_numerical_anchor_aux
             add_numerical_anchor_aux(view.get("cost_evidence"), view.get("implementation_r_evidence"))
-        # Independent provider-only ceilings for the history feedback, the
-        # G/C/R evidence and the other non-core material. They are applied
-        # BEFORE the fragment bound so the history is reduced per-row first
-        # rather than the current-task evidence being dropped first.
-        from or_harness.world_model.request_budget import (
-            apply_provider_block_budgets,
-        )
-        if apply_budgets:
-            view = apply_provider_block_budgets(view)
-            return _bound_request(view)
-        # Joint planning selects all candidates before deduplication and a
-        # single request-level budget; never concatenate pre-trimmed prompts.
+        # Selection/projection only. The complete provider request is the sole
+        # budget authority; apply_budgets remains an accepted compatibility arg.
         return view
 
 
@@ -2732,62 +2718,36 @@ def _dedupe_lines(lines: List[str]) -> List[str]:
     return out
 
 
-#: Absolute ceiling for the provider view, in characters. The FIELD
-#: observation was ~15k characters (~3.7k tokens estimated at 4 chars per
-#: token); this leaves room for a much larger task while still catching a
-#: request that has grown out of hand. A character count is an ESTIMATE and
-#: is labelled as such — it is never reported as a token count.
-#:
-#: r12: the budget is DEPLOYMENT-CONFIGURABLE, expressed in TOKENS and
-#: converted to a character estimate with an explicit safe margin, rather
-#: than a hardcoded character constant:
-#:
-#: - ``OR_HARNESS_INPUT_BUDGET_TOKENS`` sets the total input budget (the
-#:   system prompt, task, candidate and EVERY evidence block share it, with
-#:   room reserved for the output). The default (64k) is well within the
-#:   deployed 256k context and can be raised toward 128k;
-#: - ``OR_HARNESS_CHARS_PER_TOKEN`` overrides the chars-per-token estimate
-#:   (default 4.0, a conservative WESTERN-text figure that OVER-estimates
-#:   tokens for CJK, leaving a safety margin). It is a labeled estimate,
-#:   NEVER presented as a tokenizer count: a real token count needs the
-#:   endpoint's own tokenizer, which this module does not have.
-DEFAULT_INPUT_BUDGET_TOKENS = 64000
+# Effective INPUT tokens; generation space is reported independently.
+DEFAULT_INPUT_BUDGET_TOKENS = 100000
 DEFAULT_CHARS_PER_TOKEN = 4.0
-#: Room reserved for the model's output, so a full input never leaves the
-#: answer starved. Subtracted from the input budget.
 RESERVED_OUTPUT_TOKENS = 8192
 
 
 def _input_budget_chars() -> Tuple[int, Dict[str, Any]]:
-    """The effective input budget in characters, with its derivation.
-
-    Returns ``(chars, basis)``. The basis is reported verbatim so a reader
-    can see the exact estimate and margin rather than an unexplained
-    constant. A non-positive or unparseable configuration falls back to the
-    defaults (never a zero budget, which would drop the whole request).
-    """
-    tokens = _env_int("OR_HARNESS_INPUT_BUDGET_TOKENS",
-                      DEFAULT_INPUT_BUDGET_TOKENS)
-    if tokens <= 0:
-        tokens = DEFAULT_INPUT_BUDGET_TOKENS
-    per_token = _env_float("OR_HARNESS_CHARS_PER_TOKEN",
-                           DEFAULT_CHARS_PER_TOKEN)
-    if per_token <= 0:
-        per_token = DEFAULT_CHARS_PER_TOKEN
-    input_tokens = max(1, tokens - RESERVED_OUTPUT_TOKENS)
-    chars = int(input_tokens * per_token)
-    return chars, {
-        "budget_tokens": tokens,
+    """Legacy character reference, never an additional clipping boundary."""
+    import math
+    def configured(name, default):
+        raw = os.environ.get(name)
+        try:
+            value = float(raw) if raw is not None and raw.strip() else float(default)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a positive finite number") from exc
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be a positive finite number")
+        return value
+    value = configured("OR_HARNESS_INPUT_BUDGET_TOKENS", DEFAULT_INPUT_BUDGET_TOKENS)
+    if value != int(value):
+        raise ValueError("OR_HARNESS_INPUT_BUDGET_TOKENS must be an integer")
+    tokens = int(value)
+    per_token = configured("OR_HARNESS_CHARS_PER_TOKEN", DEFAULT_CHARS_PER_TOKEN)
+    chars = int(tokens * per_token)
+    return chars, {"budget_tokens": tokens, "input_tokens": tokens,
         "reserved_output_tokens": RESERVED_OUTPUT_TOKENS,
-        "input_tokens": input_tokens,
-        "chars_per_token": per_token,
-        "bound_chars": chars,
-        "estimator": ("characters = input_tokens x chars_per_token; a "
-                      "LABELED ESTIMATE, never a tokenizer count (a real "
-                      "token count needs the endpoint's own tokenizer)"),
-        "source": ("deployment config (OR_HARNESS_INPUT_BUDGET_TOKENS / "
-                   "OR_HARNESS_CHARS_PER_TOKEN), not a hardcoded model name"),
-    }
+        "chars_per_token": per_token, "bound_chars": chars,
+        "estimator": "LEGACY character ESTIMATE reference only, not a tokenizer count or clipping limit",
+        "source": {"input_tokens": "OR_HARNESS_INPUT_BUDGET_TOKENS" if os.environ.get("OR_HARNESS_INPUT_BUDGET_TOKENS", "").strip() else "default",
+                   "chars_per_token": "OR_HARNESS_CHARS_PER_TOKEN" if os.environ.get("OR_HARNESS_CHARS_PER_TOKEN", "").strip() else "default"}}
 
 
 def _env_int(name: str, default: int) -> int:
@@ -2808,148 +2768,6 @@ def _env_float(name: str, default: float) -> float:
         return float(str(raw).strip())
     except (TypeError, ValueError):
         return default
-
-
-#: Blocks that may be TRIMMED when the request fragment is oversized, in
-#: order. The problem statement, the candidate, the execution constraints and
-#: the calibration selection are never in this list: they are what the
-#: prediction is FOR. HISTORY FEEDBACK comes FIRST now: it is the largest and
-#: most compressible material, and the old order (retrieval/solving context
-#: before the history) threw away CURRENT-task evidence while keeping old
-#: cases. Each block is reduced per-item (rows/hits/groups) before it is
-#: dropped, and every omission is named. The names are the PROVIDER-VIEW keys
-#: (``prediction_execution_pairs`` etc.), not the stored-context keys.
-_TRIMMABLE_BLOCKS = (
-    "prediction_execution_pairs",
-    "harness_capability",
-    "capability_version",
-    "retrieval_evidence",
-    "hplus_feedback",
-    "prediction_reminders",
-    "cost_evidence",
-    "implementation_r_evidence",
-    "g_candidate_evidence",
-    "notes",
-)
-
-#: Options that ARE the current problem/candidate/constraints and must never
-#: be dropped by the fragment bound. Reported (not silently cut) when they
-#: alone exceed it; the full-request check turns that into a refusal to send.
-_PROTECTED_VIEW_BLOCKS = (
-    "joint_problem",
-    "solving_context",
-    "execution_constraints",
-    "strategy_outcome_calibration",
-)
-
-
-def _bound_request(view: Dict[str, Any]) -> Dict[str, Any]:
-    """Report the fragment size; trim NON-CORE blocks when it is oversized.
-
-    The trim is DESCENDING and NAMED: every shortened block records what was
-    removed under ``omissions`` with a reference to the full value, so an
-    agent can tell "the model was not given this" from "this did not exist".
-    History feedback is reduced FIRST (per-row, then per-case); the task, the
-    constraints and the calibration are never touched. The size bound is a
-    DEPLOYMENT-CONFIGURED token budget converted to a labeled character
-    estimate (see :func:`_input_budget_chars`); the WHOLE request is enforced
-    separately by
-    :func:`or_harness.world_model.request_budget.enforce_full_request_budget`.
-    """
-    from or_harness.world_model import request_budget as budget_module
-    from or_harness.strategy.evidence_views import (
-        history_feedback_budget_chars,
-    )
-    max_chars, budget_basis = _input_budget_chars()
-    size = len(json.dumps(view, ensure_ascii=False, default=str))
-    omissions: List[Dict[str, Any]] = []
-    if size > max_chars:
-        for block in _TRIMMABLE_BLOCKS:
-            if size <= max_chars:
-                break
-            if block not in view:
-                continue
-            before = budget_module._size(view[block])
-            if block == "prediction_execution_pairs":
-                budget = history_feedback_budget_chars()
-                # The provider-only history budget was already applied; the
-                # fragment bound is a FURTHER reduction, so it must be able
-                # to cut below that budget.
-                cut = max(200, size - max_chars)
-                target = max(1200, before - cut)
-                target = min(before, target)
-                trimmed, info = budget_module.trim_history_block(
-                    view[block], target, stage="context_fragment")
-                action = ("history rows reduced, then dropped from the tail "
-                          f"({info.get('dropped_pairs', 0)} pair(s) "
-                          "omitted)")
-            elif block == "harness_capability":
-                trimmed, info = budget_module.trim_evidence_block(
-                    view[block], max(200, before - (size - max_chars)),
-                    kind="capability")
-                action = "capability detail compacted; statuses kept"
-            elif block == "retrieval_evidence":
-                trimmed, info = budget_module.trim_evidence_block(
-                    view[block], max(200, before - (size - max_chars)),
-                    kind="retrieval_evidence")
-                action = "retrieval hits reduced from the tail"
-            elif block in ("cost_evidence", "implementation_r_evidence",
-                           "g_candidate_evidence"):
-                trimmed, info = budget_module.trim_evidence_block(
-                    view[block], max(200, before - (size - max_chars)),
-                    kind=block)
-                action = ("evidence reduced to its own selection; the full "
-                          "population stays in the stored context")
-            else:
-                trimmed = {
-                    "omitted_for_size": True,
-                    "detail_ref": "the stored prediction context",
-                    "note": ("this optional block was dropped to keep the "
-                             "request fragment within its size bound; the "
-                             "full value is in the stored context"),
-                }
-                action = "optional block replaced by a reference"
-            view[block] = trimmed
-            after = budget_module._size(trimmed)
-            omissions.append({
-                "block": block,
-                "reason": (f"request fragment exceeded {max_chars} "
-                           "characters (an ESTIMATE from the deployment's "
-                           "token budget, not a token count)"),
-                "action": action,
-                "chars_removed": max(0, before - after),
-            })
-            size = len(json.dumps(view, ensure_ascii=False, default=str))
-    protected = {key: budget_module._size(view[key])
-                 for key in _PROTECTED_VIEW_BLOCKS if key in view}
-    view["request_size"] = {
-        "chars": size,
-        "estimator": ("characters (not tokens; a token count needs the "
-                      "endpoint's own tokenizer). This is the CONTEXT "
-                      "fragment only; the whole request (system prompt + "
-                      "candidate + body) is measured on the built request's "
-                      "own `request_size`"),
-        "scope": "prediction_context fragment",
-        "bound_chars": max_chars,
-        "budget": budget_basis,
-        "within_bound": size <= max_chars,
-        "n_blocks_trimmed": len(omissions),
-        "protected_chars": protected,
-        "block_budgets": copy.deepcopy(view.get("budget_limits") or {}),
-    }
-    if omissions:
-        view["omissions"] = omissions
-    if size > max_chars:
-        view["request_size"]["over_budget"] = {
-            "excess_chars": size - max_chars,
-            "protected_chars": protected,
-            "note": ("the context fragment is over its own bound even after "
-                     "the non-core blocks were reduced; the protected "
-                     "current-task blocks were NOT truncated. The "
-                     "whole-request budget check reports whether the request "
-                     "can be sent"),
-        }
-    return view
 
 
 def _compact_capability(capability: Dict[str, Any]) -> Dict[str, Any]:

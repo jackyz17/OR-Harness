@@ -1618,42 +1618,27 @@ class TestProviderViewIsDedupedAndBounded(ContextCase):
         # The objective is not repeated anywhere else, so it must survive.
         self.assertIn("objective", payload)
 
-    def test_the_request_reports_its_own_size(self):
-        ctx = self.h.build_prediction_context(_task("t1"), "ep1")
-        size = ctx.provider_view()["request_size"]
-        self.assertGreater(size["chars"], 0)
-        self.assertIn("not tokens", size["estimator"])
-        self.assertTrue(size["within_bound"])
+    def test_context_projection_has_no_independent_budget(self):
+        ctx=self.h.build_prediction_context(_task('t1'),'ep1')
+        view=ctx.provider_view()
+        self.assertNotIn('request_size',view)
+        self.assertNotIn('budget_limits',view)
+        self.assertIn('joint_problem',view)
 
-    def test_an_oversized_request_is_trimmed_and_says_what_it_dropped(self):
-        import os
-        task = {"task_id": "t1", "family": "f",
-                "text": "x" * 4000, "objective": "minimise cost"}
-        ctx = self.h.build_prediction_context(task, "ep1")
-        # r12: the input budget is DEPLOYMENT-CONFIGURED (tokens x an
-        # explicitly labeled chars-per-token estimate), not a hardcoded
-        # character constant. A tiny budget forces the trim.
-        prior = os.environ.get("OR_HARNESS_INPUT_BUDGET_TOKENS")
-        os.environ["OR_HARNESS_INPUT_BUDGET_TOKENS"] = "600"
-        try:
-            view = ctx.provider_view()
-        finally:
-            if prior is None:
-                os.environ.pop("OR_HARNESS_INPUT_BUDGET_TOKENS", None)
-            else:
-                os.environ["OR_HARNESS_INPUT_BUDGET_TOKENS"] = prior
-        self.assertIn("omissions", view)
-        blocks = {o["block"] for o in view["omissions"]}
-        self.assertTrue(blocks,
-                        "an oversized request must name what was dropped")
-        # The problem statement and the calibration are never trimmed.
-        self.assertIn("joint_problem", view)
-        self.assertNotIn("joint_problem", blocks)
-        self.assertNotIn("strategy_outcome_calibration", blocks)
-        # The budget reports its own derivation, never a bare constant.
-        budget = view["request_size"]["budget"]
-        self.assertEqual(budget["budget_tokens"], 600)
-        self.assertIn("ESTIMATE", budget["estimator"])
+    def test_only_complete_request_refuses_oversized_protected_input(self):
+        from unittest.mock import patch
+        from or_harness.world_model.contracts import CandidateRef
+        from or_harness.world_model.strategy_prediction import build_strategy_outcome_request
+        task={'task_id':'t1','family':'f','text':'x'*4000,'objective':'minimise cost'}
+        ctx=self.h.build_prediction_context(task,'ep1')
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':'600'}):
+            view=ctx.provider_view()
+            request=build_strategy_outcome_request(ctx,CandidateRef(action_type='execute_strategy',task_id='t1'))
+        self.assertNotIn('request_size',view)
+        self.assertNotIn('omissions',view)
+        self.assertEqual(request['prediction_context']['joint_problem'],view['joint_problem'])
+        self.assertFalse(request['request_size']['sendable'])
+        self.assertEqual(request['request_size']['budget']['tokens'],600)
 
     def test_compaction_keeps_each_capability_status(self):
         ctx = self.h.build_prediction_context(_task("t1"), "ep1")

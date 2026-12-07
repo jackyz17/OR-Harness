@@ -1,6 +1,7 @@
 """Interface rates use observed windows; scripted forecasts test delivery only."""
 import copy
 import json
+import os
 import time
 import unittest
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from or_harness.world_model.history_retrieval import (
 )
 from or_harness.world_model.r_signal import technical_r_statistics
 from or_harness.world_model.request_budget import (
-    _gcr_evidence_summary, measure_request, trim_evidence_block,
+    enforce_full_request_budget, measure_request, trim_evidence_block,
 )
 from or_harness.world_model.strategy_prediction import STRATEGY_OUTCOME_SYSTEM_PROMPT
 
@@ -115,7 +116,7 @@ class TestInterfaceObservedStatistics(unittest.TestCase):
             'observation_rule_version': R_FORMAL_OBSERVATION_VERSION, 'occurrence_rate': 0}}
         self.assertFalse(global_r_statistics({'technical_r': stats})['solver_interface_base_rates'])
 
-    def test_trim_and_repeated_extreme_summary_keep_canonical_fields(self):
+    def test_trim_and_full_request_refusal_keep_canonical_fields(self):
         stats = technical_r_statistics({}, [sample('highspy', None, 'a', 'a')])
         history = {'global': {'r': global_r_statistics({'technical_r': stats})}}
         block = select_r_history_evidence(history, context=SimpleNamespace(),
@@ -125,8 +126,11 @@ class TestInterfaceObservedStatistics(unittest.TestCase):
         trimmed, _ = trim_evidence_block(block, 100, kind='implementation_r_evidence')
         self.assertEqual(block, frozen)
         self.assertEqual(trimmed['solver_interface_base_rate'], block['solver_interface_base_rate'])
-        summary = _gcr_evidence_summary('implementation_r_evidence', trimmed)
-        summary = _gcr_evidence_summary('implementation_r_evidence', summary)
+        request = {'prediction_context': {'implementation_r_evidence': trimmed}}
+        with patch.dict(os.environ, {'OR_HARNESS_INPUT_BUDGET_TOKENS': '100'}):
+            size = enforce_full_request_budget(request, '')
+        self.assertFalse(size['sendable'])
+        summary = request['prediction_context']['implementation_r_evidence']
         for key in ('global_event_base_rates', 'global_prediction_performance', 'solver_interface_base_rate'):
             self.assertIn(key, summary)
         self.assertEqual(summary['solver_interface_base_rate'], block['solver_interface_base_rate'])
@@ -219,21 +223,25 @@ class TestInterfaceProviderDelivery(GCase):
         self.implement_local('highspy', 'past', defect=True)
         self.close_g('past')
         _, baseline = self.request_for('highspy', 'baseline')
-        tokens = measure_request(self.provider.requests[-1], STRATEGY_OUTCOME_SYSTEM_PROMPT)['tokens'] + 500
-        # Force the existing last-resort summary in the real request builder.
-        # The budget counts the actual request; only synthetic case bodies
-        # and notes are large. No production limits or trim order change.
+        tokens = measure_request(self.provider.requests[-1], STRATEGY_OUTCOME_SYSTEM_PROMPT)['tokens'] + 5000
+        # Only synthetic case bodies are large. The unified budget must remove
+        # rows without replacing global observed facts by an extreme summary.
         original = select_r_history_evidence
         def bulky(*args, **kwargs):
             block = original(*args, **kwargs)
-            block['unneeded_diagnostic'] = 'large optional detail ' * 5000
+            block['cases'] = [{'execution_id': 'fixture-' + str(i),
+                'solver_interface': 'highs', 'events': {'implementation_failure': {'label': 1}},
+                'work': {'steps': ['synthetic work detail ' * 250]}} for i in range(10)]
+            block['selection'].update(n_pool=10, n_condition_relevant=10)
             return block
         with patch('or_harness.world_model.history_retrieval.select_r_history_evidence', side_effect=bulky), \
              patch('or_harness.world_model.request_budget.input_token_budget', return_value={
                  'tokens': tokens, 'declared_tokens': tokens, 'reserved_output_tokens': 0,
                  'char_bound': tokens * 3, 'chars_per_token': 3, 'source': 'test'}):
             prediction, evidence = self.request_for('highspy', 'tight')
-        self.assertTrue(evidence['omitted_for_size'])
+        self.assertNotIn('omitted_for_size', evidence)
+        self.assertGreater(len(evidence['cases']), 0)
+        self.assertLess(len(evidence['cases']), 10)
         self.assertEqual(evidence['solver_interface_base_rate'], baseline['solver_interface_base_rate'])
         self.assertEqual(evidence['solver_interface_base_rate']['occurred'], 1)
         self.assertEqual(evidence['solver_interface_base_rate']['support'], 'insufficient_evidence')

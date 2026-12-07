@@ -206,5 +206,5 @@ class TestSolvingRecall(RecallCase):
                       "prediction_execution_pairs", "strategy_outcome_calibration", "hplus_feedback", "retrieval_evidence"):
             self.assertEqual(before["prediction_context"].get(field), after["prediction_context"].get(field), field)
         self.assertTrue(contexts[0].history_retrieval["pool"])
-        self.assertEqual(before["request_size"]["joint_material"]["gcr_ceiling_chars"], 100000)
-        self.assertEqual(after["request_size"]["joint_material"]["gcr_ceiling_chars"], 100000)
+        self.assertEqual(before["request_size"]["joint_material"]["gcr_soft_reference_chars"], 100000)
+        self.assertEqual(after["request_size"]["joint_material"]["gcr_soft_reference_chars"], 100000)

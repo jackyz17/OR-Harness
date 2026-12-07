@@ -496,13 +496,10 @@ def compact_feedback_pair(value):
 PROVIDER_FEEDBACK_VERSION = "wm-pairs-provider/1"
 PAIR_MATERIAL_VERSION = "wm-pair-material/1"
 
-#: Default character budgets of the three INDEPENDENT provider-only views.
-#: They are ceilings, not targets: a block is only as large as its material.
-#: The full history stays in the stored block and the evaluation store.
+#: Soft allocation references, used only when the full input exceeds its
+#: token budget. They never cap otherwise fitting material.
 DEFAULT_HISTORY_FEEDBACK_CHARS = 30000
-#: One shared CHARACTER ceiling for up to 10 local cases per signal plus
-#: global statistics. Cases are trimmed by actual size in relevance order;
-#: the whole-request token bound remains the authority.
+#: Shared G/C/R soft reference; structural case limits remain independent.
 DEFAULT_GCR_EVIDENCE_CHARS = 60000
 DEFAULT_NONCORE_CHARS = 20000
 
@@ -1325,164 +1322,38 @@ def _provider_comparison(comparison):
 
 
 def provider_paired_feedback(block, *, budget_chars=None):
-    """Project a selected feedback block into the provider's compact view.
+    """Project selected pairs once, without a local size cutoff.
 
-    The block's own selection (relevance, labels-first ordering, same-task
-    comparisons, counts) is preserved: this only shrinks the DELIVERED rows
-    and, when the provider-only history budget is exceeded, drops the
-    LOWEST-VALUE rows FIRST (the selection already ordered them) and reports
-    exactly what was dropped with a reference that restores it.
+    budget_chars is a backwards-compatible soft reference. Row removal is
+    exclusively a complete-request budget decision; selection counts remain.
     """
     block = block or {}
-    risk_legends = {**(block.get("risk_reason_legend") or {}),
-                    "historical_formal": "historical formal-attempt diagnostic; not a current implementation-window label"}
-    budget = (budget_chars if budget_chars is not None
-              else history_feedback_budget_chars())
-    before_chars = chars(block)
-    source_pairs = [pair for pair in (block.get("pairs") or [])
-                    if isinstance(pair, dict)]
+    if block.get("provider_view_version") == PROVIDER_FEEDBACK_VERSION:
+        return copy.deepcopy(block)
+    source_pairs = [p for p in block.get("pairs") or [] if isinstance(p,dict)]
     projected = [provider_feedback_pair(pair) for pair in source_pairs]
-    comparisons = [_provider_comparison(comparison)
-                   for comparison in (block.get("same_task_comparisons") or [])
-                   if isinstance(comparison, dict)]
-    # Only the risk reason codes actually used are explained, once.
-    used_risk_codes = set()
-    used_selection_codes = set()
-    for row in projected:
-        for event in row.get("risk_actual") or []:
-            if isinstance(event, dict) and event.get("label_basis"):
-                used_risk_codes.add(event["label_basis"])
-        used_selection_codes.update(row.get("selected_reason_codes") or [])
-    base = {key: copy.deepcopy(value) for key, value in block.items()
-            if key not in ("pairs", "same_task_comparisons",
-                           "risk_reason_legend", "observation_facts", "selection_meta")}
-    base["provider_view_version"] = PROVIDER_FEEDBACK_VERSION
-    base["provider_budget_chars"] = budget
-    legend = {code: text for code, text in
-              risk_legends.items()
-              if code in used_risk_codes}
-    if legend:
-        base["risk_reason_legend"] = legend
-    reason_legend = {code: text for code, text in
-                     SELECTION_REASON_LEGEND.items()
-                     if code in used_selection_codes}
-    if reason_legend:
-        base["selection_reason_legend"] = reason_legend
-    available = block.get("n_pairs_available")
-    base_omitted = int(block.get("n_pairs_omitted") or 0)
-    selected = int(block.get("n_pairs_included") or len(projected))
-    displayed = list(projected)
-    reduced = False
-    reduced_fields = []
-
-    def assemble():
-        out = copy.deepcopy(base)
-        out["pairs"] = displayed
-        out["same_task_comparisons"] = comparisons
-        # The legends explain only codes the DISPLAYED rows still carry.
-        used_risk = {event.get("label_basis")
-                     for row in displayed
-                     for event in row.get("risk_actual") or []
-                     if isinstance(event, dict) and event.get("label_basis")}
-        used_selection = {code for row in displayed
-                          for code in row.get("selected_reason_codes") or []}
-        risk_legend = {code: text for code, text in
-                       risk_legends.items()
-                       if code in used_risk}
-        if risk_legend:
-            out["risk_reason_legend"] = risk_legend
-        else:
-            out.pop("risk_reason_legend", None)
-        selection_legend = {code: text for code, text in
-                            SELECTION_REASON_LEGEND.items()
-                            if code in used_selection}
-        if selection_legend:
-            out["selection_reason_legend"] = selection_legend
-        else:
-            out.pop("selection_reason_legend", None)
-        n_dropped = len(projected) - len(displayed)
-        if available is not None:
-            omitted = max(0, int(available) - len(displayed))
-        else:
-            omitted = base_omitted + n_dropped
-        out["n_pairs_included"] = len(displayed)
-        out["n_pairs_omitted"] = omitted
-        out["n_pairs_provider_dropped"] = n_dropped
-        out["n_pairs_selected"] = selected
-        out["provider_compaction"] = {
-            "source": ("the stored selected block; this view is derived and "
-                       "never written back"),
-            "before_chars": before_chars,
-            "after_chars": None,
-            "n_pairs_before": len(projected),
-            "n_pairs_displayed": len(displayed),
-            "n_pairs_dropped_for_size": n_dropped,
-            "rows_reduced": reduced,
-            "fields_reduced": list(reduced_fields),
-            "full_detail": ("every dropped or reduced field is recoverable "
-                            "through the row's `detail_ref` and "
-                            "`orx calibration`"),
-        }
-        if n_dropped:
-            refs = []
-            for row in projected[len(displayed):][:20]:
-                ref = row.get("detail_ref")
-                if ref:
-                    refs.append(ref)
-            out["dropped_pair_refs"] = refs
-            if n_dropped > len(refs):
-                out["dropped_pair_refs_note"] = (
-                    f"{n_dropped - len(refs)} further dropped pair(s) are "
-                    "listed by `orx calibration`")
-            out["omission_note"] = (
-                f"{n_dropped} of {len(projected)} selected pair(s) were "
-                "dropped to stay within the provider-only history budget "
-                f"({budget} characters); the full records remain in the "
-                "stored block, `orx calibration` and the evaluation store")
-        if reduced:
-            out["reduction_note"] = (
-                "free-text/prose fields were replaced by their references to "
-                "fit the provider-only history budget; predictions, "
-                "observations, errors, conventions and eligibility are "
-                "unchanged")
-        # ``after_chars`` includes its own serialized width: solve the tiny
-        # fixed point so the reported size equals the returned block's size.
-        compaction = out["provider_compaction"]
-        compaction.pop("after_chars", None)
-        size_without_field = chars(out)
-        digits = len(str(size_without_field + 15))
-        for _ in range(4):
-            actual = size_without_field + 15 + digits
-            if len(str(actual)) == digits:
-                break
-            digits = len(str(actual))
-        compaction["after_chars"] = size_without_field + 15 + digits
-        return out
-
-    out = assemble()
-    if chars(out) > budget:
-        # Stage 1: reduce optional prose on EVERY row before dropping any row
-        # — a per-row reduction is preferred over deleting whole cases.
-        leaned = [_lean_provider_pair(row) for row in displayed]
-        displayed = [row for row, _dropped in leaned]
-        reduced_fields = sorted({field for _row, dropped in leaned
-                                 for field in dropped})
-        reduced = bool(reduced_fields)
-        out = assemble()
-    while chars(out) > budget and displayed:
-        # Stage 2: drop the LOWEST-VALUE rows first. The selection order is
-        # the value order (labeled cases first, execution errors last, then
-        # relevance and recency), so the tail is the right end to shed.
-        displayed.pop()
-        out = assemble()
-    if chars(out) > budget and out.get("same_task_comparisons"):
-        out["same_task_comparisons"] = []
-        out["n_same_task_comparisons_omitted"] = len(comparisons)
-        out["same_task_comparisons_note"] = (
-            "side-by-side comparisons were omitted to fit the provider-only "
-            "history budget; the pair rows and `orx calibration` retain the "
-            "facts")
-        out["provider_compaction"]["after_chars"] = chars(out)
+    out = {k:copy.deepcopy(v) for k,v in block.items() if k not in
+           ("pairs","same_task_comparisons","observation_facts","selection_meta",
+            "risk_reason_legend","selection_reason_legend")}
+    out.update(provider_view_version=PROVIDER_FEEDBACK_VERSION,pairs=projected,
+        same_task_comparisons=[_provider_comparison(c) for c in block.get("same_task_comparisons") or [] if isinstance(c,dict)],
+        n_pairs_selected=len(source_pairs),n_pairs_included=len(projected),n_pairs_provider_dropped=0)
+    available=out.get("n_pairs_available")
+    if available is not None:
+        out["n_pairs_omitted"]=max(0,int(available)-len(projected))
+    risk_legends={**(block.get("risk_reason_legend") or {}),
+        "historical_formal":"historical formal-attempt diagnostic; not a current implementation-window label"}
+    risk={e.get("label_basis") for row in projected for e in row.get("risk_actual") or [] if isinstance(e,dict)}
+    selection={code for row in projected for code in row.get("selected_reason_codes") or []}
+    out["risk_reason_legend"]={k:v for k,v in risk_legends.items() if k in risk}
+    out["selection_reason_legend"]={k:v for k,v in SELECTION_REASON_LEGEND.items() if k in selection}
+    out["provider_compaction"]={"before_chars":chars(block),"after_chars":None,
+        "n_pairs_before":len(source_pairs),"n_pairs_displayed":len(projected),
+        "n_pairs_dropped_for_size":0,"rows_reduced":False,"fields_reduced":[],
+        "projection_only":True}
+    # Fixed point includes the diagnostic field itself, without trimming data.
+    for _ in range(5):
+        out["provider_compaction"]["after_chars"]=chars(out)
     return out
 
 

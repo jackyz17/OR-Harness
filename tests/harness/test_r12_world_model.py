@@ -270,7 +270,7 @@ class TestContextBudgetIsConfigured(unittest.TestCase):
             else:
                 os.environ["OR_HARNESS_INPUT_BUDGET_TOKENS"] = prior
         self.assertEqual(basis["budget_tokens"], 32000)
-        self.assertLess(chars, 32000 * 4)  # output room reserved
+        self.assertEqual(chars, 32000 * 4)  # output room is independent
         self.assertIn("ESTIMATE", basis["estimator"])
         self.assertIn("tokenizer", basis["estimator"])
 

@@ -9,7 +9,7 @@ from or_harness.strategy.evidence_views import short_rule
 from or_harness.world_model.context import RetrievalView, _project_retrieval_for_provider
 from or_harness.world_model.contracts import ActionSpec, R_EVENT_DEFINITIONS
 from or_harness.world_model.request_budget import (
-    _fit_blocks, _size, apply_provider_block_budgets, enforce_full_request_budget,
+    _size, apply_provider_block_budgets, enforce_full_request_budget,
     trim_evidence_block,
 )
 from or_harness.world_model.strategy_prediction import STRATEGY_OUTCOME_SYSTEM_PROMPT
@@ -68,70 +68,43 @@ def strategy_view(entry=None, layer='strategic_knowledge'):
 
 
 class TestProgressiveGCRBudget(unittest.TestCase):
-    def fit(self, blocks, budget=60000):
-        with patch.dict('os.environ', {'OR_HARNESS_GCR_EVIDENCE_CHARS': str(budget)}):
-            apply_provider_block_budgets(blocks)
-        return blocks['budget_limits']['gcr_evidence']
+    def test_fitting_input_keeps_all_cases_despite_small_character_reference(self):
+        blocks=budget_fixture()._gcr_blocks(padding=150)
+        original=copy.deepcopy(blocks)
+        request={"prediction_context":blocks,"candidate":{"strategy_id":"S01"}}
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':'100000','OR_HARNESS_GCR_EVIDENCE_CHARS':'1'}):
+            size=enforce_full_request_budget(request,STRATEGY_OUTCOME_SYSTEM_PROMPT)
+        self.assertTrue(size['sendable'])
+        self.assertEqual(size['n_trim_stages'],0)
+        for key in original:self.assertEqual(blocks[key]['cases'],original[key]['cases'])
 
-    def assert_retained(self, before, after):
-        validator = budget_fixture()
-        for key, block in before.items():
-            if len(block['cases']) == len(after[key]['cases']):
-                self.assertEqual(block, after[key])
-            else:
-                validator._assert_coverage_and_globals(block, after[key], key)
-                self.assertEqual(after[key]['cases'], block['cases'][:len(after[key]['cases'])])
+    def test_slight_overflow_removes_one_atomic_case_and_keeps_prefixes(self):
+        from or_harness.world_model.request_budget import measure_request
+        blocks=budget_fixture()._gcr_blocks(padding=150);original=copy.deepcopy(blocks)
+        request={"prediction_context":blocks,"candidate":{"strategy_id":"S01"}}
+        total=measure_request(request,STRATEGY_OUTCOME_SYSTEM_PROMPT)['tokens']
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':str(total-100)}):
+            size=enforce_full_request_budget(request,STRATEGY_OUTCOME_SYSTEM_PROMPT)
+        self.assertTrue(size['sendable']);self.assertEqual(size['n_trim_stages'],1)
+        self.assertEqual(sum(len(original[k]['cases'])-len(blocks[k]['cases'])for k in original),1)
+        for k in original:self.assertEqual(blocks[k]['cases'],original[k]['cases'][:len(blocks[k]['cases'])])
 
-    def test_fitting_input_stays_byte_identical(self):
-        blocks = budget_fixture()._gcr_blocks(padding=50)
-        before = copy.deepcopy(blocks)
-        report = self.fit(blocks)
-        self.assertEqual({key: blocks[key] for key in before}, before)
-        self.assertEqual(report['before_chars'], report['after_chars'])
-        self.assertEqual(report['rounds'], 0)
+    def test_core_overrun_stops_without_emptying_evidence(self):
+        blocks=budget_fixture()._gcr_blocks(count=10);original=copy.deepcopy(blocks)
+        request={"prediction_context":blocks,"candidate":{"strategy_id":"S01"}}
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':'100'}):
+            size=enforce_full_request_budget(request,STRATEGY_OUTCOME_SYSTEM_PROMPT)
+        self.assertFalse(size['sendable']);self.assertEqual(size['over_budget']['reason'],'protected_core_exceeds_input_budget')
+        for k in original:self.assertEqual(blocks[k]['cases'],original[k]['cases'])
 
-    def test_f150_slight_overflow_removes_only_one_whole_tail_case(self):
-        blocks = f150_fixture()
-        before = copy.deepcopy(blocks)
-        report = self.fit(blocks)
-        self.assertEqual(report['before_chars'], 61463)
-        self.assertEqual(report['rounds'], 1)
-        self.assertEqual(len(blocks['g_candidate_evidence']['cases']), 9)
-        self.assertEqual(len(blocks['cost_evidence']['cases']), 10)
-        self.assertEqual(len(blocks['implementation_r_evidence']['cases']), 10)
-        self.assertLessEqual(report['after_chars'], 60000)
-        self.assertEqual(report['after_chars'], sum(_size(blocks[key]) for key in before))
-        self.assert_retained(before, blocks)
-
-    def test_large_uneven_cases_recompute_sizes_and_switch_blocks(self):
-        blocks = budget_fixture()._gcr_blocks(padding=150)
-        blocks['g_candidate_evidence']['cases'][-1]['task_excerpt'] += 'large' * 4000
-        before = copy.deepcopy(blocks)
-        report = self.fit(blocks, 30000)
-        self.assertLessEqual(report['after_chars'], 30000)
-        self.assertGreater(sum(len(before[k]['cases']) > len(blocks[k]['cases']) for k in before), 1)
-        self.assertEqual(report['rounds'], sum(len(before[k]['cases'])-len(blocks[k]['cases']) for k in before))
-        self.assert_retained(before, blocks)
-
-    def test_irreducible_statistics_terminate_and_report_the_gap(self):
-        blocks = budget_fixture()._gcr_blocks(count=10)
-        before = copy.deepcopy(blocks)
-        report = self.fit(blocks, 1)
-        self.assertTrue(report['over_budget'])
-        self.assertEqual(report['rounds'], 30)
-        self.assertTrue(all(not blocks[key]['cases'] for key in before))
-        self.assert_retained(before, blocks)
-        request = {'prediction_context': blocks, 'candidate': {'strategy_id': 'S01'}}
-        with patch.dict('os.environ', {'OR_HARNESS_INPUT_BUDGET_TOKENS': '100'}):
-            self.assertFalse(enforce_full_request_budget(request, STRATEGY_OUTCOME_SYSTEM_PROMPT)['sendable'])
-
-    def test_non_gcr_pool_keeps_existing_ratio_trimming(self):
-        source = {'notes': ['a' * 100, 'b' * 100, 'c' * 100]}
-        actual, expected = copy.deepcopy(source), copy.deepcopy(source)
-        report = _fit_blocks(actual, ('notes',), 250, kind_for=lambda key: 'generic')
-        expected['notes'] = expected['notes'][:1]  # existing 60% list rule
-        self.assertEqual(actual, expected)
-        self.assertEqual(report['rounds'], 1)
+    def test_noncore_reduction_is_one_row_not_a_ratio(self):
+        from or_harness.world_model.request_budget import measure_request
+        request={'prediction_context':{'notes':['a'*1000,'b'*1000,'c'*1000]}}
+        total=measure_request(request,'')['tokens']
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':str(total-10)}):
+            size=enforce_full_request_budget(request,'')
+        self.assertTrue(size['sendable']);self.assertEqual(len(request['prediction_context']['notes']),2)
+        self.assertEqual(size['n_trim_stages'],1)
 
 
 class TestRuleBodyProjection(unittest.TestCase):

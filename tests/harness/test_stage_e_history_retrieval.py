@@ -786,8 +786,7 @@ class TestProviderBudget(unittest.TestCase):
         apply_provider_block_budgets(view)
         for kind, block in original.items():
             self.assertEqual(view[kind], block)
-        self.assertEqual(view['budget_limits']['gcr_evidence']['budget_chars'], 60000)
-        self.assertFalse(view['budget_limits']['gcr_evidence']['trimmed'])
+        self.assertNotIn('budget_limits', view)
 
     def test_entering_trimmer_preserves_ten_when_they_fit(self):
         from or_harness.world_model.request_budget import trim_evidence_block
@@ -812,19 +811,19 @@ class TestProviderBudget(unittest.TestCase):
                 self.assertTrue(info['removed'])
                 self._assert_coverage_and_globals(block, trimmed, kind)
 
-    def test_real_shared_overflow_trims_tail_and_keeps_global_facts(self):
-        from or_harness.world_model.request_budget import apply_provider_block_budgets
-        view = self._gcr_blocks(padding=150)
-        original = copy.deepcopy(view)
-        apply_provider_block_budgets(view)
-        info = view['budget_limits']['gcr_evidence']
-        self.assertTrue(info['trimmed'])
-        self.assertLessEqual(info['after_chars'], 60000)
-        self.assertTrue(any(len(view[k]['cases']) < 10 for k in original))
-        for kind, block in original.items():
-            if 'budget_trim' in view[kind]:
-                self._assert_coverage_and_globals(block, view[kind], kind)
-            self.assertEqual(view[kind]['cases'], block['cases'][:len(view[kind]['cases'])])
+    def test_full_request_overflow_trims_tail_and_keeps_global_facts(self):
+        from unittest.mock import patch
+        from or_harness.world_model.request_budget import enforce_full_request_budget,measure_request
+        view=self._gcr_blocks(padding=150);original=copy.deepcopy(view)
+        request={'prediction_context':view}
+        total=measure_request(request,'')['tokens']
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':str(total-100)}):
+            size=enforce_full_request_budget(request,'')
+        self.assertTrue(size['sendable']);self.assertEqual(size['n_trim_stages'],1)
+        self.assertTrue(any(len(view[k]['cases'])<10 for k in original))
+        for kind,block in original.items():
+            self._assert_coverage_and_globals(block,view[kind],kind)
+
 
     def test_80k_full_request_still_trims_evidence_and_protects_core(self):
         from unittest.mock import patch
@@ -848,7 +847,7 @@ class TestProviderBudget(unittest.TestCase):
         self.assertTrue(size['sendable'])
         self.assertLessEqual(size['tokens'], size['bound_tokens'])
         self.assertLessEqual(size['bound_tokens'], 80000)
-        self.assertTrue(any(t['stage'].startswith('gcr_evidence:') for t in size['trimming']))
+        self.assertTrue(any(t['stage'] == 'full_request' and t['block'] in blocks for t in size['trimming']))
         self.assertEqual({k: v for k, v in request.items() if k != 'prediction_context'}, core)
         self.assertEqual(request['prediction_context']['joint_problem'], task)
         self.assertEqual(request['prediction_context']['execution_constraints'], constraints)
@@ -886,15 +885,19 @@ class TestProviderBudget(unittest.TestCase):
                          ["tool_calls"]["p90"], 8)
         self.assertTrue(info["removed"])
 
-    def test_gcr_summary_keeps_global_and_drops_case_bodies(self):
-        from or_harness.world_model.request_budget import (
-            _gcr_evidence_summary,
-        )
-        summary = _gcr_evidence_summary("cost_evidence", self._c_block(3))
-        self.assertEqual(summary["cases"], [])
-        self.assertEqual(summary["global_cost"]["dimensions"]
-                         ["tool_calls"]["p50"], 3)
-        self.assertTrue(summary["omitted_for_size"])
+    def test_irreducible_global_facts_fail_explicitly_without_erasure(self):
+        from unittest.mock import patch
+        from or_harness.world_model.request_budget import enforce_full_request_budget
+        block=self._c_block(3)
+        block['global_cost']['large_observed_distribution']={str(i):i for i in range(2000)}
+        expected=copy.deepcopy(block['global_cost'])
+        request={'prediction_context':{'cost_evidence':block}}
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':'1000'}):
+            size=enforce_full_request_budget(request,'')
+        self.assertFalse(size['sendable'])
+        self.assertEqual(size['over_budget']['reason'],'irreducible_material_exceeds_input_budget')
+        self.assertEqual(block['global_cost'],expected)
+        self.assertEqual(size['material_delivery']['shared:cost_evidence']['delivered_count'],0)
 
     def test_refresh_never_claims_evidence_after_empty_trim(self):
         block = self._c_block(2)

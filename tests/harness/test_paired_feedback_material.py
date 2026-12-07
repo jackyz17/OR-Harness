@@ -219,9 +219,14 @@ class TestPublicationMaterial(unittest.TestCase):
         full = provider_paired_feedback({'pairs': [pair], 'n_pairs_included': 1}, budget_chars=100000)
         small = provider_paired_feedback({'pairs': [pair], 'n_pairs_included': 1}, budget_chars=3000)
         self.assertEqual(full['pairs'][0]['method_planned']['steps'], pair['method_planned']['steps'])
-        self.assertEqual(small['pairs'], [])
-        self.assertTrue(small['dropped_pair_refs'])
-        self.assertLessEqual(len(json.dumps(small, ensure_ascii=False)), 3000)
+        self.assertEqual(small['pairs'],full['pairs'])
+        from or_harness.world_model.request_budget import enforce_full_request_budget
+        request={'prediction_context':{'prediction_execution_pairs':small}}
+        with patch.dict('os.environ',{'OR_HARNESS_INPUT_BUDGET_TOKENS':'1000'}):
+            size=enforce_full_request_budget(request,'')
+        self.assertTrue(size['sendable'])
+        self.assertEqual(small['pairs'],[])
+        self.assertEqual(size['material_delivery']['shared:prediction_execution_pairs']['trimmed_count'],1)
 
     def test_final_request_uses_existing_block_and_80k_limits_without_core_clipping(self):
         from tests.harness.test_history_feedback_budget import TestFullRequestBudget
@@ -230,7 +235,8 @@ class TestPublicationMaterial(unittest.TestCase):
         from or_harness.world_model.strategy_prediction import STRATEGY_OUTCOME_SYSTEM_PROMPT
         pairs = [provider_feedback_pair(material_pair(i), for_publication=True) for i in range(4)]
         feedback = provider_paired_feedback({'pairs': pairs, 'n_pairs_included': 4})
-        self.assertLessEqual(chars(feedback), 30000)
+        self.assertEqual(len(feedback['pairs']),4)
+        self.assertEqual(feedback['n_pairs_provider_dropped'],0)
         request = TestFullRequestBudget()._request(0)
         task = copy.deepcopy(request['prediction_context']['joint_problem'])
         request['prediction_context']['prediction_execution_pairs'] = feedback

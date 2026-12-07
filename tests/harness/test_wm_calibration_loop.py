@@ -897,8 +897,6 @@ class TestGReviewReproductions(GCase):
             self.assertEqual(self.close_g(ep)["evaluations"][0]["benefit"]["observed"], label)
 
     def test_condition_selection_precedes_size_trimming_and_keeps_audit(self):
-        from unittest.mock import patch
-        from or_harness.world_model import context as context_module
         for family in ("scheduling", "assignment"):
             self.task["family"] = family
             self.task["task_id"] = family
@@ -908,18 +906,10 @@ class TestGReviewReproductions(GCase):
             self.close_g()
         audit = self.h.calibration_summary()["conditional_g"]
         self.assertEqual(len(audit), 2)
-        original = context_module._bound_request
-        seen = []
-
-        def bounded(view):
-            groups = view["strategy_outcome_calibration"]["conditional_g"]
-            self.assertEqual([g["conditions"]["family"] for g in groups], ["assignment"])
-            seen.append(True)
-            return original(view)
-
-        with patch.object(context_module, "_bound_request", side_effect=bounded):
-            view = self.next_feedback()
-        self.assertTrue(seen)
+        view = self.next_feedback()
+        groups=view["strategy_outcome_calibration"]["conditional_g"]
+        self.assertEqual([g["conditions"]["family"] for g in groups],["assignment"])
+        self.assertNotIn("request_size",view)  # projection precedes full-request budgeting
         selected = view["strategy_outcome_calibration"]
         self.assertEqual(selected["conditional_g_selection"]["n_available"], 2)
         self.assertIn("tc", selected["conditional_g"][0]["applicability"]["unknown_fields"])

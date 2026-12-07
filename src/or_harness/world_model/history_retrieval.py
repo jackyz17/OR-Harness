@@ -74,7 +74,7 @@ HISTORY_RETRIEVAL_VERSION = "wm-history/1"
 DEFAULT_MAX_LOCAL_CASES = 10
 #: The embedding candidate pool the signals rerank over. The recall is
 #: deliberately wider than the final 10 so the per-signal rerank has room.
-DEFAULT_POOL_SIZE = 30
+DEFAULT_POOL_SIZE = 60
 #: How many attempts of the SAME task may enter the pool. A failure/repair
 #: chain is real evidence; a task repeated ten times is one task, not ten.
 DEFAULT_MAX_TASK_ATTEMPTS = 2
@@ -2205,6 +2205,58 @@ def refresh_r_history_coverage(block: Dict[str, Any]) -> Dict[str, Any]:
     return block
 
 
+_R_AUDIT_FIELDS = frozenset((
+    "selection_action_id", "prediction_id", "start", "end",
+    "occurred_at", "started_at", "ended_at", "checked_at", "created_at", "stopped_at",
+    "event_id", "retry_action_id", "host_interrupt_action_ids", "source_action_ids",
+    "detail_refs",
+))
+
+
+def _r_predictive_facts(value):
+    """Send-time projection only; unknown/different facts remain different."""
+    if isinstance(value, list):
+        return [_r_predictive_facts(v) for v in value]
+    if not isinstance(value, dict):
+        return copy.deepcopy(value)
+    return {k: _r_predictive_facts(v) for k, v in value.items()
+            if k not in _R_AUDIT_FIELDS}
+
+
+def _r_case_defaults(block):
+    """Factor only explicitly equal, present observation constants."""
+    cases = block.get("cases") or []
+    if len(cases) < 2:
+        return
+    defaults = {}
+    for path in (("observation_scope",), ("execution_policy",),
+                 ("implementation_evidence", "observation_rule_version"),
+                 ("implementation_evidence", "scope"),
+                 ("formal_technical_outcome", "observation_rule_version")):
+        nodes = []
+        for case in cases:
+            node = case
+            for key in path[:-1]:
+                node = node.get(key) if isinstance(node, dict) else None
+            if not isinstance(node, dict) or path[-1] not in node:
+                break
+            nodes.append(node)
+        if len(nodes) != len(cases):
+            continue
+        encoded = json.dumps(nodes[0][path[-1]], sort_keys=True)
+        if any(json.dumps(n[path[-1]], sort_keys=True) != encoded for n in nodes[1:]):
+            continue
+        target = defaults
+        for key in path[:-1]:
+            target = target.setdefault(key, {})
+        target[path[-1]] = copy.deepcopy(nodes[0][path[-1]])
+        for node in nodes:
+            node.pop(path[-1])
+    if defaults:
+        block["case_defaults"] = defaults
+        block["case_defaults_scope"] = "apply only to omitted case fields; explicit case values take precedence"
+
+
 def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
             relevance: str) -> Dict[str, Any]:
     evaluation = row.get("evaluation") or {}
@@ -2257,14 +2309,14 @@ def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         method, source = planned, "planned"
     else:
         method, source = (actual, "performed") if _method_view(actual)["name"] else (planned, "planned")
-    work = {"name": " ".join(_method_view(method)["name"].split())[:120],
-            "steps": _case_steps(method), "source": source}
+    work = {"name": _method_view(method)["name"],
+            "steps": _method_view(method)["steps"], "source": source}
     if work["name"] or work["steps"]:
         case["work"] = work
     if row.get("failure_classes"):
         case["failure_classes"] = list(row["failure_classes"])[:3]
     if row.get("implementation_evidence"):
-        case["implementation_evidence"] = copy.deepcopy(row["implementation_evidence"])
+        case["implementation_evidence"] = _r_predictive_facts(row["implementation_evidence"])
     if row.get("formal_technical_outcome"):
         case["formal_technical_outcome"] = copy.deepcopy(row["formal_technical_outcome"])
     if row.get("has_reusable_script"):
@@ -2288,6 +2340,28 @@ def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         case["window_first_execution_id"] = evaluation.get("first_execution_id")
         case["observation_scope"] = "selected_candidate_implementation_window"
         case["covers_execution_ids"] = list(evaluation.get("covers_execution_ids") or [])
+    # Preserve unequal/partial observation facts, including timeout budgets;
+    # only identical label/basis fields inherit the existing event entry.
+    evidence = case.get("implementation_evidence") or {}
+    for node, event, fields in (
+            (evidence, "implementation_failure", ("label",)),
+            (evidence.get("timeout") or {}, "timeout", ("label", "basis"))):
+        inherited = False
+        for field in fields:
+            if (field in node and field in events[event]
+                    and json.dumps(node[field], sort_keys=True)
+                    == json.dumps(events[event][field], sort_keys=True)):
+                node.pop(field)
+                inherited = True
+        if inherited:
+            node["event_ref"] = "events." + event
+    for key in ("bound_execution_id", "discovered_via_execution_id", "window_first_execution_id"):
+        if case.get(key) == case.get("execution_id"):
+            case.pop(key, None)
+    known = {str(case.get("execution_id")), str(case.get("evaluation_id"))}
+    case["source_refs"] = [ref for ref in case.get("source_refs", []) if ref not in known]
+    if not case["source_refs"]:
+        case.pop("source_refs")
     return case
 
 
@@ -2400,6 +2474,10 @@ def select_r_history_evidence(
                  "a joint failure probability."),
     }
     block["missing"].extend(history.get("missing") or [])
+    # These formal per-Execute diagnostics are deliberately NOT the R label.
+    block["formal_technical_outcome_role"] = (
+        "per-Execute diagnostic; distinct from candidate-window risk observations")
+    _r_case_defaults(block)
     return refresh_r_history_coverage(block)
 
 

@@ -301,7 +301,7 @@ class TestProviderFeedbackProjection(unittest.TestCase):
 
 
 class TestHistoryBlockBudgets(unittest.TestCase):
-    """The history view is bounded per row before any case is dropped."""
+    """Projection retains selected rows; only the complete request trims them."""
 
     def _block(self, n):
         return _selection_block([_pair(index, big=True) for index in range(n)])
@@ -322,48 +322,40 @@ class TestHistoryBlockBudgets(unittest.TestCase):
         self.assertEqual(out["n_pairs_included"], 1)
         self.assertEqual(out["pairs"][0]["benefit"]["observed"], 1.0)
 
-    def test_twelve_pairs_stay_within_the_history_budget(self):
-        from or_harness.strategy.evidence_views import (
-            history_feedback_budget_chars, provider_paired_feedback,
-        )
+    def test_twelve_pairs_survive_explicit_and_default_soft_references(self):
+        from or_harness.strategy.evidence_views import provider_paired_feedback
         out = provider_paired_feedback(
             _selection_block([_pair(index) for index in range(12)]),
             budget_chars=40000)
         self.assertEqual(len(out["pairs"]), 12)
         self.assertEqual(out["n_pairs_included"], 12)
-        self.assertLessEqual(len(json.dumps(out, ensure_ascii=False)),
-                             40000)
-        # The same 12 pairs under the DEFAULT budget stay bounded and keep
-        # the counts consistent even when some rows do not fit.
+        self.assertEqual(out["n_pairs_provider_dropped"], 0)
+        # Local references do not remove selected rows before final accounting.
         default = provider_paired_feedback(
             _selection_block([_pair(index) for index in range(12)]))
-        self.assertLessEqual(len(json.dumps(default, ensure_ascii=False)),
-                             history_feedback_budget_chars())
+        self.assertEqual(len(default["pairs"]),12)
+        self.assertEqual(default["n_pairs_provider_dropped"],0)
         self.assertEqual(default["n_pairs_included"],
                          len(default["pairs"]))
 
-    def test_twelve_rich_pairs_reduce_rows_before_dropping(self):
+    def test_twelve_rich_pairs_keep_their_projected_fields(self):
         from or_harness.strategy.evidence_views import provider_paired_feedback
         out = provider_paired_feedback(self._block(12))
-        self.assertLessEqual(len(out["pairs"]), 12)
+        self.assertEqual(len(out["pairs"]), 12)
         self.assertEqual(out["n_pairs_included"], len(out["pairs"]))
         self.assertEqual(
             out["n_pairs_provider_dropped"], 12 - len(out["pairs"]))
-        self.assertTrue(out["provider_compaction"]["rows_reduced"])
+        self.assertFalse(out["provider_compaction"]["rows_reduced"])
 
-    def test_many_pairs_reduce_rows_then_drop_cases_with_references(self):
+    def test_local_reference_never_drops_selected_pairs(self):
         from or_harness.strategy.evidence_views import provider_paired_feedback
-        block = self._block(40)
-        out = provider_paired_feedback(block, budget_chars=8000)
-        self.assertLess(len(out["pairs"]), 40)
-        self.assertGreater(len(out["pairs"]), 0)
-        self.assertEqual(out["n_pairs_included"], len(out["pairs"]))
-        self.assertEqual(out["n_pairs_provider_dropped"], 40 - len(out["pairs"]))
-        self.assertEqual(out["n_pairs_omitted"], 40 - len(out["pairs"]))
-        self.assertTrue(out.get("dropped_pair_refs"))
-        for ref in out["dropped_pair_refs"]:
-            self.assertIn("orx inspect --bank evaluations", ref)
-        self.assertIn("omission_note", out)
+        block=self._block(40);out=provider_paired_feedback(block,budget_chars=8000)
+        self.assertEqual(len(out['pairs']),40)
+        self.assertEqual(out['n_pairs_included'],40)
+        self.assertEqual(out['n_pairs_provider_dropped'],0)
+        self.assertGreater(len(json.dumps(out,ensure_ascii=False)),8000)
+        self.assertEqual(provider_paired_feedback(out),out)
+
 
     def test_before_after_is_measured_on_a_fixed_input(self):
         from or_harness.strategy.evidence_views import provider_paired_feedback
@@ -382,10 +374,9 @@ class TestHistoryBlockBudgets(unittest.TestCase):
         # The fixed input keeps every case; prose/audit scaffolding is what
         # was reduced, and the reduction is named.
         self.assertEqual(out["n_pairs_included"], 12)
-        self.assertTrue(compaction["rows_reduced"])
-        self.assertTrue(compaction["fields_reduced"])
-        self.assertGreaterEqual(
-            len(compaction["fields_reduced"]), 5)
+        self.assertTrue(compaction["projection_only"])
+        self.assertFalse(compaction["rows_reduced"])
+        self.assertEqual(compaction["n_pairs_dropped_for_size"],0)
         # The same fixed input gives the same output size (no randomness).
         from or_harness.strategy.evidence_views import chars as view_chars2
         self.assertEqual(
@@ -548,7 +539,7 @@ class TestFullRequestBudget(unittest.TestCase):
         size = self._with_budget(24000, run)
         self.assertTrue(size["sendable"])
         self.assertTrue(size["trimming"])
-        self.assertEqual(size["trimming"][0]["stage"], "history_feedback")
+        self.assertEqual(size["trimming"][0]["stage"], "full_request")
         # The current task and the candidate are BYTE-identical.
         self.assertEqual(request["prediction_context"]["joint_problem"],
                          task_before)
@@ -641,7 +632,7 @@ class TestFullRequestBudget(unittest.TestCase):
             100000,
             lambda: enforce_full_request_budget(
                 request, "prompt", provider=HugeTokenizer()))
-        self.assertEqual(size["token_basis"], "provider_tokenizer")
+        self.assertEqual(size["token_basis"], "provider_string_tokenizer_envelope_estimate")
         self.assertFalse(size["sendable"])
 
 
@@ -716,7 +707,7 @@ class TestEndToEndPriority(M4Case):
         self.assertLessEqual(size["tokens"], size["bound_tokens"])
         if size["trimming"]:
             self.assertEqual(size["trimming"][0]["stage"],
-                             "history_feedback")
+                             "full_request")
 
     def test_over_budget_core_is_refused_not_sent(self):
         task, conv = self._history(1)

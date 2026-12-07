@@ -167,7 +167,7 @@ class TestHplusPredictionSemantics(unittest.TestCase):
                 response.read.return_value = json.dumps({'choices': [{'message': {
                     'content': json.dumps({'capability_gain': gain})}, 'finish_reason': 'stop'}]}).encode()
                 frozen = copy.deepcopy(request)
-                with patch('urllib.request.urlopen', return_value=response) as send:
+                with patch('or_harness.deadline_http.read_url', return_value=response.read.return_value) as send:
                     result = provider.predict(request, timeout_s=2)
                 send.assert_called_once()
                 wire = json.loads(send.call_args.args[0].data)
@@ -249,7 +249,7 @@ class TestHplusPredictionSemantics(unittest.TestCase):
                     "usage": {"prompt_tokens": 10, "completion_tokens": 5},
                 }).encode()
                 frozen = copy.deepcopy(request)
-                with patch("urllib.request.urlopen", return_value=response) as send:
+                with patch("or_harness.deadline_http.read_url", return_value=response.read.return_value) as send:
                     result = provider.predict(request, timeout_s=2)
                 send.assert_called_once()
                 wire = json.loads(send.call_args.args[0].data)
@@ -370,7 +370,7 @@ class TestHplusPredictionSemantics(unittest.TestCase):
                 response.read.return_value = json.dumps({'choices': [{'message': {
                     'content': json.dumps({'capability_gain': gain})}, 'finish_reason': 'stop'}]}).encode()
                 frozen = copy.deepcopy(request)
-                with patch('urllib.request.urlopen', return_value=response) as send:
+                with patch('or_harness.deadline_http.read_url', return_value=response.read.return_value) as send:
                     result = provider.predict(request, timeout_s=2)
                 send.assert_called_once()
                 wire = json.loads(send.call_args.args[0].data)

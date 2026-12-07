@@ -618,9 +618,13 @@ def frozen_rules(harness, job):
     return out
 
 
-def feedback(harness, *, task=None, budget_chars=3500, as_of=None):
-    """Select relevant settled facts before applying the existing input budget."""
-    from or_harness.strategy.evidence_views import chars, atomic
+def feedback(harness, *, task=None, budget_chars=None, as_of=None):
+    """Select up to four relevant settled facts; the full WM request trims.
+
+    budget_chars remains accepted for older callers, without pre-clipping
+    selected rows. Receipt eligibility, ranking and projection are unchanged.
+    """
+    from or_harness.strategy.evidence_views import atomic
     cutoff = time.time() if as_of is None else as_of
     task = task or {}
     family = task.get("family")
@@ -664,9 +668,6 @@ def feedback(harness, *, task=None, budget_chars=3500, as_of=None):
                "deviation_reason": atomic(receipt.get("deviation_reason"), job["receipt_ref"], 160),
                "rule_versions": [{k:u.get(k) for k in ("entry_id","version","operation","substantive")} for u in receipt["rule_updates"][:2]], "receipt_ref": job["receipt_ref"]}
         out["settled_examples"].append(row)
-        if chars(out) + 32 > budget_chars:
-            out["settled_examples"].pop()
-            continue
         if len(out["settled_examples"])>=4:break
     out["n_included"] = len(out["settled_examples"])
     return out

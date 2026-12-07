@@ -1131,20 +1131,9 @@ def _finalize_request_size(request: Dict[str, Any],
                            *, provider: Any = None) -> Dict[str, Any]:
     """Measure the WHOLE request and enforce the deployment's input bound.
 
-    The context's own ``_bound_request`` measures only the ``prediction_context``
-    fragment, so a request could stay "within bound" while the CANDIDATE, the
-    system prompt and the output contract pushed the real total far over.
-    This final check measures system prompt + full JSON body (with the
-    provider's real tokenizer when it exposes one, otherwise an explicitly
-    labelled conservative estimate that counts CJK/JSON-dense text more
-    heavily than ``chars / 4``).
-
-    When over budget it reduces the HISTORY FEEDBACK first (per-row, then
-    per-case), then the G/C/R evidence and the other non-core blocks. The
-    current task, the candidate, the execution constraints and the prediction
-    contract are never truncated: if the protected core alone still exceeds
-    the budget, ``sendable`` is false and the service refuses to send the
-    request instead of issuing an uncontrolled one.
+    The complete messages, template/schema allowance and material share one
+    effective input budget. Context projections do not perform earlier trims.
+    Protected task/candidate/contract content is never silently shortened.
     """
     from or_harness.world_model.request_budget import (
         enforce_full_request_budget,
@@ -1158,7 +1147,7 @@ def _finalize_request_size(request: Dict[str, Any],
     if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION:
         request["request_size"]["wire"].update(response_format="json_schema",
             **schema_diagnostics(joint_response_schema(request)),
-            schema_accounting="HTTP grammar parameter; message-token budget measures only the final system/user messages")
+            schema_accounting="HTTP grammar parameter; separate conservative allowance included in input accounting, not asserted as server prompt usage")
     return request
 
 
@@ -2375,6 +2364,12 @@ class StrategyOutcomeService:
             "request_omissions": copy.deepcopy((request.get("prediction_context") or {}).get("omissions") or []),
             "experimental_features": copy.deepcopy(request.get("experimental_features") or {}),
         })
+        size = info.get("request_size")
+        usage = info.get("call_usage") or {}
+        if isinstance(size, dict) and usage.get("prompt_tokens") is not None:
+            size["observed_prompt_tokens"] = usage["prompt_tokens"]
+            size["observed_minus_measured_tokens"] = usage["prompt_tokens"] - size["tokens"]
+            size["observation_source"] = "provider reported usage; independent of pre-call measurement"
         # The context is already durable before the call. The first save,
         # including every failure path, contains all binding conditions.
         with self.store.transaction() as conn:

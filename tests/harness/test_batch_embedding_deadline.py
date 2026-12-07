@@ -187,20 +187,25 @@ class TestBatchRetrieval(HarnessTestCase):
 
     def test_overrun_while_saving_pending_predictions_leaves_terminal_receipts(self):
         original = self.h.strategy_predictions._save_with_conditions
+        monotonic = time.monotonic
+        elapsed = 0
         delayed = False
         def save(*args, **kwargs):
-            nonlocal delayed
+            nonlocal delayed, elapsed
             result = original(*args, **kwargs)
             if not delayed:
                 delayed = True
-                time.sleep(.25)
+                elapsed += 100
             return result
-        with patch.object(self.h.strategy_predictions, "_save_with_conditions", side_effect=save):
+        with patch.object(time, "monotonic", side_effect=lambda: monotonic() + elapsed), patch.object(
+                self.h.strategy_predictions, "_save_with_conditions", side_effect=save):
             result = self.h.plan_next(task(), "late-pending", candidates=CANDIDATES,
-                limits={"time_budget_s": .35, "wm_reserve_s": .20})
+                limits={"time_budget_s": 10, "wm_reserve_s": 1})
+        self.assertTrue(delayed)
         self.assertEqual(result["failure"]["kind"], "preprocessing_overrun")
         self.assertEqual(result["model_calls_made"], 0)
         self.assertEqual(self.h.world_model.requests, [])
+        self.assertEqual(len(result["candidates"]), len(CANDIDATES))
         for row in result["candidates"]:
             prediction = self.h.get_strategy_outcome_prediction(row["prediction_id"])
             self.assertEqual(prediction.trace.model_info["call_state"], "returned")

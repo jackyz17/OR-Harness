@@ -191,25 +191,41 @@ class HttpChatProvider(WorldModelProvider):
     must be smaller than ``max_output_tokens`` to leave answer space. It
     never replaces the total output limit. Unset or empty values retain
     the legacy wire format. Sending these fields requests a limit; it does
-    not establish that the endpoint enforced it."""
+    not establish that the endpoint enforced it.
+
+    ``OR_WM_TOKENIZER_PATH`` optionally loads a deployment-matched local
+    Hugging Face tokenizer (transformers required; no download or custom
+    code). Without one, request budgets use a labelled conservative estimate.
+    """
 
     name = "http-chat"
 
     def __init__(self, base_url: str, model: str, api_key: str, *,
                  timeout_s: float = 300.0, max_output_tokens: int = 8192,
-                 temperature: float = 0.2):
+                 temperature: float = 0.2, tokenizer: Any = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.timeout_s = float(timeout_s)
         self.max_output_tokens = int(max_output_tokens)
         self.temperature = float(temperature)
+        self.tokenizer = tokenizer
+        import os
+        tokenizer_path = os.environ.get("OR_WM_TOKENIZER_PATH", "").strip()
+        if self.tokenizer is None and tokenizer_path:
+            try:
+                from transformers import AutoTokenizer
+                self.tokenizer = AutoTokenizer.from_pretrained(
+                    tokenizer_path, local_files_only=True, trust_remote_code=False)
+            except Exception as exc:
+                raise ValueError(
+                    "OR_WM_TOKENIZER_PATH could not load a local tokenizer; "
+                    "no download was attempted") from exc
         # Whether the JSON-mode hint is sent. Read ONCE at construction so
         # the body built for a call cannot disagree with what ``describe()``
         # reports about that same call.
         self.send_response_format = not _truthy_env(
             "OR_WM_NO_RESPONSE_FORMAT")
-        import os
         raw_format = os.environ.get("OR_WM_RESPONSE_FORMAT", "").strip().lower()
         if raw_format and raw_format not in ("json_object", "json_schema"):
             raise ValueError("OR_WM_RESPONSE_FORMAT must be json_object or json_schema")
@@ -266,6 +282,93 @@ class HttpChatProvider(WorldModelProvider):
             raise ValueError("joint keyed response wire format is not enabled for this provider/request")
         return prepare_keyed_request(request) if active else request
 
+    def _chat_body(self, request: Dict[str, Any], prompt: Optional[str] = None):
+        from or_harness.world_model.strategy_prediction import system_prompt_for_request
+        prompt = system_prompt_for_request(request) if prompt is None else prompt
+        from or_harness.world_model.joint_schema import (
+            JOINT_KEYED_WIRE_VERSION, joint_response_schema, schema_diagnostics,
+        )
+        schema = joint_response_schema(request) if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION else None
+        response_format = ({"type": "json_schema", "json_schema": {
+            "name": "joint_strategy_prediction", "strict": True, "schema": schema}}
+            if schema is not None else {"type": "json_object"})
+        format_diagnostics = {"response_format": response_format["type"] if self.send_response_format else "omitted",
+                              "schema_used": schema is not None}
+        if schema is not None:
+            format_diagnostics.update(schema_diagnostics(schema), response_wire_format=JOINT_KEYED_WIRE_VERSION,
+                schema_enforcement="unverified",
+                schema_accounting="HTTP grammar parameter; separately reserved in the input budget, not a server prompt-token claim")
+        body = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": json.dumps(
+                    request, ensure_ascii=False, default=str)},
+            ],
+            # JSON mode is ON by default and OMITTED (never null) when the
+            # deployment disables it: an endpoint that rejects the field
+            # must not receive ``"response_format": null`` in its place.
+            **({"response_format": response_format}
+               if self.send_response_format else {}),
+            "max_tokens": self.max_output_tokens,
+            "temperature": self.temperature,
+        }
+        if not self.enable_thinking:
+            # Ask the endpoint NOT to reason before answering. vLLM serving
+            # Qwen3 reads the flag from ``chat_template_kwargs``: a
+            # top-level ``enable_thinking`` is a no-op there, so the model
+            # still emits reasoning tokens, and on a large strategy-outcome
+            # prompt (~8.5k) they consume the whole ``max_tokens`` — the
+            # reply ends with ``finish_reason="length"`` and
+            # ``content=null``, which every prediction reads as "model
+            # returned no content". Send BOTH keys: the
+            # ``chat_template_kwargs`` form for vLLM(Qwen3), and the
+            # top-level form which other endpoints read. With the switch on
+            # and NO finite budget, preserve the legacy endpoint-default path.
+            body["enable_thinking"] = False
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        if self.thinking_token_budget is not None:
+            body["chat_template_kwargs"] = {"enable_thinking": True}
+            body["thinking_token_budget"] = self.thinking_token_budget
+        return body, format_diagnostics
+
+    def budget_payload(self, request: Dict[str, Any], system_prompt: str = ""):
+        """The same credential-free HTTP body used by predict()."""
+        return self._chat_body(self.prepare_request(request), system_prompt)[0]
+
+    def count_tokens(self, text):
+        return (len(self.tokenizer.encode(text, add_special_tokens=False))
+                if self.tokenizer is not None else None)
+
+    def count_request_tokens(self, payload: Dict[str, Any]):
+        """Local deployment-supplied chat template; never a server usage claim."""
+        if self.tokenizer is None:
+            return None
+        kwargs = payload.get("chat_template_kwargs") or {}
+        tokens = self.tokenizer.apply_chat_template(
+            payload["messages"], tokenize=True, add_generation_prompt=True, **kwargs)
+        if hasattr(tokens, "tolist"):
+            tokens = tokens.tolist()
+        if isinstance(tokens, dict):
+            tokens = tokens["input_ids"]
+        if tokens and isinstance(tokens[0], list):
+            tokens = tokens[0]
+        schema = (payload.get("response_format") or {}).get("json_schema")
+        allowance = (len(self.tokenizer.encode(
+            json.dumps(schema, ensure_ascii=False), add_special_tokens=False))
+            if schema else 0)
+        return {
+            "tokens": len(tokens) + allowance,
+            "basis": "configured_chat_template" + ("+schema_allowance" if schema else ""),
+            "tokenizer_name": getattr(self.tokenizer, "name_or_path", None),
+            "message_template_tokens": len(tokens),
+            "schema_allowance_tokens": allowance,
+            "is_estimate": bool(schema),
+            "server_usage_verified": False,
+            "estimator": ("deployment-supplied model chat template; grammar schema "
+                          "reserved separately, not asserted as server prompt usage"),
+        }
+
     def predict(self, request: Dict[str, Any],
                 timeout_s: Optional[float] = None, *,
                 deadline: Optional[float] = None) -> Dict[str, Any]:
@@ -310,53 +413,9 @@ class HttpChatProvider(WorldModelProvider):
         protocol = request.get("prediction_protocol")
         if protocol not in (STRATEGY_OUTCOME_PROTOCOL_VERSION, JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION):
             raise ValueError("unsupported prediction protocol: expected wm-so/1 or wm-so-joint/1")
-        prompt = system_prompt_for_request(request)
-        from or_harness.world_model.joint_schema import (
-            JOINT_KEYED_WIRE_VERSION, joint_response_schema, schema_diagnostics,
-            strict_json_loads, keyed_payload_to_array,
-        )
-        schema = joint_response_schema(request) if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION else None
-        response_format = ({"type": "json_schema", "json_schema": {
-            "name": "joint_strategy_prediction", "strict": True, "schema": schema}}
-            if schema is not None else {"type": "json_object"})
-        format_diagnostics = {"response_format": response_format["type"] if self.send_response_format else "omitted",
-                              "schema_used": schema is not None}
-        if schema is not None:
-            format_diagnostics.update(schema_diagnostics(schema), response_wire_format=JOINT_KEYED_WIRE_VERSION,
-                schema_enforcement="unverified",
-                schema_accounting="HTTP grammar parameter; not duplicated in messages or message-token budget")
-        body = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": json.dumps(
-                    request, ensure_ascii=False, default=str)},
-            ],
-            # JSON mode is ON by default and OMITTED (never null) when the
-            # deployment disables it: an endpoint that rejects the field
-            # must not receive ``"response_format": null`` in its place.
-            **({"response_format": response_format}
-               if self.send_response_format else {}),
-            "max_tokens": self.max_output_tokens,
-            "temperature": self.temperature,
-        }
-        if not self.enable_thinking:
-            # Ask the endpoint NOT to reason before answering. vLLM serving
-            # Qwen3 reads the flag from ``chat_template_kwargs``: a
-            # top-level ``enable_thinking`` is a no-op there, so the model
-            # still emits reasoning tokens, and on a large strategy-outcome
-            # prompt (~8.5k) they consume the whole ``max_tokens`` — the
-            # reply ends with ``finish_reason="length"`` and
-            # ``content=null``, which every prediction reads as "model
-            # returned no content". Send BOTH keys: the
-            # ``chat_template_kwargs`` form for vLLM(Qwen3), and the
-            # top-level form which other endpoints read. With the switch on
-            # and NO finite budget, preserve the legacy endpoint-default path.
-            body["enable_thinking"] = False
-            body["chat_template_kwargs"] = {"enable_thinking": False}
-        if self.thinking_token_budget is not None:
-            body["chat_template_kwargs"] = {"enable_thinking": True}
-            body["thinking_token_budget"] = self.thinking_token_budget
+        body, format_diagnostics = self._chat_body(request)
+        schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema")
+        from or_harness.world_model.joint_schema import strict_json_loads, keyed_payload_to_array, JOINT_KEYED_WIRE_VERSION
         encoded_body = json.dumps(body).encode("utf-8")
         if schema is not None:
             format_diagnostics["http_body_bytes"] = len(encoded_body)

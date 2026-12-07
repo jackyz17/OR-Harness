@@ -1,39 +1,20 @@
-"""Provider-request budget: measured size, independent block ceilings, trimming.
+"""One complete-request input budget, transparent delivery and row-wise trimming.
 
-The prediction request is assembled from a system prompt, the candidate, the
-frozen context and several evidence blocks. Three things must be true for the
-budget to be trustworthy:
-
-- the WHOLE request is measured (system prompt + JSON body), not just the
-  context fragment;
-- a real token count is used when the provider exposes one, otherwise the
-  count is an explicitly labelled CONSERVATIVE estimate (CJK and dense JSON
-  text cost more tokens per character than plain Western prose, so the old
-  default ``chars / 4`` under-counted them);
-- when the request is over budget, the HISTORY FEEDBACK is reduced first
-  (per-row before per-case), then other non-core/evidence blocks — the
-  current task, the candidate, the key execution constraints and the
-  prediction contract are never silently truncated. If the protected core
-  alone exceeds the budget the request is NOT sent and the failure is
-  reported.
-
-Everything here is a VIEW concern: no stored evidence, no calibration and
-no original prediction is modified.
+Selected material is retained unless the full messages/template/schema input
+exceeds its allowance. Character references guide allocation only under pressure.
+Stored evidence, signal semantics, candidate identity and retrieval order stay intact.
 """
 from __future__ import annotations
 
 import copy
 import json
 import math
-import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from or_harness.strategy.evidence_views import (
-    PROVIDER_FEEDBACK_VERSION,
     gcr_evidence_budget_chars,
     history_feedback_budget_chars,
     noncore_budget_chars,
-    provider_paired_feedback,
 )
 
 #: Calibrated for a conservative OVER-estimate of tokens, never an exact
@@ -44,9 +25,7 @@ ASCII_CHARS_PER_TOKEN = 3.0
 CJK_TOKENS_PER_CHAR = 1.2
 NON_ASCII_TOKENS_PER_CHAR = 1.0
 
-#: Blocks whose size may be reduced (each has its own ceiling). The core
-#: fields below are NOT in this list: trimming them would answer a different
-#: question or make the answer meaningless.
+#: Core fields are never shortened: that would change the prediction question.
 PROTECTED_CONTEXT_KEYS = (
     "joint_problem",
     "execution_constraints",
@@ -132,7 +111,7 @@ def deduplicate_joint_material(request):
                 if not case.get("evaluation_id") and not case.get("window"):
                     continue  # incomplete observation identity is not an exact shared fact
                 body = {k: v for k, v in case.items() if k not in _MATCH_FIELDS}
-                key = (signal, "cases", json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
+                key = (signal, "cases", json.dumps({"body": body, "defaults": block.get("case_defaults")}, sort_keys=True, ensure_ascii=False, allow_nan=False))
                 groups.setdefault(key, []).append((block["cases"], index, body,
                     {k: v for k, v in case.items() if k in _MATCH_FIELDS}))
             for field in ("global_cost", "global_history", "global_event_base_rates",
@@ -177,24 +156,6 @@ def strip_request_diagnostics(request: Dict[str, Any]) -> Dict[str, Any]:
     """The request AS SENT: a shallow copy without local-only diagnostics."""
     return {key: value for key, value in (request or {}).items()
             if key not in WIRE_EXCLUDED_REQUEST_KEYS}
-
-
-#: Trimming order for the CONTEXT fragment: history first, then other
-#: non-core material, then the calibration/evidence blocks. The current task
-#: body, its constraints and the calibration selection are never in this
-#: list.
-TRIMMABLE_CONTEXT_BLOCKS = (
-    "prediction_execution_pairs",
-    "harness_capability",
-    "capability_version",
-    "retrieval_evidence",
-    "hplus_feedback",
-    "prediction_reminders",
-    "cost_evidence",
-    "implementation_r_evidence",
-    "notes",
-    "local_attempt_changes",
-)
 
 
 def _size(value: Any) -> int:
@@ -284,89 +245,81 @@ def measure_text(text: str, *, provider: Any = None) -> Dict[str, Any]:
 
 def measure_request(request: Dict[str, Any], system_prompt: str = "",
                     *, provider: Any = None) -> Dict[str, Any]:
-    """Measure the WHOLE request AS SENT (system prompt + wire JSON body).
+    """Account messages, chat framing and grammar without counting diagnostics.
 
-    Local diagnostics (``request_size``) are excluded because the provider
-    never receives them; the budget therefore describes exactly the object
-    that is serialized on the wire. The serialization call is the same one
-    the HTTP provider uses (``json.dumps(..., ensure_ascii=False,
-    default=str)``).
+    A deployment-matched chat tokenizer takes precedence. Schema allowance
+    remains separate from observed prompt usage because grammar handling is
+    endpoint-specific. A string counter alone cannot tokenize chat framing.
     """
-    body = json.dumps(strip_request_diagnostics(request),
-                      ensure_ascii=False, default=str)
+    wire = strip_request_diagnostics(request)
+    body = json.dumps(wire, ensure_ascii=False, default=str)
     prompt = str(system_prompt or "")
-    body_measure = measure_text(body, provider=provider)
-    prompt_measure = measure_text(prompt, provider=provider)
-    measured = {
-        "tokens": int(body_measure["tokens"]) + int(prompt_measure["tokens"]),
-        "basis": (body_measure["basis"] if body_measure["basis"]
-                  == prompt_measure["basis"] else
-                  "provider_tokenizer+labeled_estimate"),
-        "estimator": (
-            "sum of separately measured system prompt and JSON body; "
-            + ("a real tokenizer count" if body_measure["basis"]
-               == "provider_tokenizer" else
-               "a LABELLED CONSERVATIVE ESTIMATE (ascii/3 + cjk*1.2 + "
-               "other, rounded up), never presented as a tokenizer count")),
-        "body_chars": len(body),
-        "system_prompt_chars": len(prompt),
-        "chars": len(body) + len(prompt),
-    }
-    if body_measure["basis"] == prompt_measure["basis"] == \
-            "labeled_conservative_estimate":
-        measured["cjk_chars"] = (body_measure.get("cjk_chars", 0)
-                                 + prompt_measure.get("cjk_chars", 0))
-        measured["ascii_chars"] = (body_measure.get("ascii_chars", 0)
-                                   + prompt_measure.get("ascii_chars", 0))
-        measured["estimate_label"] = (
-            "labeled_conservative_estimate: CJK/JSON-dense text is counted "
-            "more heavily than the old chars/4 default")
+    builder = getattr(provider, "budget_payload", None)
+    payload = builder(wire, prompt) if callable(builder) else {
+        "messages": [{"role": "system", "content": prompt},
+                     {"role": "user", "content": body}]}
+    if not callable(builder) and request.get("response_wire_format"):
+        from or_harness.world_model.joint_schema import joint_response_schema
+        payload["response_format"] = {
+            "type": "json_schema", "json_schema": {"schema": joint_response_schema(request)}}
+    complete = json.dumps(payload, ensure_ascii=False, default=str)
+    measured = None
+    counter = getattr(provider, "count_request_tokens", None)
+    if callable(counter):
+        # A configured but broken tokenizer must be diagnosed, not silently
+        # replaced by a seemingly accurate string count.
+        value = counter(payload)
+        if isinstance(value, dict):
+            measured = dict(value)
+        elif isinstance(value, int) and not isinstance(value, bool):
+            measured = {"tokens": value, "basis": "provider_request_tokenizer",
+                        "is_estimate": False}
+        elif value is not None:
+            raise ValueError("request tokenizer must return a token count, details object, or None")
+        if measured is not None:
+            count = measured.get("tokens")
+            if (isinstance(count, bool) or not isinstance(count, (int, float))
+                    or not math.isfinite(count) or count < 0):
+                raise ValueError("request tokenizer returned an invalid token count")
+    if measured is None:
+        measured = measure_text(complete, provider=provider)
+        measured["is_estimate"] = True
+        if measured["basis"] == "provider_tokenizer":
+            measured["basis"] = "provider_string_tokenizer_envelope_estimate"
+            measured["estimator"] = "string-tokenized chat envelope; actual model template/grammar token usage unverified"
+        else:
+            measured["estimator"] += "; serialized chat envelope includes roles/template fields and schema; server usage unverified"
+    measured.setdefault("basis", "provider_request_tokenizer")
+    measured.setdefault("is_estimate", False)
+    measured.setdefault("estimator", "provider full-request tokenizer")
+    measured["tokens"] = int(math.ceil(measured["tokens"]))
+    measured.update(body_chars=len(body), system_prompt_chars=len(prompt), chars=len(complete),
+        measurement_scope="messages + chat template/envelope + separate JSON Schema allowance",
+        schema_chars=_size(payload["response_format"]) if payload.get("response_format") else 0,
+        server_usage_verified=False)
     return measured
 
 
 def input_token_budget(*, candidate_count: int = 1, provider: Any = None) -> Dict[str, Any]:
-    """The deployment's input token budget (shared with the context bound)."""
-    from or_harness.world_model.context import (  # lazy: avoid a cycle
-        _input_budget_chars,
-    )
+    """Effective input allowance, independent of the actual generation cap."""
+    from or_harness.world_model.context import _input_budget_chars
     chars, basis = _input_budget_chars()
-    reserve = int(basis["reserved_output_tokens"])
-    configured_output = None
-    if candidate_count > 1:
-        try:
-            configured_output = (provider.describe() or {}).get("max_output_tokens") if provider else None
-        except Exception:
-            pass
-        # Reserve within the SAME deployment budget, without increasing the
-        # endpoint's configured output cap or multiplying real call usage.
-        reserve = max(reserve, candidate_count * 1024,
-                      int(configured_output or 0))
-    available = max(1, int(basis["budget_tokens"]) - reserve)
-    return {
-        "tokens": available,
-        "declared_tokens": int(basis["budget_tokens"]),
-        "reserved_output_tokens": reserve,
-        "candidate_count": candidate_count,
-        "configured_output_limit": configured_output,
-        "chars_per_token": basis.get("chars_per_token"),
-        "char_bound": min(chars, int(available * basis["chars_per_token"])),
-        "source": basis.get("source"),
-    }
+    try:
+        configured = (provider.describe() or {}).get("max_output_tokens") if provider else None
+    except Exception:
+        configured = None
+    reserve = int(configured) if configured is not None else basis["reserved_output_tokens"]
+    return {"tokens": basis["input_tokens"], "declared_tokens": basis["budget_tokens"],
+        "reserved_output_tokens": reserve, "total_context_tokens": basis["input_tokens"] + reserve,
+        "candidate_count": candidate_count, "configured_output_limit": configured,
+        "chars_per_token": basis["chars_per_token"], "char_bound": chars,
+        "source": basis["source"], "output_reserve_subtracted_from_input": False,
+        "char_reference_only": True}
 
 
 # ---------------------------------------------------------------------------
-# deterministic block reduction
+# Explicit fine-grained tools, not independent automatic budget authorities
 # ---------------------------------------------------------------------------
-
-def _history_positions(block: Dict[str, Any]) -> List[str]:
-    refs = []
-    for pair in block.get("pairs") or []:
-        if not isinstance(pair, dict):
-            continue
-        ref = pair.get("detail_ref") or pair.get("evaluation_id")
-        if ref:
-            refs.append(str(ref))
-    return refs
 
 
 def trim_history_block(block: Dict[str, Any], max_chars: int, *,
@@ -584,139 +537,11 @@ def trim_evidence_block(block: Dict[str, Any], max_chars: int, *,
     return block, info
 
 
-def _fit_blocks(view: Dict[str, Any], keys: Tuple[str, ...], budget: int,
-                *, kind_for, whole_cases: bool = False) -> Dict[str, Any]:
-    """Fit a shared ceiling; GCR removes one whole tail case per round."""
-    report: Dict[str, Any] = {"budget_chars": budget, "blocks": {}}
-    sizes = {key: _size(view[key]) for key in keys if key in view}
-    report["blocks"] = dict(sizes)
-    total = sum(sizes.values())
-    report["before_chars"] = total
-    rounds = 0
-    changed = set()
-    while total > budget and sizes and (whole_cases or rounds < 24):
-        if whole_cases:
-            eligible = [key for key in sizes
-                        if isinstance(view[key], dict)
-                        and isinstance(view[key].get("cases"), list)
-                        and view[key]["cases"]]
-            if not eligible:
-                break  # protected summaries are irreducible; never spin or erase them
-            key = max(eligible, key=lambda item: sizes[item])
-            # Copy once, only after the ceiling is exceeded. Retained case
-            # bodies and ordering are unchanged; no per-field prose trimming.
-            if key not in changed:
-                view[key] = copy.deepcopy(view[key])
-                changed.add(key)
-            block = view[key]
-            block["cases"].pop()
-            from or_harness.world_model.history_retrieval import (
-                refresh_c_history_coverage, refresh_g_history_coverage,
-                refresh_r_history_coverage,
-            )
-            {"cost_evidence": refresh_c_history_coverage,
-             "g_candidate_evidence": refresh_g_history_coverage,
-             "implementation_r_evidence": refresh_r_history_coverage}[kind_for(key)](block)
-            trim = block.setdefault("budget_trim", {
-                "removed": [], "detail_ref": "the stored prediction context",
-                "note": "whole tail cases removed to fit the shared GCR character budget"})
-            removed = next((r for r in trim["removed"] if r.get("field") == "cases"), None)
-            if removed is None:
-                removed = {"field": "cases", "n_removed": 0}
-                trim["removed"].append(removed)
-            removed["n_removed"] += 1
-            sizes[key] = _size(block)
-            total = sum(sizes.values())
-            report["blocks"][key] = sizes[key]
-            rounds += 1
-            continue
-        rounds += 1
-        key = max(sizes, key=lambda item: sizes[item])
-        block = view[key]
-        target = max(300, int(sizes[key] * 0.6))
-        if isinstance(block, dict):
-            trimmed, info = trim_evidence_block(block, target,
-                                                kind=kind_for(key))
-        elif isinstance(block, list):
-            trimmed = block[:max(0, int(len(block) * 0.6))]
-            info = {"before_chars": sizes[key],
-                    "after_chars": _size(trimmed)}
-        else:
-            break
-        view[key] = trimmed
-        sizes[key] = _size(trimmed)
-        total = sum(sizes.values())
-        report["blocks"][key] = sizes[key]
-    report["after_chars"] = total
-    report["trimmed"] = total != report["before_chars"]
-    report["rounds"] = rounds
-    report["detail_ref"] = "the stored prediction context"
-    if whole_cases and total > budget:
-        report["over_budget"] = True
-        report["note"] = ("no removable history cases remain; protected statistics "
-                          "exceed this shared ceiling. The existing whole-request "
-                          "budget still determines whether the request can be sent")
-    return report
-
-
 def apply_provider_block_budgets(view: Dict[str, Any]) -> Dict[str, Any]:
-    """Apply the three INDEPENDENT provider-only ceilings to a context view.
+    """Compatibility entry: local character references no longer trim views.
 
-    - history feedback: its own character ceiling, reduced per-row first;
-    - G/C/R evidence (cost + technical R): one shared ceiling;
-    - other non-core material (capability, retrieval, H+ feedback, notes):
-      one shared ceiling.
-
-    The current task, its execution constraints and the calibration
-    selection are NOT touched here.
+    Only enforce_full_request_budget may remove selected provider material.
     """
-    limits: Dict[str, Any] = {}
-    block = view.get("prediction_execution_pairs")
-    if isinstance(block, dict) and block:
-        budget = history_feedback_budget_chars()
-        # The context already projects the block; projecting an ALREADY
-        # projected block again would be a lossy second pass. Only project
-        # a raw stored/selected block once.
-        if block.get("provider_view_version") == PROVIDER_FEEDBACK_VERSION:
-            projected = copy.deepcopy(block)
-        else:
-            projected = provider_paired_feedback(block)
-        projected_chars = _size(projected)
-        if projected_chars > budget:
-            projected, info = trim_history_block(projected, budget,
-                                                 stage="provider_view")
-            info["budget_chars"] = budget
-            info["chars"] = _size(projected)
-            info["trimmed"] = True
-            limits["history_feedback"] = info
-        else:
-            limits["history_feedback"] = {
-                "budget_chars": budget,
-                "chars": projected_chars,
-                "trimmed": bool(projected.get("n_pairs_provider_dropped")),
-            }
-        view["prediction_execution_pairs"] = projected
-    evidence_keys = tuple(key for key in ("cost_evidence",
-                                         "implementation_r_evidence",
-                                         "g_candidate_evidence")
-                          if key in view)
-    if evidence_keys:
-        limits["gcr_evidence"] = _fit_blocks(
-            view, evidence_keys, gcr_evidence_budget_chars(),
-            kind_for=lambda key: key, whole_cases=True)
-    # Retrieval evidence is EVIDENCE, not "other non-core material": it is
-    # governed by the whole-request budget, never squeezed by the non-core
-    # ceiling (which could otherwise empty the very rule body the agent must
-    # read). It is reduced only when the WHOLE request is over budget.
-    noncore_keys = tuple(key for key in (
-        "harness_capability", "capability_version",
-        "hplus_feedback", "prediction_reminders", "notes") if key in view)
-    if noncore_keys:
-        limits["noncore"] = _fit_blocks(
-            view, noncore_keys, noncore_budget_chars(),
-            kind_for=lambda key: ("capability" if key == "harness_capability"
-                                  else "generic"))
-    view["budget_limits"] = limits
     return view
 
 
@@ -749,183 +574,12 @@ def _core_sizes(request: Dict[str, Any], system_prompt: str) -> Dict[str, Any]:
     }
 
 
-def _history_summary(block: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        "omitted_for_size": True,
-        "feedback_version": block.get("feedback_version"),
-        "provider_view_version": block.get("provider_view_version"),
-        "n_pairs_total": block.get("n_pairs_total"),
-        "n_pairs_included": 0,
-        "n_pairs_omitted": block.get("n_pairs_omitted"),
-        "detail_ref": "orx calibration",
-        "note": ("the whole history block was reduced to its counts to keep "
-                 "the request within its size bound; the stored block and "
-                 "`orx calibration` retain every case"),
-    }
-
-
-def _minimal_global_g(global_history: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("n_observed", "n_predicted", "n_scored", "n_distinct_tasks",
-            "n_distinct_episodes", "observed_mean", "predicted_mean", "mae",
-            "signed_error_mean", "bias_direction", "brier", "auc", "support")
-    return {key: global_history.get(key) for key in keys
-            if global_history.get(key) is not None}
-
-
-def _minimal_global_cost(global_cost: Dict[str, Any]) -> Dict[str, Any]:
-    dimensions = {}
-    for dim, entry in (global_cost.get("dimensions") or {}).items():
-        if not isinstance(entry, dict):
-            continue
-        dimensions[dim] = {key: entry.get(key) for key in (
-            "n", "p50", "p90", "n_predicted_actual", "error_direction",
-            "n_incomplete") if entry.get(key) is not None}
-    return {"dimensions": dimensions, "support": global_cost.get("support")}
-
-
-def _minimal_global_r(block: Dict[str, Any]) -> Dict[str, Any]:
-    events = {}
-    for name, entry in (block.get("global_event_base_rates") or {}).items():
-        if not isinstance(entry, dict):
-            continue
-        events[name] = {key: entry.get(key) for key in (
-            "occurred", "not_occurred", "unknown", "n_known_labels",
-            "occurrence_rate", "historical_probability_interval") if entry.get(key) is not None}
-    performance = {}
-    for name, entry in (block.get("global_prediction_performance")
-                        or {}).items():
-        if not isinstance(entry, dict):
-            continue
-        performance[name] = {key: entry.get(key) for key in (
-            "n_scorable", "mean_brier", "brier_support")
-            if entry.get(key) is not None}
-    return {"global_event_base_rates": events,
-            "global_prediction_performance": performance,
-            "solver_interface_base_rate": copy.deepcopy(
-                block.get("solver_interface_base_rate"))}
-
-
-def _gcr_evidence_summary(key, block):
-    """The smallest honest form of a unified-history G/C/R evidence block.
-
-    Used only when the WHOLE request is still over its bound after per-block
-    trimming. It keeps the GRADES, the coverage counts, the MINIMAL global
-    values (counts, distribution percentiles, error direction, event rates)
-    and the source pointers — and drops the per-case bodies, which remain in
-    the stored context.
-    """
-    block = block if isinstance(block, dict) else {}
-    detail_ref = "stored prediction context #history_retrieval"
-    if key == "cost_evidence":
-        return {
-            "version": block.get("version"),
-            "observation_rule_version": block.get("observation_rule_version"),
-            "current_conditions": copy.deepcopy(block.get("current_conditions")),
-            "reference_coverage": copy.deepcopy(block.get("reference_coverage")),
-            "evidence_status": block.get("evidence_status"),
-            "cases": [],
-            "global_cost": _minimal_global_cost(
-                block.get("global_cost") or {}),
-            "missing": list(block.get("missing") or []),
-            "applicability": block.get("applicability"),
-            "omitted_for_size": True,
-            "detail_ref": detail_ref,
-            "note": ("per-case cost bodies were omitted to keep the full "
-                     "request within its bound; the strict/broader counts and "
-                     "the GLOBAL cost distribution are retained and the "
-                     "cases remain in the stored context"),
-        }
-    if key == "implementation_r_evidence":
-        from or_harness.world_model.history_retrieval import refresh_r_history_coverage
-        return refresh_r_history_coverage({
-            "version": block.get("version"),
-            "observation_rule_version": block.get("observation_rule_version"),
-            "solver_interface": block.get("solver_interface"),
-            "event_definitions": copy.deepcopy(
-                block.get("event_definitions") or {}),
-            "selection": copy.deepcopy(block.get("selection")),
-            "cases": [],
-            **_minimal_global_r(block),
-            "missing": list(block.get("missing") or []),
-            "support": block.get("support"),
-            "global_scope": block.get("global_scope"),
-            "omitted_for_size": True,
-            "detail_ref": detail_ref,
-            "note": ("local technical cases were omitted to keep the full "
-                     "request within its bound; the interface and global event rates and "
-                     "prediction performance remain, and the per-case facts "
-                     "remain in the stored context"),
-        })
-    return {
-        "version": block.get("version"),
-        "selection": copy.deepcopy(block.get("selection")),
-        "global_history": _minimal_global_g(
-            block.get("global_history") or {}),
-        "degraded": copy.deepcopy(block.get("degraded") or []),
-        "cases": [],
-        "omitted_for_size": True,
-        "detail_ref": detail_ref,
-        "note": ("local G cases were omitted to keep the full request within "
-                 "its bound; the global G diagnostic remains and the full "
-                 "cases remain in the stored context"),
-    }
-
-
-def _drop_joint_tail(request, stages, stage):
-    """Remove the least relevant selected tail, preserving last cases when possible."""
-    eligible = []
-    table = request.get("shared_history") or {}
-    for cid, view in _joint_contexts(request):
-        for key in SIGNAL_BLOCKS:
-            block = view.get(key)
-            cases = (block or {}).get("cases") or []
-            if not cases:
-                continue
-            case = resolve_joint_material(cases[-1], table)
-            rank = {"same_task": 3, "similar_method": 2, "similar_conditions": 2, "task_similar": 1,
-                    "same_solver_interface": 3, "similar_technical_work": 2, "similar_execution": 1,
-                    "strict": 3, "broader_reference": 1}.get(case.get("grade") or case.get("relevance"), 1)
-            similarity = (case.get("similarity") or {}).get("overall") or 0
-            priority = (len(cases) <= 1, rank, float(similarity), -_size(case), -len(cases), cid, key)
-            eligible.append((priority, cid, key, block))
-    if not eligible:
-        return False
-    _, cid, key, block = min(eligible, key=lambda entry: entry[0])
-    block["cases"].pop()
-    from or_harness.world_model.history_retrieval import (
-        refresh_c_history_coverage, refresh_g_history_coverage, refresh_r_history_coverage,
-    )
-    expanded = resolve_joint_material(block, table)
-    {"g_candidate_evidence": refresh_g_history_coverage,
-     "cost_evidence": refresh_c_history_coverage,
-     "implementation_r_evidence": refresh_r_history_coverage}[key](expanded)
-    for field in ("selection", "reference_coverage", "evidence_status", "support", "numerical_anchor_aux"):
-        if field in expanded:
-            block[field] = expanded[field]
-    _prune_joint_material(request)
-    stages.append({"stage": stage, "candidate_id": cid, "signal": key,
-                   "removed_tail_cases": 1, "remaining_cases": len(block["cases"])})
-    return True
-
-
 def _changes_audit(request):
     block = request.get("prediction_context", {}).get("local_attempt_changes") or {}
     audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("attempt_changes") or {})
     audit.setdefault("n_groups_selected", len(block.get("groups") or []))
     audit.update(before_chars=_size(block) if block else 0, last_group_removal_reason=None)
     return audit
-
-
-def _drop_changes(request, stages, reason, *, keep=1):
-    block = request.get("prediction_context", {}).get("local_attempt_changes") or {}
-    groups = block.get("groups") or []
-    if len(groups) <= keep:
-        return False
-    groups.pop()  # selection is relevance ordered; keep the best intact
-    stages.append({"stage": reason, "block": "local_attempt_changes", "removed_groups": 1})
-    if not groups:
-        request["prediction_context"].pop("local_attempt_changes", None)
-    return True
 
 
 def _finish_changes_audit(request, audit, stages):
@@ -939,401 +593,374 @@ def _finish_changes_audit(request, audit, stages):
     return audit
 
 
-def _enforce_joint_request_budget(request, system_prompt, provider):
-    """Joint branch of the existing request budget; all reductions are views."""
-    budget = input_token_budget(candidate_count=len(request["candidates"]), provider=provider)
-    max_tokens = budget["tokens"]
-    before = measure_request(request, system_prompt, provider=provider)
-    audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("joint_material") or {})
-    changes_audit = _changes_audit(request)
-    stages = []
-    # Apply existing feedback/noncore ceilings once at each actual location.
-    # GCR is one deduplicated shared ceiling, not N individually clipped views.
-    for cid, view in _joint_contexts(request):
-        other = {k: v for k, v in view.items() if k not in SIGNAL_BLOCKS}
-        bounded = apply_provider_block_budgets(other)
-        view.update(bounded)
-        if any(limit.get("trimmed") for limit in (bounded.get("budget_limits") or {}).values()
-               if isinstance(limit, dict)):
-            stages.append({"stage": "provider_block_limits", "candidate_id": cid,
-                           "limits": bounded["budget_limits"]})
-    def evidence_size():
-        return sum(_size(view[key]) for _, view in _joint_contexts(request)
-                   for key in (*SIGNAL_BLOCKS, "local_attempt_changes") if key in view) + _size(request.get("shared_history") or {})
-    while evidence_size() > gcr_evidence_budget_chars():
-        if _drop_changes(request, stages, "gcr_lower_priority_groups"):
-            continue
-        if not _drop_joint_tail(request, stages, "joint_gcr_ceiling"):
-            break
-    # Give the final contrast precedence over reducible statistical prose.
-    if evidence_size() > gcr_evidence_budget_chars() and (request["prediction_context"].get("local_attempt_changes") or {}).get("groups"):
-        for cid, view in _joint_contexts(request):
-            for key in SIGNAL_BLOCKS:
-                if key in view:
-                    view[key] = _gcr_evidence_summary(key, resolve_joint_material(view[key], request.get("shared_history") or {}))
-            _prune_joint_material(request)
-        if evidence_size() > gcr_evidence_budget_chars():
-            _drop_changes(request, stages, "gcr_ceiling_after_other_evidence_reduced", keep=0)
-    def measured():
-        return measure_request(request, system_prompt, provider=provider)
-    current = measured()
-    while current["tokens"] > max_tokens and _drop_changes(request, stages, "input_lower_priority_groups"):
-        current = measured()
-    # Same priority as the independent budget: history feedback, optional
-    # background, local GCR tails, then compact statistical summaries.
-    for cid, view in _joint_contexts(request):
-        if current["tokens"] <= max_tokens:
-            break
-        block = view.get("prediction_execution_pairs")
-        if not isinstance(block, dict):
-            continue
-        trimmed, info = trim_history_block(block, 1200, stage="joint_full_request")
-        view["prediction_execution_pairs"] = trimmed
-        stages.append({**info, "candidate_id": cid})
-        current = measured()
-    noncore = ("harness_capability", "capability_version", "retrieval_evidence",
-               "hplus_feedback", "prediction_reminders", "notes")
-    for _ in range(12):
-        if current["tokens"] <= max_tokens:
-            break
-        progressed = False
-        entries = [(cid, view, key) for cid, view in _joint_contexts(request)
-                   for key in noncore if view.get(key)]
-        entries.sort(key=lambda row: _size(row[1][row[2]]), reverse=True)
-        for cid, view, key in entries:
-            if current["tokens"] <= max_tokens:
-                break
-            value = view[key]
-            size = _size(value)
-            kind = "capability" if key == "harness_capability" else "retrieval_evidence" if key == "retrieval_evidence" else "generic"
-            if isinstance(value, dict):
-                trimmed, _ = trim_evidence_block(value, max(120, size // 2), kind=kind)
-            elif isinstance(value, list):
-                trimmed = value[:len(value) // 2]
-            else:
-                continue
-            if _size(trimmed) >= size:
-                continue
-            view[key] = trimmed
-            progressed = True
-            stages.append({"stage": "joint_noncore", "candidate_id": cid, "block": key,
-                           "before_chars": size, "after_chars": _size(trimmed)})
-            current = measured()
-        if not progressed:
-            break
-    while current["tokens"] > max_tokens:
-        if not _drop_joint_tail(request, stages, "joint_full_request_gcr"):
-            break
-        current = measured()
-    for cid, view in _joint_contexts(request):
+def _material_contexts(request):
+    if request.get("candidates"):
+        return _joint_contexts(request)
+    return [("shared", request.setdefault("prediction_context", {}))]
+
+
+_NONCORE = ("harness_capability", "capability_version", "prediction_reminders", "notes")
+_MATERIAL = (*SIGNAL_BLOCKS, "prediction_execution_pairs", "retrieval_evidence",
+             "local_attempt_changes", "hplus_feedback", *_NONCORE)
+_ROW_FIELDS = {**dict.fromkeys(SIGNAL_BLOCKS, "cases"),
+               "prediction_execution_pairs": "pairs", "retrieval_evidence": "hits",
+               "strategic_knowledge": "hits", "local_attempt_changes": "groups",
+               "hplus_feedback": "settled_examples"}
+
+
+def _rows(key, block):
+    field = _ROW_FIELDS.get(key)
+    return (block.get(field) or []) if field and isinstance(block, dict) else block if isinstance(block, list) else []
+
+
+def _knowledge_hits(block):
+    return [row for row in (block or {}).get("hits") or []
+            if row.get("layer") == "strategic_knowledge"
+            or str(row.get("identity", "")).startswith("strategic_knowledge:")]
+
+
+def _knowledge_snapshot(view, block):
+    count = len(_knowledge_hits(block))
+    knowledge = (view.get("capability_version") or {}).get("knowledge_content") or {}
+    inventory = knowledge.get("knowledge_entries")
+    inventory_scope = knowledge.get("inventory_scope", "unknown")
+    if type(inventory) is not int or inventory < 0:
+        inventory = None
+    empty_inventory = inventory == 0 and inventory_scope == "frozen_bank"
+    inventory_state = ("empty_frozen_baseline" if empty_inventory else "nonempty_frozen_baseline"
+                       if inventory else "unknown")
+    semantic = block.get("semantic") or {}
+    degraded = [row for row in block.get("degraded") or []
+                if row.get("part") in (None, "retrieval.semantic", "retrieval.semantic.strategic_knowledge")]
+    if semantic.get("status") == "degraded" and not degraded:
+        degraded = [{"part": "retrieval.semantic", "reason": semantic.get("reason", "channel degraded")}]
+    ran = ("semantic" in (block.get("channels_run") or []) or semantic.get("status") == "ok")
+    retrieval_state = "degraded" if degraded else "completed" if ran else "not_run"
+    state = ("retrieval_degraded" if degraded else "available" if count
+             else "knowledge_absent_in_frozen_baseline" if empty_inventory
+             else "no_relevant_retrieval" if ran else "retrieval_not_run")
+    return {
+        "count_unit": "rows", "count_scope": "subset_of_retrieval_evidence",
+        "available_count": count, "filtered_count": count, "selected_count": count,
+        "count_source": "unique selected strategic hits; frozen inventory recorded separately",
+        "inventory_count": inventory, "inventory_state": inventory_state,
+        "inventory_scope": inventory_scope,
+        "retrieval_state": retrieval_state, "channels": list(block.get("channels_run") or []),
+        "degraded": copy.deepcopy(degraded), "availability_state": state,
+    }
+
+
+def _knowledge_availability(source, count):
+    trimmed = max(0, source["selected_count"] - count)
+    return {
+        "state": "budget_trimmed" if trimmed else source["availability_state"],
+        "inventory_state": source["inventory_state"],
+        "inventory_scope": source["inventory_scope"],
+        "retrieval_state": source["retrieval_state"],
+        "selected_count": source["selected_count"], "delivered_count": count,
+        "trimmed_count": trimmed,
+        "absence_scope": "only an explicitly empty frozen inventory establishes absence; empty retrieval does not",
+    }
+
+
+def _refresh_material(request, selection=None):
+    from or_harness.world_model.history_retrieval import (
+        refresh_c_history_coverage, refresh_g_history_coverage, refresh_r_history_coverage)
+    refresh = dict(zip(SIGNAL_BLOCKS, (refresh_g_history_coverage,
+                                      refresh_c_history_coverage, refresh_r_history_coverage)))
+    table = request.get("shared_history") or {}
+    for cid, view in _material_contexts(request):
         for key in SIGNAL_BLOCKS:
-            if current["tokens"] <= max_tokens:
-                break
+            block = view.get(key)
+            if not isinstance(block, dict):
+                continue
+            expanded = resolve_joint_material(block, table)
+            refresh[key](expanded)
+            for field in ("selection", "reference_coverage", "evidence_status", "support", "numerical_anchor_aux"):
+                if field in expanded:
+                    block[field] = expanded[field]
+        pairs = view.get("prediction_execution_pairs")
+        if isinstance(pairs, dict):
+            count = len(pairs.get("pairs") or [])
+            pairs["n_pairs_included"] = count
+            selected = pairs.setdefault("n_pairs_selected", count)
+            display_omitted = (pairs.get("display_capped") or {}).get("dropped_for_display", 0)
+            removed = max(0, selected - display_omitted - count)
+            pairs["n_pairs_provider_dropped"] = removed
+            compaction = pairs.get("provider_compaction")
+            if isinstance(compaction, dict):
+                compaction.update(n_pairs_displayed=count, n_pairs_dropped_for_size=removed)
+                for _ in range(5):
+                    compaction["after_chars"] = _size(pairs)
+            available = pairs.get("n_pairs_available", pairs.get("n_pairs_total"))
+            if available is not None:
+                pairs["n_pairs_omitted"] = max(0, int(available) - count)
+        block = view.get("retrieval_evidence")
+        if isinstance(block, dict):
+            from or_harness.world_model.context import _evidence_classes_of
+            hits = block.get("hits") or []
+            block["n_hits"] = len(hits)
+            block["evidence_classes"] = _evidence_classes_of(hits)
+            ids = {str(row.get("evidence_id") or str(row.get("identity", "")).partition(":")[2]) for row in hits}
+            identities = {row.get("identity") for row in hits}
+            semantic = block.get("semantic") or {}
+            for layer, field in (("execution_evidence", "execution_id"), ("strategic_knowledge", "entry_id")):
+                if layer in semantic:
+                    semantic[layer] = [row for row in semantic[layer] if str(row.get(field)) in ids]
+            structural = block.get("structural") or {}
+            if "recommendations" in structural:
+                structural["recommendations"] = [row for row in structural["recommendations"]
+                    if row.get("evidence") != "strategic_entry" or any(str(ref) in ids for ref in row.get("evidence_refs") or [])]
+            dedup = block.get("deduplication") or {}
+            if "unique_content" in dedup:
+                dedup["unique_content"] = len(hits)
+            if "content_channels" in dedup:
+                dedup["content_channels"] = {k: v for k, v in dedup["content_channels"].items() if k in identities}
+            source = (selection or {}).get(cid + ":strategic_knowledge")
+            if source:
+                block["strategic_knowledge_availability"] = _knowledge_availability(
+                    source, len(_knowledge_hits(block)))
+        feedback = view.get("hplus_feedback")
+        if isinstance(feedback, dict) and "settled_examples" in feedback:
+            count = len(feedback["settled_examples"])
+            feedback["n_included"] = count
+            source = (selection or {}).get(cid + ":hplus_feedback")
+            if source and source["selected_count"] > count:
+                feedback.update(n_selected=source["selected_count"],
+                                n_budget_trimmed=source["selected_count"] - count)
+    if request.get("candidates"):
+        _prune_joint_material(request)
+
+
+def _nested_lists(value, path=()):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if isinstance(child, list) and child:
+                yield value, key, child, (*path, key)
+            elif isinstance(child, dict):
+                yield from _nested_lists(child, (*path, key))
+
+
+def _trim_one(request, stages, selection=None):
+    """One relevance-ordered row at a time; soft references matter only here."""
+    choices = []
+    sizes = {"history_feedback": 0, "gcr_evidence": _size(request.get("shared_history") or {}), "noncore": 0}
+    soft = {"history_feedback": history_feedback_budget_chars(),
+            "gcr_evidence": gcr_evidence_budget_chars(), "noncore": noncore_budget_chars()}
+    def add(cid, key, parent, field, rows, path, priority=2, relevance=1):
+        group = "history_feedback" if key == "prediction_execution_pairs" else "gcr_evidence" if key in (*SIGNAL_BLOCKS, "local_attempt_changes") else "noncore"
+        sizes[group] += _size(rows)
+        # Do not let one large family erase all other useful families first.
+        last = len(rows) <= 1 and key not in _NONCORE
+        choices.append(((last, priority, relevance), group, cid, key, parent, field, path))
+    for cid, view in _material_contexts(request):
+        for key in _MATERIAL:
             value = view.get(key)
-            if not isinstance(value, dict):
+            if not value:
                 continue
-            expanded = resolve_joint_material(value, request.get("shared_history") or {})
-            summary = _gcr_evidence_summary(key, expanded)
-            if _size(summary) >= _size(value):
-                continue
-            view[key] = summary
-            _prune_joint_material(request)
-            stages.append({"stage": "joint_gcr_summary", "candidate_id": cid, "signal": key})
-            current = measured()
-    if current["tokens"] > max_tokens and (request["prediction_context"].get("local_attempt_changes") or {}).get("groups"):
-        for _, view in _joint_contexts(request):
-            for key in (*noncore, "prediction_execution_pairs"):
-                if current["tokens"] <= max_tokens:
-                    break
+            rows = _rows(key, value)
+            if rows:
+                field = _ROW_FIELDS.get(key, key)
+                parent = value if isinstance(value, dict) else view
+                tail = resolve_joint_material(rows[-1], request.get("shared_history") or {})
+                rank = {"strict": 3, "same_task": 3, "same_solver_interface": 3,
+                        "similar_method": 2, "similar_technical_work": 2}.get(
+                            tail.get("grade", tail.get("relevance")), 1) if isinstance(tail, dict) else 1
+                priority = 3 if key == "local_attempt_changes" else 0 if key in _NONCORE else 2
+                add(cid, key, parent, field, rows, field, priority, rank)
+            if key == "prediction_execution_pairs" and isinstance(value, dict) and value.get("same_task_comparisons"):
+                add(cid,key,value,"same_task_comparisons",value["same_task_comparisons"],"same_task_comparisons",1)
+            if key in _NONCORE and isinstance(value, dict):
+                for parent, field, rows, path in _nested_lists(value):
+                    add(cid,key,parent,field,rows,".".join(path),0)
+    if not choices:
+        # Optional diagnostic prose may be removed after its row lists; task,
+        # candidate, source evidence and global signal facts remain protected.
+        for cid, view in _material_contexts(request):
+            for key in _NONCORE:
                 if view.get(key):
                     view.pop(key)
-                    stages.append({"stage": "joint_optional_minimum", "block": key})
-                    current = measured()
-    if current["tokens"] > max_tokens:
-        _drop_changes(request, stages, "hard_input_limit_after_other_material_reduced", keep=0)
-    _prune_joint_material(request)
-    current = measured()
-    audit.update(delivered=_joint_delivery(request),
-        shared_chars=_size(request["prediction_context"]) + _size(request.get("shared_history") or {}),
-        candidate_material_chars={row["candidate_id"]: _size(row["prediction_context"]) for row in request["candidates"]},
-        retained_shared_fact_bodies=len(request.get("shared_history") or {}),
-        gcr_ceiling_chars=gcr_evidence_budget_chars(), gcr_chars=evidence_size(),
-        attempt_changes=_finish_changes_audit(request, changes_audit, stages))
-    over = current["tokens"] > max_tokens
-    return {**current, "bound_tokens": max_tokens, "bound_chars": budget["char_bound"],
-        "budget": budget, "within_bound": not over, "sendable": not over,
-        "before": {"tokens": before["tokens"], "chars": before["chars"]},
-        "core": _core_sizes(request, system_prompt), "joint_material": audit,
-        "attempt_changes": audit["attempt_changes"],
-        "n_trim_stages": len(stages), "trimming": stages,
-        "over_budget": {"excess_tokens": max(0, current["tokens"] - max_tokens)} if over else None,
-        "wire": {"excluded_keys": list(WIRE_EXCLUDED_REQUEST_KEYS)}}
+                    stages.append({"stage":"full_request", "candidate_id":cid,"block":key,
+                                   "field":"optional_background","reason":"total_input_budget"})
+                    return True
+        return False
+    item = min(choices, key=lambda row:(*row[0], -sizes[row[1]] / max(1, soft[row[1]]), row[2], row[3], row[6]))
+    _, _, cid, key, parent, field, path = item
+    removed = resolve_joint_material(parent[field].pop(), request.get("shared_history") or {})
+    refs = ({name: removed[name] for name in
+             ("evaluation_id", "execution_id", "identity", "group_id", "detail_ref", "prediction_id", "receipt_ref")
+             if removed.get(name)} if isinstance(removed, dict) else {})
+    stages.append({"stage": "full_request", "candidate_id": cid, "block": key,
+                   "field": path, "removed_rows": 1, "removed_reference": refs,
+                   "reason": "total_input_budget"})
+    _refresh_material(request, selection)
+    return True
+
+
+def _material_count(key, block):
+    if key in _NONCORE and not isinstance(block, list):
+        return int(bool(block))
+    return len(_rows(key, block))
+
+
+def _delivery_snapshot(request):
+    result = {}
+    for cid, view in _material_contexts(request):
+        history = view.get("history_retrieval") or request.get("prediction_context",{}).get("history_retrieval") or {}
+        for key in _MATERIAL:
+            block = view.get(key)
+            if block is None:
+                continue
+            count = _material_count(key, block)
+            data = block if isinstance(block, dict) else {}
+            selection = data.get("selection") or {}
+            available = filtered = count
+            channels = data.get("channels_run") or []
+            degraded = data.get("degraded") or []
+            count_source = "selected material before total-budget trimming"
+            if key in SIGNAL_BLOCKS:
+                coverage = data.get("reference_coverage") or {}
+                filtered = selection.get("n_condition_relevant", sum(
+                    (coverage.get(grade) or {}).get("n_cases_available", 0)
+                    for grade in ("strict", "broader_reference")) or count)
+                available = selection.get("n_pool", (history.get("accounting") or {}).get("pool_size", filtered))
+                channels = history.get("queries") or []
+                degraded = degraded or history.get("degraded") or []
+                count_source = "shared recall pool / signal relevance selection"
+            elif key == "prediction_execution_pairs":
+                available = data.get("n_pairs_total", data.get("n_pairs_available", count))
+                filtered = data.get("n_pairs_available", count)
+                channels = ["published_paired_feedback"]
+                count_source = "published pairs / eligible pairs / display selection"
+            elif key == "retrieval_evidence":
+                available = data.get("n_hits", count)
+                count_source = "unique retrieval hits before total-budget trimming"
+                result[cid + ":strategic_knowledge"] = _knowledge_snapshot(
+                    {**request.get("prediction_context", {}), **view}, data)
+            elif key == "hplus_feedback":
+                available = filtered = data.get("n_applicable", count)
+                count_source = "eligible settled feedback / structural display selection"
+            mismatch = key == "retrieval_evidence" and data.get("n_hits", count) != count
+            result[cid + ":" + key] = {
+                "count_unit": "block" if key in _NONCORE and not isinstance(block, list) else "rows",
+                "available_count": available, "filtered_count":filtered, "selected_count":count,
+                "count_source": count_source,
+                "filter_excluded_count": max(0, available - filtered),
+                "selection_omitted_count": max(0, filtered - count),
+                "selection_omission_reason": "structural selection/display limit" if filtered > count else None,
+                "reported_count_mismatch": mismatch,
+                "channels": channels,
+                "degraded":copy.deepcopy(degraded),
+                "availability_state":"source_count_mismatch" if mismatch else "retrieval_degraded" if degraded else "available" if count else "no_relevant_evidence"}
+            if key == "hplus_feedback":
+                result[cid + ":" + key]["row_field"] = "settled_examples"
+    if request.get("candidates"):
+        count = len(request.get("shared_history") or {})
+        result["shared:shared_history"] = {"count_unit":"unique_shared_bodies", "available_count":count,
+            "filtered_count":count, "selected_count":count, "channels":[], "degraded":[],
+            "availability_state":"available" if count else "no_relevant_evidence"}
+    return result
+
+
+def _delivery_report(request, before, stages, *, provider=None):
+    views = dict(_material_contexts(request))
+    result = {}
+    for identity, original in before.items():
+        cid, key = identity.split(":", 1)
+        if key == "strategic_knowledge":
+            retrieval = views[cid].get("retrieval_evidence") or {}
+            block = {"hits": _knowledge_hits(retrieval),
+                     "availability": retrieval.get("strategic_knowledge_availability")}
+        else:
+            block = (request.get("shared_history") or {}) if key == "shared_history" else views[cid].get(key)
+        count = len(block) if key == "shared_history" else _material_count(key, block)
+        removals = ([row for row in stages
+                     if row.get("candidate_id") == cid and row.get("block") == key]
+                    if key != "shared_history"
+                    else stages if count < original["selected_count"] else [])
+        size = (measure_text(json.dumps(block, ensure_ascii=False, default=str), provider=provider)
+                if block is not None else {"tokens": 0, "chars": 0, "basis": "empty"})
+        result[identity] = {
+            **original, "delivered_count": count,
+            "trimmed_count": max(0, original["selected_count"] - count),
+            "trim_reasons": sorted({r["reason"] for r in removals}),
+            "state": "budget_trimmed" if removals else original["availability_state"],
+            "tokens": size["tokens"], "token_basis": size["basis"], "chars": size["chars"],
+            "token_scope": "serialized block; shared bodies counted separately once",
+        }
+        if key == "strategic_knowledge":
+            trimmed = max(0, original["selected_count"] - count)
+            removals = [row for row in stages if row.get("candidate_id") == cid
+                        and row.get("block") == "retrieval_evidence"] if trimmed else []
+            result[identity].update(
+                state="budget_trimmed" if trimmed else original["availability_state"],
+                trim_reasons=sorted({row["reason"] for row in removals}),
+                token_scope="subset of retrieval_evidence; not additive to its token/count totals")
+    return result
+
+
+def _protected_request(request):
+    core = {k: copy.deepcopy(v) for k, v in strip_request_diagnostics(request).items()
+            if k != "shared_history"}
+    for _, view in _material_contexts(core):
+        for key in _MATERIAL:
+            view.pop(key, None)
+        view.pop("budget_limits", None)
+    return core
 
 
 def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
                                 *, provider: Any = None) -> Dict[str, Any]:
-    """Measure the WHOLE request and enforce the deployment's input bound.
+    """The only trimming authority: complete messages, template and schema.
 
-    Returns the ``request_size`` block and mutates ``request`` only in the
-    trim-able evidence blocks. ``sendable`` is false only when the protected
-    core (system prompt + candidate + task + constraints + contract) alone
-    exceeds the budget — an over-budget request is never silently sent.
+    Local character settings are soft allocation references, never ceilings.
+    Ordered cases remain atomic; no stored evidence or signal is rewritten.
     """
-    if request.get("request_kind") == "joint_strategy_outcome_prediction":
-        return _enforce_joint_request_budget(request, system_prompt, provider)
-    context = request.get("prediction_context") or {}
-    changes_audit = _changes_audit(request)
-    stages: List[Dict[str, Any]] = []
-    def evidence_size():
-        return sum(_size(context[key]) for key in (*SIGNAL_BLOCKS, "local_attempt_changes") if key in context)
-    while evidence_size() > gcr_evidence_budget_chars() and _drop_changes(request, stages, "gcr_lower_priority_groups"):
-        pass
-    if evidence_size() > gcr_evidence_budget_chars() and (context.get("local_attempt_changes") or {}).get("groups"):
-        keys = tuple(key for key in SIGNAL_BLOCKS if key in context)
-        remaining = gcr_evidence_budget_chars() - _size(context.get("local_attempt_changes") or {})
-        _fit_blocks(context, keys, remaining, kind_for=lambda key: key, whole_cases=True)
-        if evidence_size() > gcr_evidence_budget_chars():
-            for key in keys:
-                context[key] = _gcr_evidence_summary(key, context[key])
-        if evidence_size() > gcr_evidence_budget_chars():
-            _drop_changes(request, stages, "gcr_ceiling_after_other_evidence_reduced", keep=0)
-    budget = input_token_budget()
-    max_tokens = int(budget["tokens"])
+    budget = input_token_budget(
+        candidate_count=len(request.get("candidates") or []) or 1, provider=provider)
     before = measure_request(request, system_prompt, provider=provider)
-
-    def measured() -> Dict[str, Any]:
-        return measure_request(request, system_prompt, provider=provider)
-
-    current = before
-    while current["tokens"] > max_tokens and _drop_changes(request, stages, "input_lower_priority_groups"):
-        current = measured()
-    if current["tokens"] > max_tokens:
-        context = request.get("prediction_context")
-        context = context if isinstance(context, dict) else {}
-        # 1. HISTORY FEEDBACK first: per-row reduction, then per-case.
-        block = context.get("prediction_execution_pairs")
-        if isinstance(block, dict) and block.get("pairs"):
-            while current["tokens"] > max_tokens:
-                block_size = _size(block)
-                excess_chars = max(
-                    200, int((current["tokens"] - max_tokens)
-                             * ASCII_CHARS_PER_TOKEN))
-                target = max(1200, block_size - excess_chars)
-                if target >= block_size:
-                    target = block_size - 400
-                trimmed, info = trim_history_block(block, target,
-                                                    stage="full_request")
-                if _size(trimmed) >= block_size:
-                    trimmed = _history_summary(block)
-                    info["summarised"] = True
-                context["prediction_execution_pairs"] = trimmed
-                block = trimmed
-                stages.append({**info, "stage": "history_feedback"})
-                current = measured()
-                if not trimmed.get("pairs"):
-                    break
-        # 2. Other non-core material (capability, retrieval, H+ notes) —
-        # cheaper to lose than the calibration/evidence blocks below.
-        noncore_keys = ("harness_capability", "capability_version",
-                        "retrieval_evidence", "hplus_feedback",
-                        "prediction_reminders", "notes")
-        for key in noncore_keys:
-            if current["tokens"] <= max_tokens:
-                break
-            value = context.get(key)
-            if value in (None, {}, [], ""):
-                continue
-            before_chars = _size(value)
-            kind = ("capability" if key == "harness_capability"
-                    else "retrieval_evidence" if key == "retrieval_evidence"
-                    else "generic")
-            if isinstance(value, dict):
-                trimmed, _info = trim_evidence_block(
-                    value, max(200, int(before_chars * 0.5)), kind=kind)
-            elif isinstance(value, list):
-                keep = max(0, len(value) // 2)
-                trimmed = value[:keep]
-            else:
-                trimmed = value
-            context[key] = trimmed
-            stages.append({"stage": f"noncore:{key}",
-                           "before_chars": before_chars,
-                           "after_chars": _size(trimmed)})
-            current = measured()
-        # 3. G/C/R evidence blocks (calibration facts: keep them longer).
-        for key in ("implementation_r_evidence", "cost_evidence"):
-            if current["tokens"] <= max_tokens:
-                break
-            value = context.get(key)
-            if not isinstance(value, dict) or not value:
-                continue
-            before_chars = _size(value)
-            target = max(300, int(before_chars * 0.5))
-            trimmed, info = trim_evidence_block(value, target, kind=key)
-            context[key] = trimmed
-            stages.append({"stage": f"gcr_evidence:{key}",
-                           "before_chars": before_chars,
-                           "after_chars": _size(trimmed),
-                           **info})
-            current = measured()
-        # Repeated halving of whatever remains outside the protected core.
-        rounds = 0
-        while current["tokens"] > max_tokens and rounds < 10:
-            rounds += 1
-            progressed = False
-            for key in ("harness_capability", "capability_version",
-                        "retrieval_evidence", "hplus_feedback",
-                        "prediction_reminders", "notes",
-                        "g_candidate_evidence",
-                        "implementation_r_evidence", "cost_evidence"):
-                if current["tokens"] <= max_tokens:
-                    break
-                value = context.get(key)
-                if value in (None, {}, [], ""):
-                    continue
-                before_chars = _size(value)
-                if isinstance(value, dict):
-                    kind = ("capability" if key == "harness_capability"
-                            else "retrieval_evidence" if key
-                            == "retrieval_evidence" else key
-                            if key in ("g_candidate_evidence", "cost_evidence",
-                                       "implementation_r_evidence")
-                            else "generic")
-                    target = max(120, int(before_chars * 0.6))
-                    trimmed, _info = trim_evidence_block(value, target,
-                                                         kind=kind)
-                elif isinstance(value, list):
-                    trimmed = value[:max(0, len(value) - 1)]
-                else:
-                    trimmed = value[:max(0, len(value) - 100)]
-                if _size(trimmed) >= before_chars:
-                    continue
-                context[key] = trimmed
-                progressed = True
-                stages.append({"stage": f"noncore_round:{key}",
-                               "before_chars": before_chars,
-                               "after_chars": _size(trimmed)})
-                current = measured()
-            if not progressed:
-                break
-        # 3b. G/C/R evidence at its irreducible minimum: keep the grades and
-        # counts, replace per-case bodies with a reference. This is the last
-        # step before the protected core is declared unsendable.
-        for key in ("g_candidate_evidence", "implementation_r_evidence",
-                    "cost_evidence"):
-            if current["tokens"] <= max_tokens:
-                break
-            value = context.get(key)
-            if not isinstance(value, dict) or not value:
-                continue
-            before_chars = _size(value)
-            summary = _gcr_evidence_summary(key, value)
-            if _size(summary) >= before_chars:
-                continue
-            context[key] = summary
-            stages.append({"stage": "gcr_evidence:summary",
-                           "block": key,
-                           "before_chars": before_chars,
-                           "after_chars": _size(summary)})
-            current = measured()
-        # 3c. Optional non-core context at its irreducible minimum. The
-        # stored context and `orx inspect` keep the full material; the model
-        # gets a named pointer rather than an oversized request.
-        for key in ("prediction_reminders", "hplus_feedback", "notes",
-                    "capability_version", "harness_capability",
-                    "retrieval_evidence"):
-            if current["tokens"] <= max_tokens:
-                break
-            value = context.get(key)
-            if value in (None, {}, [], ""):
-                continue
-            before_chars = _size(value)
-            context[key] = {
-                "omitted_for_size": True,
-                "detail_ref": "the stored prediction context",
-                "note": ("this optional block was reduced to a reference to "
-                         "keep the full request within its bound; the stored "
-                         "context keeps the complete value"),
-            }
-            stages.append({"stage": "noncore:summary", "block": key,
-                           "before_chars": before_chars,
-                           "after_chars": _size(context[key])})
-            current = measured()
-        # 4. History at its irreducible minimum: counts-only report.
-        block = context.get("prediction_execution_pairs")
-        if current["tokens"] > max_tokens and isinstance(block, dict) \
-                and (block.get("pairs") or block.get("same_task_comparisons")):
-            context["prediction_execution_pairs"] = _history_summary(block)
-            stages.append({"stage": "history_feedback:summary",
-                           "summarised": True})
-            current = measured()
-    if current["tokens"] > max_tokens and (context.get("local_attempt_changes") or {}).get("groups"):
-        # Match the joint path: exhaust optional pointers before sacrificing
-        # the last complete contrast, without changing requests lacking it.
-        for key in (*noncore_keys, "prediction_execution_pairs"):
-            if current["tokens"] <= max_tokens:
-                break
-            if context.get(key):
-                context.pop(key)
-                stages.append({"stage": "optional_minimum", "block": key})
-                current = measured()
-    if current["tokens"] > max_tokens:
-        _drop_changes(request, stages, "hard_input_limit_after_other_material_reduced", keep=0)
-        current = measured()
-    core = _core_sizes(request, system_prompt)
-    over = current["tokens"] > max_tokens
-    block: Dict[str, Any] = {
-        "chars": current["chars"],
-        "body_chars": current["body_chars"],
-        "system_prompt_chars": current["system_prompt_chars"],
-        "context_fragment_chars": _size(
-            request.get("prediction_context") or {}),
-        "estimator": current["estimator"],
-        "token_estimator": current["estimator"],
-        "chars_estimator": (
-            "characters = system prompt + JSON body string length; the "
-            "chars/4 conversion is a LEGACY bound only"),
-        "tokens": current["tokens"],
-        "token_basis": current["basis"],
-        "bound_tokens": max_tokens,
-        "bound_chars": budget["char_bound"],
-        "budget": {
-            "budget_tokens": budget["declared_tokens"],
-            "reserved_output_tokens": budget["reserved_output_tokens"],
-            "input_tokens": max_tokens,
-            "chars_per_token": budget["chars_per_token"],
-            "bound_chars": budget["char_bound"],
-            "source": budget["source"],
-            "estimator": current["estimator"],
-        },
-        "within_bound": not over,
-        "sendable": not over,
+    selected = _delivery_snapshot(request)
+    changes_audit = _changes_audit(request)
+    joint_audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("joint_material") or {})
+    core = measure_request(_protected_request(request), system_prompt, provider=provider)
+    _refresh_material(request, selected)
+    current = measure_request(request, system_prompt, provider=provider)
+    stages = []
+    if core["tokens"] <= budget["tokens"]:
+        while current["tokens"] > budget["tokens"] and _trim_one(request, stages, selected):
+            current = measure_request(request, system_prompt, provider=provider)
+    over = current["tokens"] > budget["tokens"]
+    changes = _finish_changes_audit(request, changes_audit, stages)
+    if request.get("candidates"):
+        joint_audit.update(delivered=_joint_delivery(request),
+            shared_chars=_size(request["prediction_context"]) + _size(request.get("shared_history") or {}),
+            candidate_material_chars={row["candidate_id"]: _size(row["prediction_context"])
+                                      for row in request["candidates"]},
+            retained_shared_fact_bodies=len(request.get("shared_history") or {}),
+            gcr_soft_reference_chars=gcr_evidence_budget_chars(), attempt_changes=changes)
+    core_sizes = {**_core_sizes(request, system_prompt),
+                  "tokens": core["tokens"], "token_basis": core["basis"]}
+    return {
+        **current, "token_basis": current["basis"],
+        "context_fragment_chars": _size(request.get("prediction_context") or {}),
+        "bound_tokens": budget["tokens"], "bound_chars": budget["char_bound"], "budget": budget,
+        "within_bound": not over, "sendable": not over,
         "before": {"tokens": before["tokens"], "chars": before["chars"]},
-        "core": core,
-        "n_trim_stages": len(stages),
-        "trimming": stages,
-        "attempt_changes": _finish_changes_audit(request, changes_audit, stages),
-        "wire": {
-            "measured_object": "the request WITHOUT request_size",
-            "excluded_keys": list(WIRE_EXCLUDED_REQUEST_KEYS),
-            "note": ("request_size is LOCAL diagnostics: the provider "
-                     "receives the request without it, and the budget "
-                     "measures that exact wire object"),
-        },
+        "core": core_sizes, "joint_material": joint_audit, "attempt_changes": changes,
+        "material_delivery": _delivery_report(request, selected, stages, provider=provider),
+        "delivery_scope": ("final assembled request, not a transport receipt; "
+                           "provider_called records invocation separately"),
+        "soft_allocation_chars": {
+            "history_feedback": history_feedback_budget_chars(),
+            "gcr_evidence": gcr_evidence_budget_chars(), "noncore": noncore_budget_chars()},
+        "n_trim_stages": len(stages), "trimming": stages,
+        "over_budget": ({
+            "excess_tokens": current["tokens"] - budget["tokens"],
+            "core_chars": core_sizes["core_chars"],
+            "reason": ("protected_core_exceeds_input_budget" if core["tokens"] > budget["tokens"]
+                       else "irreducible_material_exceeds_input_budget"),
+        } if over else None),
+        "wire": {"excluded_keys": list(WIRE_EXCLUDED_REQUEST_KEYS),
+                 "measurement_scope": ("complete messages plus template/schema accounting; "
+                                       "local diagnostics excluded")},
     }
-    if over:
-        block["over_budget"] = {
-            "excess_tokens": current["tokens"] - max_tokens,
-            "excess_chars": current["chars"] - int(
-                budget["char_bound"]),
-            "core_chars": core["core_chars"],
-            "note": ("the WHOLE request exceeds the deployment's input "
-                     "bound even after the history feedback and other "
-                     "non-core blocks were reduced; the request is NOT sent. "
-                     "The protected core is the system prompt + the current "
-                     "task + the candidate + the execution constraints + "
-                     "the prediction contract. Raise "
-                     "OR_HARNESS_INPUT_BUDGET_TOKENS, shorten the task/"
-                     "system prompt, or narrow the history window."),
-        }
-    return block

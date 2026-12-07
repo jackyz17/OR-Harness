@@ -313,8 +313,8 @@ class TestCostBasisPersistence(HarnessTestCase):
         with patch.dict('os.environ', {'OR_HARNESS_GCR_EVIDENCE_CHARS': '100000'}):
             single = build_strategy_outcome_request(self.context, self.candidates[0])
             joint = build_joint_strategy_outcome_request(self.context, self.candidates)
-        self.assertEqual(single['prediction_context']['budget_limits']['gcr_evidence']['budget_chars'], 100000)
-        self.assertEqual(joint['request_size']['joint_material']['gcr_ceiling_chars'], 100000)
+        self.assertEqual(single['request_size']['soft_allocation_chars']['gcr_evidence'], 100000)
+        self.assertEqual(joint['request_size']['joint_material']['gcr_soft_reference_chars'], 100000)
 
     def test_anchor_guidance_reuses_c_program_and_preserves_r_instructions(self):
         view = self.context.provider_view(g_candidate=self.candidates[0], apply_budgets=False)

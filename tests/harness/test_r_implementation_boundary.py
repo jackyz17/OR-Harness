@@ -1,5 +1,6 @@
 """R terminal boundaries and light history projections, with no real model."""
 import copy
+import os
 import time
 import unittest
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from or_harness.world_model.implementation_facts import implementation_window
 from or_harness.world_model.history_retrieval import (
     _evaluation_fact, select_r_history_evidence,
 )
-from or_harness.world_model.request_budget import trim_evidence_block, _gcr_evidence_summary
+from or_harness.world_model.request_budget import enforce_full_request_budget, trim_evidence_block
 
 
 class TestTerminalBoundary(unittest.TestCase):
@@ -135,16 +136,15 @@ class TestRHistoryMaterial(unittest.TestCase):
         return _pool_row(name, solver=solver, evaluation=_r_evaluation(name, events={
             'implementation_failure': label, 'timeout': 0, 'environment_failure': 0}))
 
-    def test_work_is_bounded_and_identifies_actual_or_planned_source(self):
+    def test_work_is_complete_and_identifies_actual_or_planned_source(self):
         row = self.row('actual')
         row['method']['actual'] = {'name': ' actual method ', 'steps': [' observed  operation '] + ['x'*500]*4}
         block = self.block([row])
         work = block['cases'][0]['work']
         self.assertEqual(work['source'], 'performed')
         self.assertEqual(work['name'], 'actual method')
-        self.assertEqual(work['steps'][0], 'observed operation')
-        self.assertEqual(len(work['steps']), 3)
-        self.assertTrue(all(len(step) <= 160 for step in work['steps']))
+        self.assertEqual(work['steps'], [s.strip() for s in row['method']['actual']['steps']])
+        self.assertEqual(len(work['steps']), 5)
         row['method']['actual'] = None
         planned = self.block([row])['cases'][0]['work']
         self.assertEqual(planned['source'], 'planned')
@@ -173,7 +173,7 @@ class TestRHistoryMaterial(unittest.TestCase):
                 self.assertEqual(result['label'], label)
                 self.assertEqual(result['basis'], 'saved window facts')
 
-    def test_delivered_counts_refresh_after_trim_and_summary(self):
+    def test_delivered_counts_refresh_after_row_trim_and_budget_refusal(self):
         rows = [self.row('known'), self.row('unknown', None), self.row('other', 1, 'ortools')]
         block = self.block(rows)
         def counts(value):
@@ -189,9 +189,13 @@ class TestRHistoryMaterial(unittest.TestCase):
             known = lambda c: c['events']['implementation_failure']['label'] in (0, 1)
             self.assertEqual(counts(trimmed), (len(same), sum(known(c) for c in cases), sum(known(c) for c in same)))
             self.assertEqual(trimmed['selection']['n_included'], len(cases))
-            summary = _gcr_evidence_summary('implementation_r_evidence', trimmed)
-            self.assertEqual(counts(summary), (0, 0, 0))
-            self.assertEqual(summary['selection']['n_cases_included'], 0)
+        request = {'prediction_context': {'implementation_r_evidence': copy.deepcopy(block)}}
+        with patch.dict(os.environ, {'OR_HARNESS_INPUT_BUDGET_TOKENS': '100'}):
+            size = enforce_full_request_budget(request, '')
+        self.assertFalse(size['sendable'])
+        delivered = request['prediction_context']['implementation_r_evidence']
+        self.assertEqual(counts(delivered), (0, 0, 0))
+        self.assertEqual(delivered['selection']['n_cases_included'], 0)
         self.assertEqual(block, frozen)
 
 
