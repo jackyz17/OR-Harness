@@ -185,7 +185,7 @@ class TestBatchRetrieval(HarnessTestCase):
                 recall_vectors(self.h, task()["text"], query_vector=self.backend._embed("allocate"),
                                deadline=time.monotonic() + .035)
 
-    def test_overrun_while_saving_pending_predictions_leaves_terminal_receipts(self):
+    def test_overrun_while_saving_pending_predictions_rolls_back_batch(self):
         original = self.h.strategy_predictions._save_with_conditions
         monotonic = time.monotonic
         elapsed = 0
@@ -205,11 +205,12 @@ class TestBatchRetrieval(HarnessTestCase):
         self.assertEqual(result["failure"]["kind"], "preprocessing_overrun")
         self.assertEqual(result["model_calls_made"], 0)
         self.assertEqual(self.h.world_model.requests, [])
-        self.assertEqual(len(result["candidates"]), len(CANDIDATES))
-        for row in result["candidates"]:
-            prediction = self.h.get_strategy_outcome_prediction(row["prediction_id"])
-            self.assertEqual(prediction.trace.model_info["call_state"], "returned")
-            self.assertFalse(prediction.trace.model_info["provider_called"])
+        # The absolute SQL deadline now aborts the atomic pending batch,
+        # before it can commit incomplete in-flight prediction receipts.
+        self.assertFalse(result["authorization"]["allowed"])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.h.strategy_predictions.query(task_id=task()["task_id"]), [])
+        self.assertFalse(any(a.status == "running" for a in self.h.actions.query()))
         self.assertEqual(self.h.store.conn.execute("SELECT COUNT(*) FROM runtime_inputs").fetchone()[0], 0)
 
     def test_reserve_defaults_legacy_override_and_validation(self):

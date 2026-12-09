@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -284,6 +285,97 @@ class BudgetExhausted(Exception):
         self.view = view or {}
 
 
+class _PlanningCursor(sqlite3.Cursor):
+    """One invocation deadline for SQL work and waits, not 30s per statement."""
+
+    def _run(self, operation, *args, sql=None):
+        from or_harness.planning_runtime import current_run, count
+        from or_harness.deadline import PlanningDeadlineExceeded
+        run = current_run()
+        rollback = sql is not None and sql.lstrip().upper().startswith(("ROLLBACK", "RELEASE SAVEPOINT"))
+        if not rollback:
+            self.connection._planning_budget()
+        started = time.monotonic()
+        try:
+            result = operation(*args)
+            if run is not None and not rollback:
+                run.check("database")
+            return result
+        except sqlite3.OperationalError as exc:
+            if run is not None and time.monotonic() >= run.active_deadline and not rollback:
+                run.failed_phase = "database_wait" if "locked" in str(exc) or "busy" in str(exc) else "database"
+                raise PlanningDeadlineExceeded(
+                    "planning" if run.provider_started else "preprocessing", stage=run.failed_phase) from exc
+            raise
+        finally:
+            if run is not None:
+                run.timings["database"] += max(0.0, time.monotonic() - started)
+                if sql is not None:
+                    count("database_statements")
+
+    def execute(self, sql, parameters=()):
+        return self._run(super().execute, sql, parameters, sql=sql)
+
+    def executemany(self, sql, parameters):
+        return self._run(super().executemany, sql, parameters, sql=sql)
+
+    def executescript(self, sql):
+        return self._run(super().executescript, sql, sql=sql)
+
+    def fetchone(self):
+        return self._run(super().fetchone)
+
+    def fetchmany(self, size=None):
+        return self._run(super().fetchmany, *(() if size is None else (size,)))
+
+    def fetchall(self):
+        return self._run(super().fetchall)
+
+    def __next__(self):
+        return self._run(super().__next__)
+
+
+class _PlanningConnection(sqlite3.Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._planning_busy_ms = 30000
+        self.set_progress_handler(self._planning_progress, 1000)
+
+    @staticmethod
+    def _planning_progress():
+        from or_harness.planning_runtime import current_run
+        run = current_run()
+        return int(run is not None and time.monotonic() >= run.active_deadline)
+
+    def _planning_budget(self):
+        from or_harness.planning_runtime import current_run
+        run = current_run()
+        if run is not None:
+            run.check("database")
+        limit = min(30000, max(0, math.ceil((run.active_deadline - time.monotonic()) * 1000))) if run else 30000
+        if limit != self._planning_busy_ms:
+            # Bypass the overridden execute path for this connection setting.
+            sqlite3.Connection.cursor(self, factory=sqlite3.Cursor).execute(
+                f"PRAGMA busy_timeout={limit}")
+            self._planning_busy_ms = limit
+
+    def cursor(self, *args, **kwargs):
+        kwargs.setdefault("factory", _PlanningCursor)
+        return super().cursor(*args, **kwargs)
+
+    def execute(self, sql, parameters=()):
+        return self.cursor().execute(sql, parameters)
+
+    def executemany(self, sql, parameters):
+        return self.cursor().executemany(sql, parameters)
+
+    def executescript(self, sql):
+        return self.cursor().executescript(sql)
+
+    def commit(self):
+        return self.cursor()._run(super().commit, sql="COMMIT")
+
+
 class Store:
     """A single SQLite file holding both memory layers plus the cold archive.
 
@@ -298,16 +390,25 @@ class Store:
         self._lock_path = self.home / ".or_harness.lock"
         self._thread_lock = threading.RLock()
         self._local = threading.local()
-        self._init_schema()
+        try:
+            self._init_schema()
+        except BaseException:
+            self.close()
+            raise
 
     # -- connection management -------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0,
+                               factory=_PlanningConnection)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -331,7 +432,7 @@ class Store:
     # -- locking ----------------------------------------------------------------
 
     @contextlib.contextmanager
-    def locked(self) -> Iterator[None]:
+    def locked(self, *, deadline=None) -> Iterator[None]:
         """Thread + cross-process write lock, RE-ENTRANT within a thread.
 
         The lock is held twice whenever a caller deliberately groups several
@@ -341,7 +442,8 @@ class Store:
         twice would deadlock the process against itself; the depth counter
         keeps the OUTER acquisition as the only real one.
         """
-        with self._thread_lock:
+        from or_harness.planning_runtime import timed_lock, flock
+        with timed_lock(self._thread_lock, deadline=deadline, name="store_thread_lock"):
             depth = getattr(self._local, "lock_depth", 0)
             if depth > 0:
                 self._local.lock_depth = depth + 1
@@ -354,7 +456,7 @@ class Store:
             try:
                 lock_fd = os.open(str(self._lock_path), os.O_CREAT | os.O_RDWR, 0o644)
                 if fcntl is not None:
-                    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                    flock(lock_fd, fcntl.LOCK_EX, deadline=deadline, name="store_file_lock")
                 self._local.lock_depth = 1
                 yield
             finally:

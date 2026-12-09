@@ -6,6 +6,7 @@ an explicit lease, consumption and capacity limit; prediction_contexts keeps
 the small audit manifest after consumption.
 """
 from __future__ import annotations
+from or_harness.planning_runtime import timed_function
 
 import copy
 import hashlib
@@ -388,6 +389,7 @@ def expire_contexts(store):
         release_context(store, row["context_id"], reason="expired")
 
 
+@timed_function("context_persist")
 def persist_context(store, context):
     """One bounded input plus a durable, small manifest of actual references."""
     expire_contexts(store)
@@ -512,7 +514,8 @@ def lease_context(store, context):
     try:
         yield
     finally:
-        with store.transaction() as conn:
+        from or_harness.planning_runtime import cleanup
+        with cleanup(), store.transaction() as conn:
             conn.execute("UPDATE runtime_inputs SET in_use=MAX(0,in_use-1) WHERE context_id=?",
                          (context.context_id,))
             row = conn.execute("SELECT in_use,expires_at FROM runtime_inputs WHERE context_id=?",

@@ -77,6 +77,44 @@ PYTHONPATH=src:tests/harness python3 -m unittest discover -s tests/harness -q
 
 See [H+ experiment modes](docs/validation/hplus_binary.md) and [fixed-memory testing](docs/world_model/snapshot_lifecycle.md#fixed-memory-testing-with-per-question-copies) for the available experiment paths.
 
+### WM budget deployment
+
+`OR_HARNESS_INPUT_BUDGET_TOKENS` defaults to **100000 effective input tokens**,
+including system/user messages, template accounting and the JSON Schema allowance.
+Generation space is independent. A 12288-token output limit therefore requires
+at least **112288 tokens** of effective server context capacity; thinking is
+already inside that output limit. Joint candidates share one request/output
+reservation, rather than multiplying it by the candidate count.
+
+For vLLM, verify the resolved `max_model_len` from the running service's startup
+configuration/logs (or `/v1/models` if that version exposes it), together with the
+actual model revision, `max_position_embeddings` and `rope_scaling`.
+[`--max-model-len` covers prompt plus output](https://docs.vllm.ai/en/latest/configuration/engine_args/).
+A model alias does not establish the deployed capacity. Harness does not discover
+that capacity automatically; `request_size.budget.total_context_tokens` reports
+the required allowance, not the server's observed limit.
+
+Example WM-side settings for that output allowance:
+
+```bash
+export OR_HARNESS_INPUT_BUDGET_TOKENS=100000
+export OR_WM_MAX_TOKENS=12288
+export OR_WM_TOKENIZER_PATH=/absolute/path/to/deployed-model-tokenizer
+```
+
+An explicit `--wm-max-tokens` overrides `OR_WM_MAX_TOKENS`; with neither set, the
+Provider's output default remains 8192. Check the final CLI arguments from any
+deployment wrapper. These settings do not configure the host solving Agent.
+
+The optional tokenizer requires `transformers` in Harness's Python environment
+and matching local tokenizer/revision/chat-template files, including any server
+template customization. Loading is local-only. Without `OR_WM_TOKENIZER_PATH`
+(or an explicitly supplied tokenizer), measurement remains a **labelled
+conservative estimate**, not verified model tokens. Inspect `request_size`'s
+`token_basis`, `is_estimate` and `server_usage_verified`; even local tokenization
+reserves Schema space separately. Compare with `observed_prompt_tokens` only
+after an actual call. Estimated counts alone cannot certify capacity compatibility.
+
 ## License
 
 MIT

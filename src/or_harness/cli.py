@@ -6,7 +6,6 @@ Exit codes: 0 success; 2 usage/precondition error; 1 crash.
 """
 
 from __future__ import annotations
-
 import argparse
 import copy
 import json
@@ -16,6 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from or_harness.api import ORHarness
+from or_harness.planning_runtime import timed_function
+from or_harness.planning_ownership import bounded_plan_command
 from or_harness.core.coupling import CIRFormatError
 from or_harness.core.schema import ExecutionRecord
 from or_harness.core.storage import BudgetExhausted, StorageError
@@ -169,6 +170,7 @@ def _wm_timeout(args) -> float:
         "timeout_s"].default)
 
 
+@timed_function("harness_open")
 def _harness(args) -> ORHarness:
     weights = None
     if getattr(args, "cost_weights", None):
@@ -1867,6 +1869,7 @@ def cmd_enforce_window(args) -> int:
 
 
 
+@bounded_plan_command
 def cmd_plan_next(args) -> int:
     h = _harness(args)
     try:
@@ -3247,14 +3250,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         # per-command handler is exactly how one entry point ends up without
         # one.
         payload = _cir_error_payload(exc)
+        if hasattr(exc, "planning_performance"):
+            payload["performance"] = exc.planning_performance
         return _fail_structured(
             payload,
             f"CIR rejected ({payload['cause']}): {payload['detail']} "
             f"{payload['hint']}")
     except (ValueError, StorageError, FileNotFoundError, json.JSONDecodeError) as exc:
-        return _fail(f"{type(exc).__name__}: {exc}")
+        return _fail(f"{type(exc).__name__}: {exc}", result=(
+            {"performance": exc.planning_performance} if hasattr(exc, "planning_performance") else None))
     except Exception as exc:  # pragma: no cover - crash guard
-        return _fail(f"unexpected {type(exc).__name__}: {exc}", exit_code=1)
+        return _fail(f"unexpected {type(exc).__name__}: {exc}", exit_code=1, result=(
+            {"performance": exc.planning_performance} if hasattr(exc, "planning_performance") else None))
 
 
 if __name__ == "__main__":

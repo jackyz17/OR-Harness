@@ -40,6 +40,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Sequence
 
+from or_harness.planning_runtime import timed_function
 from or_harness.core.schema import (
     COST_DIMENSIONS, PREDICTED_COST_DIMENSIONS, CostVector, ProblemProfile,
     group_key,
@@ -783,11 +784,12 @@ COST_SCOPE_CONVENTION: Dict[str, Any] = {
              "the new C calibration."),
 }
 
+@timed_function("material_assembly")
 def build_strategy_outcome_request(
         context: Any, candidate: CandidateRef,
         *, benefit_baseline_hint: Optional[Dict[str, Any]] = None,
         benefit_convention: Optional[Dict[str, Any]] = None,
-        provider: Any = None, finalize: bool = True, harness: Any = None
+        provider: Any = None, finalize: bool = True, harness: Any = None, deadline=None
         ) -> Dict[str, Any]:
     """Assemble the provider request for one candidate under one context.
 
@@ -945,7 +947,7 @@ def build_strategy_outcome_request(
     if finalize:
         _attach_attempt_changes(request, context, [view], harness)
     return (_finalize_request_size(request, STRATEGY_OUTCOME_SYSTEM_PROMPT,
-                                   provider=provider) if finalize else request)
+                                   provider=provider, deadline=deadline) if finalize else request)
 
 
 JOINT_OUTPUT_FORMAT_INSTRUCTIONS = (
@@ -1052,8 +1054,9 @@ def _attach_attempt_changes(request, context, selected_views, harness):
         "source": "frozen published observations plus live adjacent-evidence checks"}
 
 
+@timed_function("material_assembly")
 def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
-                                        benefit_convention=None, harness=None):
+                                        benefit_convention=None, harness=None, deadline=None):
     """One frozen background, signal-specific selections, one measured request."""
     from or_harness.world_model.conditions import digest
     if not candidates:
@@ -1083,7 +1086,7 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
     prepare = getattr(provider, "prepare_request", None)
     if callable(prepare):
         request = prepare(request)
-    return _finalize_request_size(request, system_prompt_for_request(request), provider=provider)
+    return _finalize_request_size(request, system_prompt_for_request(request), provider=provider, deadline=deadline)
 
 
 def _cap_displayed_pairs(request: Dict[str, Any]) -> None:
@@ -1128,7 +1131,7 @@ def _cap_displayed_pairs(request: Dict[str, Any]) -> None:
 
 def _finalize_request_size(request: Dict[str, Any],
                            system_prompt: str,
-                           *, provider: Any = None) -> Dict[str, Any]:
+                           *, provider: Any = None, deadline=None) -> Dict[str, Any]:
     """Measure the WHOLE request and enforce the deployment's input bound.
 
     The complete messages, template/schema allowance and material share one
@@ -1142,7 +1145,7 @@ def _finalize_request_size(request: Dict[str, Any],
     for row in request.get("candidates") or []:
         _cap_displayed_pairs({"prediction_context": row["prediction_context"]})
     request["request_size"] = enforce_full_request_budget(
-        request, system_prompt, provider=provider)
+        request, system_prompt, provider=provider, deadline=deadline)
     from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION, joint_response_schema, schema_diagnostics
     if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION:
         request["request_size"]["wire"].update(response_format="json_schema",
@@ -1880,7 +1883,8 @@ class StrategyOutcomeService:
             try:
                 check_context_deadline(self.store, context, preprocessing_deadline)
                 request = build_joint_strategy_outcome_request(context, candidates,
-                    provider=self.provider, benefit_convention=benefit_convention, harness=self._harness())
+                    provider=self.provider, benefit_convention=benefit_convention, harness=self._harness(),
+                    deadline=preprocessing_deadline)
                 check_context_deadline(self.store, context, preprocessing_deadline)
             except PlanningDeadlineExceeded:
                 raise
@@ -1931,18 +1935,23 @@ class StrategyOutcomeService:
             elif deadline is not None and time.monotonic() >= deadline:
                 failure = {"kind": "planning_timeout", "detail": "planning deadline elapsed before provider invocation"}
             else:
-                called = True
                 try:
                     from or_harness.world_model.provider import HttpChatProvider
+                    from or_harness.planning_runtime import provider_call
                     kwargs = ({"deadline": deadline}
                               if getattr(self.provider.predict, "__func__", None) is HttpChatProvider.predict else {})
-                    result = self.provider.predict(request, timeout_s=(
-                        max(.001, deadline - time.monotonic()) if deadline is not None else None), **kwargs)
+                    with provider_call():
+                        called = True
+                        result = self.provider.predict(request, timeout_s=(
+                            max(.001, deadline - time.monotonic()) if deadline is not None else None), **kwargs)
                 except Exception as exc:
                     result = getattr(exc, "provider_result", None)
                     failure = diagnose_provider_failure(result, exc)
             final_answer = _take_final_answer(result)
             if isinstance(result, dict) and result.get("not_configured"):
+                if called:
+                    from or_harness.planning_runtime import unconfigured_call
+                    unconfigured_call()
                 called = False
                 failure = {"kind": "not_configured", "detail": result.get("error")}
             if failure is None and not isinstance(result, dict):
@@ -2073,7 +2082,7 @@ class StrategyOutcomeService:
             request = build_strategy_outcome_request(
                 context, candidate, benefit_baseline_hint=benefit_baseline_hint,
                 benefit_convention=benefit_convention,
-                provider=self.provider, harness=self._harness())
+                provider=self.provider, harness=self._harness(), deadline=preprocessing_deadline)
             check_context_deadline(self.store, context, preprocessing_deadline)
             pending = self._failed(context, candidate, "invalid",
                 "provider call started; result and usage are unknown until a response is saved",
@@ -2138,16 +2147,18 @@ class StrategyOutcomeService:
                 from or_harness.world_model.conditions import release_context
                 release_context(self.store, context.context_id, reason="preprocessing_overrun")
                 return prediction
-            provider_called = True
             try:
-                try:
-                    from or_harness.world_model.provider import HttpChatProvider
-                    kwargs = ({"deadline": deadline}
-                              if getattr(self.provider.predict, "__func__", None) is HttpChatProvider.predict else {})
-                    result = self.provider.predict(wire_request,
-                        timeout_s=(max(.001, deadline - time.monotonic()) if deadline is not None else None), **kwargs)
-                except TypeError:
-                    result = self.provider.predict(wire_request)
+                from or_harness.planning_runtime import provider_call
+                with provider_call():
+                    provider_called = True
+                    try:
+                        from or_harness.world_model.provider import HttpChatProvider
+                        kwargs = ({"deadline": deadline}
+                                  if getattr(self.provider.predict, "__func__", None) is HttpChatProvider.predict else {})
+                        result = self.provider.predict(wire_request,
+                            timeout_s=(max(.001, deadline - time.monotonic()) if deadline is not None else None), **kwargs)
+                    except TypeError:
+                        result = self.provider.predict(wire_request)
             except Exception as exc:  # provider adapter failure
                 # The contract vocabulary has ONE honest word for "a prediction
                 # was attempted and did not produce one": ``invalid``. The
@@ -2163,6 +2174,8 @@ class StrategyOutcomeService:
                 save_result(prediction)
                 return prediction
             if result.get("not_configured"):
+                from or_harness.planning_runtime import unconfigured_call
+                unconfigured_call()
                 prediction = self._failed(
                     context, candidate, "contract_only",
                     str(result.get("error") or "provider not configured"),

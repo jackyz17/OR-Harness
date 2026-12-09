@@ -22,6 +22,7 @@ only and never filters by verification state.
 """
 
 from __future__ import annotations
+from or_harness.planning_runtime import timed_function
 
 import copy
 import hashlib
@@ -480,6 +481,7 @@ class BeliefSnapshot:
                                             evidence_ref)
 
 
+@timed_function("strategic_knowledge")
 def verified_knowledge_view(profile: ProblemProfile, sbank,
                              ) -> Dict[str, List[Dict[str, Any]]]:
     """Layer normally published knowledge by its recorded audit state.

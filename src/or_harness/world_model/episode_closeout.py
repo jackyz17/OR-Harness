@@ -54,6 +54,7 @@ Design boundaries (the reasons this module is shaped the way it is):
 """
 
 from __future__ import annotations
+from or_harness.planning_runtime import timed_function
 
 import copy
 import hashlib
@@ -4779,6 +4780,7 @@ def publish_paired_feedback(harness, block: Dict[str, Any]) -> None:
             (PAIRED_FEEDBACK_KEY, harness.store.dumps(block)))
 
 
+@timed_function('paired_feedback')
 def paired_feedback_for_context(harness, *,
                                 model_identity: Optional[str] = None
                                 ) -> Dict[str, Any]:
@@ -5303,6 +5305,7 @@ def _live_validity_correction(harness, evaluation
     return False, {}
 
 
+@timed_function('calibration')
 def calibration_summary_for_context(harness, *,
                                     policy: Optional[CalibrationPolicy] = None,
                                     model_identity: Optional[str] = None

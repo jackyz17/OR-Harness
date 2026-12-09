@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from or_harness.core.storage import StorageError
+from or_harness.planning_runtime import check, timed_function
 
 
 class PreparedTask(dict):
@@ -74,6 +75,7 @@ def open_regular(path):
 def _digest(stream, output=None):
     digest, size = hashlib.sha256(), 0
     for block in iter(lambda: stream.read(1024 * 1024), b""):
+        check("input_freeze")
         digest.update(block)
         size += len(block)
         if output is not None:
@@ -81,6 +83,7 @@ def _digest(stream, output=None):
     return digest.hexdigest(), size
 
 
+@timed_function("input_freeze")
 def prepare_task_inputs(task, home):
     """Freeze sources once per preparation; no file bodies enter task JSON."""
     if isinstance(task, PreparedTask):

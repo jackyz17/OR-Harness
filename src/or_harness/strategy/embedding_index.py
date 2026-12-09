@@ -52,11 +52,13 @@ import threading
 import time
 import urllib.request
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence, Tuple
 
 from or_harness.core.schema import ExecutionRecord, StrategicEntry
 from or_harness.deadline import check_deadline, PlanningDeadlineExceeded
+from or_harness.planning_runtime import timed_function
 #: ONE digest convention across the harness: the same truncation, the same
 #: sort-keys/compact separators, the same ``default=str`` width rules. The
 #: helper is imported rather than re-implemented so an index digest can
@@ -94,7 +96,7 @@ _THREAD_LOCKS_GUARD = threading.Lock()
 
 
 @contextmanager
-def _rebuild_lock(index_dir: Path):
+def _rebuild_lock(index_dir: Path, *, deadline=None):
     """Serialize index writes within a process (thread lock) and across
     processes (flock on a sidecar lock file)."""
     lock_path = Path(index_dir) / ".index_rebuild.lock"
@@ -102,10 +104,11 @@ def _rebuild_lock(index_dir: Path):
     key = str(lock_path.resolve())
     with _THREAD_LOCKS_GUARD:
         thread_lock = _THREAD_LOCKS.setdefault(key, threading.Lock())
-    with thread_lock:
+    from or_harness.planning_runtime import timed_lock, flock
+    with timed_lock(thread_lock, deadline=deadline, name="index_thread_lock"):
         with lock_path.open("a+b") as handle:
             if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                flock(handle.fileno(), fcntl.LOCK_EX, deadline=deadline, name="index_file_lock")
             try:
                 yield
             finally:
@@ -268,6 +271,7 @@ def validate_vectors(vectors: Any, count: int, *, dimension: int = 0
     return result
 
 
+@timed_function("embedding")
 def embed_queries(backend: EmbeddingBackend, texts: Sequence[str], *,
                   deadline: Optional[float] = None,
                   expected_dimension: int = 0) -> Dict[str, List[float]]:
@@ -533,6 +537,62 @@ def cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / math.sqrt(na * nb)
 
 
+def _read_only(*args, **kwargs):
+    raise TypeError("index snapshot is read-only; rebuild or upsert the index instead")
+
+
+class _IndexDict(dict):
+    __setitem__ = __delitem__ = clear = pop = popitem = setdefault = update = __ior__ = _read_only
+
+    def __deepcopy__(self, memo):
+        import copy
+        return {copy.deepcopy(k, memo): copy.deepcopy(v, memo) for k, v in self.items()}
+
+
+class _IndexList(list):
+    __setitem__ = __delitem__ = append = extend = insert = pop = remove = clear = reverse = sort = __iadd__ = __imul__ = _read_only
+
+    def __deepcopy__(self, memo):
+        import copy
+        return [copy.deepcopy(value, memo) for value in self]
+
+
+def _immutable(value, check=None):
+    if check is not None:
+        check("index_freeze")
+    if isinstance(value, dict):
+        for key, child in value.items():
+            value[key] = _immutable(child, check)
+        return _IndexDict(value)
+    if isinstance(value, list):
+        # Vector scalars are immutable already; avoid recursively visiting
+        # millions of floats. Non-vector containers still freeze recursively.
+        for index, child in enumerate(value):
+            if isinstance(child, (dict, list)):
+                value[index] = _immutable(child, check)
+        return _IndexList(value)
+    return value
+
+
+def _file_version(stat):
+    # Unlinking an atomically replaced file can change its ctime while an
+    # open descriptor still holds the same complete, frozen contents.
+    return [stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size]
+
+
+def index_read_scope(method):
+    """Share one pinned index view through nested context/recall calls."""
+    from functools import wraps
+    @wraps(method)
+    def wrapped(harness, *args, **kwargs):
+        index = getattr(harness, "embedding_index", None)
+        if index is None:
+            return method(harness, *args, **kwargs)
+        with index.read_scope(deadline=kwargs.get("deadline")):
+            return method(harness, *args, **kwargs)
+    return wrapped
+
+
 class EmbeddingIndex:
     """Atomic sidecar-JSON index over one embedding backend."""
 
@@ -540,6 +600,8 @@ class EmbeddingIndex:
                  backend: EmbeddingBackend):
         self.index_dir = Path(index_dir)
         self.backend = backend
+        self._read_scope = ContextVar("embedding_index_read_scope", default=None)
+        self._read_deadline = ContextVar("embedding_index_read_deadline", default=None)
 
     # -- paths -------------------------------------------------------------------
 
@@ -550,6 +612,129 @@ class EmbeddingIndex:
 
     # -- reads (never write anything) ----------------------------------------------
 
+    @contextmanager
+    def read_scope(self, *, deadline=None):
+        if self._read_scope.get() is not None:
+            previous = self._read_deadline.get()
+            token = self._read_deadline.set(deadline if previous is None else previous if deadline is None else min(previous, deadline))
+            try:
+                yield self
+            finally:
+                self._read_deadline.reset(token)
+            return
+        entries = {}
+        token = self._read_scope.set(entries)
+        deadline_token = self._read_deadline.set(deadline)
+        try:
+            yield self
+        finally:
+            for entry in entries.values():
+                if entry.get("handle") is not None:
+                    entry["handle"].close()
+            entries.clear()
+            self._read_scope.reset(token)
+            self._read_deadline.reset(deadline_token)
+
+    def _read(self, layer, *, items):
+        from or_harness.planning_runtime import stage, check as runtime_check, count, current_run
+        def check(name):
+            runtime_check(name)
+            check_deadline(self._read_deadline.get(), stage=name)
+        scope = self._read_scope.get()
+        owned = scope is None
+        entries = {} if owned else scope
+        path = self.path(layer)
+        try:
+            entry = entries.get(layer)
+            if entry is None:
+                check("index_load")
+                try:
+                    handle = path.open("r", encoding="utf-8")
+                except FileNotFoundError:
+                    entry = {"exists": False, "error": "index missing"}
+                except OSError as exc:
+                    entry = {"exists": True, "error": f"index unreadable: {exc}"}
+                else:
+                    version = _file_version(os.fstat(handle.fileno()))
+                    entry = {"exists": True, "handle": handle, "version": version}
+                    # Optional derived metadata speeds status-only callers.
+                    # Legacy indices need no migration: they parse once.
+                    try:
+                        metadata = json.loads(path.with_suffix(path.suffix + ".meta").read_text())
+                        if (metadata.get("index_version") == version
+                                and isinstance(metadata.get("model_id"), str)
+                                and type(metadata.get("dimension")) is int
+                                and metadata["dimension"] >= 0
+                                and type(metadata.get("count")) is int
+                                and metadata["count"] >= 0):
+                            entry["metadata"] = metadata
+                    except (OSError, ValueError, AttributeError):
+                        pass
+                    run = current_run()
+                    if run is not None:
+                        run.index_versions[layer] = version
+                entries[layer] = entry
+            else:
+                count("index_cache_hits")
+            if entry.get("error"):
+                return entry
+            if "payload" not in entry and (items or "metadata" not in entry):
+                with stage("index_load_parse"):
+                    handle = entry["handle"]
+                    if _file_version(os.fstat(handle.fileno())) != entry["version"]:
+                        raise EmbeddingBatchError("index changed in place during the frozen read")
+                    handle.seek(0)
+                    chunks = []
+                    while True:
+                        check("index_read")
+                        chunk = handle.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    count("index_full_parses")
+                    text = "".join(chunks)
+                    chunks.clear()
+                    payload = json.loads(text)
+                    del text
+                    check("index_parse")
+                    if _file_version(os.fstat(handle.fileno())) != entry["version"]:
+                        raise EmbeddingBatchError("index changed in place during the frozen read")
+                    if not isinstance(payload, dict):
+                        raise ValueError("index payload must be an object")
+                    entry["payload"] = _immutable(payload, check)
+                    entry["metadata"] = {k: payload.get(k) for k in ("model_id", "dimension")}
+                    entry["metadata"]["count"] = len(payload.get("items") or [])
+                    check("index_freeze")
+            return entry
+        except (OSError, ValueError) as exc:
+            # Deadline/batch failures are not an empty index.
+            if isinstance(exc, EmbeddingBatchError):
+                raise
+            entry = entries.get(layer, {})
+            entry.update(exists=True, error=f"index unreadable: {exc}")
+            entries[layer] = entry
+            return entry
+        finally:
+            if owned:
+                for entry in entries.values():
+                    if entry.get("handle") is not None:
+                        entry["handle"].close()
+
+    def _status(self, layer, entry):
+        if entry.get("error"):
+            return {"layer": layer, "exists": entry["exists"], "usable": False,
+                    "reason": entry["error"], "model_id": None, "dimension": None, "count": 0}
+        payload = entry["metadata"]
+        model_id, stored = payload.get("model_id"), payload.get("dimension")
+        reason = None
+        if model_id != self.backend.model_id:
+            reason = f"embedding model changed (was {model_id}, now {self.backend.model_id})"
+        elif self.backend.dimension and stored and int(self.backend.dimension) != int(stored):
+            reason = f"embedding dimension changed (index {stored}, backend {self.backend.dimension})"
+        return {"layer": layer, "exists": True, "usable": reason is None,
+                "reason": reason, "model_id": model_id, "dimension": stored,
+                "count": payload["count"]}
+
     def status(self, layer: str) -> Dict[str, Any]:
         """Health of one layer WITHOUT building it: existence, model id,
         dimension, item count, and whether it is usable by this backend.
@@ -557,35 +742,7 @@ class EmbeddingIndex:
         Read-only by construction (no mkdir, no rebuild) so ``recall`` /
         ``doctor`` can report honestly instead of triggering writes.
         """
-        path = self.path(layer)
-        if not path.exists():
-            return {"layer": layer, "exists": False, "usable": False,
-                    "reason": "index missing", "model_id": None,
-                    "dimension": None, "count": 0}
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            return {"layer": layer, "exists": True, "usable": False,
-                    "reason": f"index unreadable: {exc}", "model_id": None,
-                    "dimension": None, "count": 0}
-        model_id = payload.get("model_id")
-        items = payload.get("items") or []
-        if model_id != self.backend.model_id:
-            return {"layer": layer, "exists": True, "usable": False,
-                    "reason": (f"embedding model changed (was {model_id}, now "
-                               f"{self.backend.model_id})"),
-                    "model_id": model_id,
-                    "dimension": payload.get("dimension"), "count": len(items)}
-        current = self.backend.dimension
-        stored = payload.get("dimension")
-        if current and stored and int(current) != int(stored):
-            return {"layer": layer, "exists": True, "usable": False,
-                    "reason": (f"embedding dimension changed (index {stored}, "
-                               f"backend {current})"),
-                    "model_id": model_id, "dimension": stored,
-                    "count": len(items)}
-        return {"layer": layer, "exists": True, "usable": True, "reason": None,
-                "model_id": model_id, "dimension": stored, "count": len(items)}
+        return self._status(layer, self._read(layer, items=False))
 
     def load(self, layer: str) -> Dict[str, Any]:
         """The usable payload of one layer, or ``{}``.
@@ -596,13 +753,11 @@ class EmbeddingIndex:
         two different models are not comparable, so a stale index is never
         partially used.
         """
-        layer_status = self.status(layer)
+        entry = self._read(layer, items=True)
+        layer_status = self._status(layer, entry)
         if not layer_status["usable"]:
             return {}
-        try:
-            return json.loads(self.path(layer).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):  # pragma: no cover - raced delete
-            return {}
+        return entry["payload"]
 
     def items(self, layer: str) -> List[Dict[str, Any]]:
         """Index items of a usable layer (``[]`` when unusable)."""
@@ -782,6 +937,13 @@ class EmbeddingIndex:
             json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8")
         temporary.replace(target)
+        metadata = {key: payload.get(key) for key in ("model_id", "dimension")}
+        metadata.update(count=len(payload.get("items") or []),
+                        index_version=_file_version(target.stat()))
+        meta_path = target.with_suffix(target.suffix + ".meta")
+        meta_tmp = meta_path.with_suffix(meta_path.suffix + ".tmp")
+        meta_tmp.write_text(json.dumps(metadata), encoding="utf-8")
+        meta_tmp.replace(meta_path)
 
 
 def index_dir_for(home: os.PathLike[str] | str) -> Path:

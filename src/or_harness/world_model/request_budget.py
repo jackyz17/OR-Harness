@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from or_harness.strategy.evidence_views import (
@@ -24,6 +25,17 @@ ASCII_CHARS_PER_TOKEN = 3.0
 #: characters per token: the old default badly under-counted it.
 CJK_TOKENS_PER_CHAR = 1.2
 NON_ASCII_TOKENS_PER_CHAR = 1.0
+_CJK_PATTERN = re.compile(
+    "[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f\u3000-\u303f"
+    "\u3040-\u30ff\uac00-\ud7af\uf900-\ufaff]")
+
+
+def character_counts(text):
+    # Identical categories to _is_cjk(), counted in C rather than a Python
+    # branch for every character of every complete request.
+    ascii_chars = len(text.encode("ascii", "ignore"))
+    cjk_chars = len(_CJK_PATTERN.findall(text))
+    return ascii_chars, cjk_chars, len(text) - ascii_chars - cjk_chars
 
 #: Core fields are never shortened: that would change the prediction question.
 PROTECTED_CONTEXT_KEYS = (
@@ -182,17 +194,10 @@ def estimate_tokens(text: str) -> Dict[str, Any]:
     real tokenizer must not use this value as a token count.
     """
     text = str(text or "")
-    ascii_chars = 0
-    cjk_chars = 0
-    other_chars = 0
-    for char in text:
-        code_point = ord(char)
-        if code_point < 128:
-            ascii_chars += 1
-        elif _is_cjk(code_point):
-            cjk_chars += 1
-        else:
-            other_chars += 1
+    from or_harness.planning_runtime import count, check
+    check("token_estimation")
+    count("token_text_scans")
+    ascii_chars, cjk_chars, other_chars = character_counts(text)
     tokens = (ascii_chars / ASCII_CHARS_PER_TOKEN
               + cjk_chars * CJK_TOKENS_PER_CHAR
               + other_chars * NON_ASCII_TOKENS_PER_CHAR)
@@ -251,6 +256,10 @@ def measure_request(request: Dict[str, Any], system_prompt: str = "",
     remains separate from observed prompt usage because grammar handling is
     endpoint-specific. A string counter alone cannot tokenize chat framing.
     """
+    from or_harness.planning_runtime import count, check
+    check("request_serialization")
+    count("full_request_measurements")
+    count("full_request_serializations", 2)
     wire = strip_request_diagnostics(request)
     body = json.dumps(wire, ensure_ascii=False, default=str)
     prompt = str(system_prompt or "")
@@ -282,6 +291,7 @@ def measure_request(request: Dict[str, Any], system_prompt: str = "",
                     or not math.isfinite(count) or count < 0):
                 raise ValueError("request tokenizer returned an invalid token count")
     if measured is None:
+        count("full_request_token_estimates")
         measured = measure_text(complete, provider=provider)
         measured["is_estimate"] = True
         if measured["basis"] == "provider_tokenizer":
@@ -613,6 +623,16 @@ def _rows(key, block):
     return (block.get(field) or []) if field and isinstance(block, dict) else block if isinstance(block, list) else []
 
 
+def _read_fact(value, table):
+    """Read-only fact view for counts/ranking; never mutate the returned body."""
+    if isinstance(value, dict) and "history_ref" in value:
+        ref = value["history_ref"]
+        if ref not in table:
+            raise ValueError(f"dangling joint history reference: {ref}")
+        return {**table[ref]["value"], **{k: v for k, v in value.items() if k != "history_ref"}}
+    return value
+
+
 def _knowledge_hits(block):
     return [row for row in (block or {}).get("hits") or []
             if row.get("layer") == "strategic_knowledge"
@@ -674,7 +694,13 @@ def _refresh_material(request, selection=None):
             block = view.get(key)
             if not isinstance(block, dict):
                 continue
-            expanded = resolve_joint_material(block, table)
+            expanded = {k: _read_fact(v, table) for k, v in block.items()}
+            expanded["cases"] = [_read_fact(row, table) for row in block.get("cases") or []]
+            # Coverage refresh mutates only these small metadata dictionaries;
+            # full methods, observed values and global fact bodies are read-only.
+            for field in ("selection", "reference_coverage"):
+                if field in expanded:
+                    expanded[field] = copy.deepcopy(expanded[field])
             refresh[key](expanded)
             for field in ("selection", "reference_coverage", "evidence_status", "support", "numerical_anchor_aux"):
                 if field in expanded:
@@ -741,15 +767,19 @@ def _nested_lists(value, path=()):
                 yield from _nested_lists(child, (*path, key))
 
 
-def _trim_one(request, stages, selection=None):
+def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None):
     """One relevance-ordered row at a time; soft references matter only here."""
+    from or_harness.planning_runtime import check
+    from or_harness.deadline import check_deadline
+    check("budget_trimming")
+    check_deadline(deadline, stage="budget_trimming")
     choices = []
-    sizes = {"history_feedback": 0, "gcr_evidence": _size(request.get("shared_history") or {}), "noncore": 0}
+    sizes = {"history_feedback": 0, "gcr_evidence": size_fn(request.get("shared_history") or {}), "noncore": 0}
     soft = {"history_feedback": history_feedback_budget_chars(),
             "gcr_evidence": gcr_evidence_budget_chars(), "noncore": noncore_budget_chars()}
     def add(cid, key, parent, field, rows, path, priority=2, relevance=1):
         group = "history_feedback" if key == "prediction_execution_pairs" else "gcr_evidence" if key in (*SIGNAL_BLOCKS, "local_attempt_changes") else "noncore"
-        sizes[group] += _size(rows)
+        sizes[group] += size_fn(rows)
         # Do not let one large family erase all other useful families first.
         last = len(rows) <= 1 and key not in _NONCORE
         choices.append(((last, priority, relevance), group, cid, key, parent, field, path))
@@ -762,11 +792,13 @@ def _trim_one(request, stages, selection=None):
             if rows:
                 field = _ROW_FIELDS.get(key, key)
                 parent = value if isinstance(value, dict) else view
-                tail = resolve_joint_material(rows[-1], request.get("shared_history") or {})
+                tail = _read_fact(rows[-1], request.get("shared_history") or {})
                 rank = {"strict": 3, "same_task": 3, "same_solver_interface": 3,
                         "similar_method": 2, "similar_technical_work": 2}.get(
                             tail.get("grade", tail.get("relevance")), 1) if isinstance(tail, dict) else 1
-                priority = 3 if key == "local_attempt_changes" else 0 if key in _NONCORE else 2
+                # min() trims smaller priorities first; the last-row guard
+                # above still soft-protects the best complete change group.
+                priority = 1 if key == "local_attempt_changes" else 0 if key in _NONCORE else 2
                 add(cid, key, parent, field, rows, field, priority, rank)
             if key == "prediction_execution_pairs" and isinstance(value, dict) and value.get("same_task_comparisons"):
                 add(cid,key,value,"same_task_comparisons",value["same_task_comparisons"],"same_task_comparisons",1)
@@ -900,22 +932,45 @@ def _delivery_report(request, before, stages, *, provider=None):
 
 
 def _protected_request(request):
-    core = {k: copy.deepcopy(v) for k, v in strip_request_diagnostics(request).items()
-            if k != "shared_history"}
-    for _, view in _material_contexts(core):
-        for key in _MATERIAL:
-            view.pop(key, None)
-        view.pop("budget_limits", None)
+    # Exclude material before copying; the former order deep-copied every
+    # case only to discard it when measuring the protected core.
+    excluded = {*_MATERIAL, "budget_limits"}
+    def context(view):
+        return {k: copy.deepcopy(v) for k, v in view.items() if k not in excluded}
+    core = {}
+    for key, value in strip_request_diagnostics(request).items():
+        if key == "shared_history":
+            continue
+        if key == "prediction_context":
+            core[key] = context(value)
+        elif key == "candidates":
+            core[key] = [{k: context(v) if k == "prediction_context" else copy.deepcopy(v)
+                          for k, v in row.items()} for row in value]
+        else:
+            core[key] = copy.deepcopy(value)
     return core
 
 
 def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
-                                *, provider: Any = None) -> Dict[str, Any]:
+                                *, provider: Any = None, deadline=None,
+                                _incremental=True) -> Dict[str, Any]:
+    from or_harness.planning_runtime import stage
+    with stage("request_budget"):
+        return _enforce_full_request_budget(request, system_prompt, provider=provider,
+            deadline=deadline, _incremental=_incremental)
+
+
+def _enforce_full_request_budget(request, system_prompt, *, provider=None,
+                                 deadline=None, _incremental=True):
     """The only trimming authority: complete messages, template and schema.
 
     Local character settings are soft allocation references, never ceilings.
     Ordered cases remain atomic; no stored evidence or signal is rewritten.
     """
+    from or_harness.deadline import check_deadline
+    from or_harness.planning_runtime import check, count
+    check("request_budget")
+    check_deadline(deadline, stage="request_budget")
     budget = input_token_budget(
         candidate_count=len(request.get("candidates") or []) or 1, provider=provider)
     before = measure_request(request, system_prompt, provider=provider)
@@ -923,12 +978,56 @@ def enforce_full_request_budget(request: Dict[str, Any], system_prompt: str,
     changes_audit = _changes_audit(request)
     joint_audit = copy.deepcopy((request.get("request_diagnostics") or {}).get("joint_material") or {})
     core = measure_request(_protected_request(request), system_prompt, provider=provider)
+    from or_harness.world_model.request_meter import RequestEstimateCache
+    checkpoint = (copy.deepcopy(request) if _incremental
+        and before["tokens"] > budget["tokens"] and core["tokens"] <= budget["tokens"]
+        and RequestEstimateCache.eligible(provider) else None)
     _refresh_material(request, selected)
     current = measure_request(request, system_prompt, provider=provider)
     stages = []
+    meter = None
+    if checkpoint is not None and current["tokens"] > budget["tokens"]:
+        try:
+            candidate_meter = RequestEstimateCache(request, system_prompt, provider, current, deadline=deadline)
+            initial = candidate_meter.measure(request)
+            if all(initial.get(k) == current.get(k) for k in
+                   ("tokens", "chars", "body_chars", "ascii_chars", "cjk_chars", "other_non_ascii_chars")):
+                meter = candidate_meter
+            else:
+                count("incremental_budget_fallbacks")
+        except (ValueError, TypeError):
+            count("incremental_budget_fallbacks")
     if core["tokens"] <= budget["tokens"]:
-        while current["tokens"] > budget["tokens"] and _trim_one(request, stages, selected):
-            current = measure_request(request, system_prompt, provider=provider)
+        try:
+            while current["tokens"] > budget["tokens"]:
+                check_deadline(deadline, stage="budget_trimming")
+                if not _trim_one(request, stages, selected,
+                        size_fn=meter.size if meter is not None else _size, deadline=deadline):
+                    break
+                count("budget_trim_iterations")
+                current = meter.measure(request) if meter is not None else measure_request(request, system_prompt, provider=provider)
+        except (ValueError, TypeError):
+            if meter is None:
+                raise
+            count("incremental_budget_fallbacks")
+            request.clear()
+            request.update(checkpoint)
+            return _enforce_full_request_budget(request, system_prompt, provider=provider,
+                deadline=deadline, _incremental=False)
+    if meter is not None:
+        authoritative = measure_request(request, system_prompt, provider=provider)
+        if any(authoritative.get(k) != current.get(k) for k in
+               ("tokens", "chars", "body_chars", "ascii_chars", "cjk_chars", "other_non_ascii_chars")):
+            # A mismatch in either direction could over-trim valid evidence.
+            # Restore the untrimmed request and replay the exact old sequence.
+            count("incremental_budget_fallbacks")
+            request.clear()
+            request.update(checkpoint)
+            return _enforce_full_request_budget(request, system_prompt, provider=provider,
+                deadline=deadline, _incremental=False)
+        current = authoritative
+    check("request_budget")
+    check_deadline(deadline, stage="request_budget")
     over = current["tokens"] > budget["tokens"]
     changes = _finish_changes_audit(request, changes_audit, stages)
     if request.get("candidates"):

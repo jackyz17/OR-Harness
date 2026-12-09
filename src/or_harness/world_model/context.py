@@ -2087,7 +2087,8 @@ class PredictionContext:
             "capability_version": copy.deepcopy(self.capability_version),
             "execution_constraints": copy.deepcopy(self.execution_constraints),
             "strategy_outcome_calibration": calibration_projection(
-                self.strategy_calibration),
+                {key: value for key, value in self.strategy_calibration.items()
+                 if key != "conditional_cost"}),
             "prediction_execution_pairs": provider_paired_feedback(
                 self.paired_feedback),
             "prediction_reminders": filter_prediction_reminders(

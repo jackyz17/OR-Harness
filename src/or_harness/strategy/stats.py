@@ -10,6 +10,8 @@ predicates), statistics are a *recount*.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from contextlib import contextmanager
+from contextvars import ContextVar
 from statistics import mean, pstdev
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -28,6 +30,14 @@ from or_harness.world_model.cost_eligibility import (
     MEASURED,
     cost_eligibility,
 )
+
+
+def _checked_records(records):
+    from or_harness.planning_runtime import check
+    for index, record in enumerate(records):
+        if index % 64 == 0:
+            check("snapshot_statistics")
+        yield record
 
 
 def cell_token(profile) -> str:
@@ -193,9 +203,37 @@ class ConditionalStats:
 
     def __init__(self, bank: ExperienceBank):
         self.bank = bank
+        self._snapshot_records = ContextVar("snapshot_statistics_records", default=None)
+
+    @contextmanager
+    def read_scope(self):
+        """Reuse only inside one store-locked, read-only snapshot computation."""
+        if self._snapshot_records.get() is not None:
+            yield
+            return
+        scope = {}
+        token = self._snapshot_records.set(scope)
+        try:
+            yield
+        finally:
+            scope.clear()
+            self._snapshot_records.reset(token)
 
     def _all_attempt_records(self) -> List[ExecutionRecord]:
-        return [r for r in self.bank.all() if self._is_attempt_evidence(r)]
+        from or_harness.planning_runtime import check, count
+        scope = self._snapshot_records.get()
+        if scope is not None and "records" in scope:
+            count("snapshot_statistics_cache_hits")
+            return scope["records"]
+        records = []
+        for index, record in enumerate(self.bank.all()):
+            if index % 64 == 0:
+                check("snapshot_statistics")
+            if self._is_attempt_evidence(record):
+                records.append(record)
+        if scope is not None:
+            scope["records"] = records
+        return records
 
     def cell(self, group_l1: str, strategy_id: str) -> GroupStats:
         """One (structural group key, strategy) cell.
@@ -258,7 +296,7 @@ class ConditionalStats:
         one cell would erase the relation between structure and performance."""
         key = group_key(profile)
         cells: Dict[str, List[ExecutionRecord]] = {}
-        for rec in self._family_records(profile):
+        for rec in _checked_records(self._family_records(profile)):
             if group_key(rec.profile_snapshot) != key:
                 continue
             cells.setdefault(rec.strategy_id, []).append(rec)
@@ -290,7 +328,7 @@ class ConditionalStats:
         named family, so a caller still gets the "was this tried on
         comparable structure" view without the label artificially
         restricting it."""
-        return sorted({r.strategy_id for r in self._all_attempt_records()
+        return sorted({r.strategy_id for r in _checked_records(self._all_attempt_records())
                        if self._is_attempt_evidence(r)})
 
     def cells_in_family(self, strategy_id: str,
@@ -394,7 +432,7 @@ class ConditionalStats:
         runtime_counts: Dict[str, int] = {}
         scale_mins: Dict[str, float] = {}
         scale_maxs: Dict[str, float] = {}
-        for rec in records:
+        for rec in _checked_records(records):
             if rec.measurement_scope != "attempt":
                 continue
             stats.n += 1

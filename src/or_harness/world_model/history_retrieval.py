@@ -47,6 +47,7 @@ Design boundaries (the reason this is a separate module):
 """
 
 from __future__ import annotations
+from or_harness.planning_runtime import timed_function
 
 from collections import Counter
 import copy
@@ -1298,6 +1299,7 @@ def _passes_admission(view_scores: Dict[str, float],
     return False
 
 
+@timed_function("history_retrieval")
 def build_history_retrieval(
         harness, *,
         task: Dict[str, Any], profile: Any,

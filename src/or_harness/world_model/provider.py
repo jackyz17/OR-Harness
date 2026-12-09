@@ -283,6 +283,9 @@ class HttpChatProvider(WorldModelProvider):
         return prepare_keyed_request(request) if active else request
 
     def _chat_body(self, request: Dict[str, Any], prompt: Optional[str] = None):
+        from or_harness.planning_runtime import count, check
+        check("request_serialization")
+        count("full_request_serializations")
         from or_harness.world_model.strategy_prediction import system_prompt_for_request
         prompt = system_prompt_for_request(request) if prompt is None else prompt
         from or_harness.world_model.joint_schema import (
@@ -416,7 +419,10 @@ class HttpChatProvider(WorldModelProvider):
         body, format_diagnostics = self._chat_body(request)
         schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema")
         from or_harness.world_model.joint_schema import strict_json_loads, keyed_payload_to_array, JOINT_KEYED_WIRE_VERSION
-        encoded_body = json.dumps(body).encode("utf-8")
+        from or_harness.planning_runtime import count, stage
+        with stage("request_serialization"):
+            count("full_request_serializations")
+            encoded_body = json.dumps(body).encode("utf-8")
         if schema is not None:
             format_diagnostics["http_body_bytes"] = len(encoded_body)
         req = urllib.request.Request(

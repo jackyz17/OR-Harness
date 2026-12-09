@@ -13,6 +13,7 @@ import copy
 import json
 import time
 from pathlib import Path
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from or_harness.adapters.solver import available_families, probe_all
@@ -36,6 +37,8 @@ from or_harness.core.schema import (
     task_check_state,
 )
 from or_harness.core.storage import BudgetExhausted, StorageError, Store, resolve_home
+from or_harness.planning_runtime import timed_function, current_run
+from or_harness.planning_ownership import planning_invocation
 from or_harness.execution.executor import SafePythonExecutor
 from or_harness.execution.inputs import PreparedTask, prepare_task_inputs, execution_task_inputs
 from or_harness.profiling.profiler import derivation_report, profile_task
@@ -44,6 +47,7 @@ from or_harness.strategy.embedding_index import (
     EmbeddingIndex,
     create_embedding_backend,
     index_dir_for,
+    index_read_scope,
 )
 from or_harness.strategy.experience_bank import ExperienceBank
 from or_harness.strategy.index_sync import IndexSynchronizer
@@ -345,6 +349,7 @@ class ORHarness:
                                task_digest=task_digest, problem_identity=problem_identity)
         return copy.deepcopy(best.task_progress) if best else {}
 
+    @timed_function("snapshot")
     def snapshot(self, task: Dict[str, Any], episode_id: Optional[str] = None,
                  *, task_progress: Optional[Dict[str, Any]] = None,
                  hypothetical: bool = False, persist: bool = True,
@@ -367,7 +372,7 @@ class ORHarness:
         task = prepare_task_inputs(task, self.home)
         # The receipt and the availability high-water mark describe the
         # same bank state, even if another process is publishing knowledge.
-        with self.store.locked():
+        with self.store.locked(), self.bank.read_scope(), self.stats.read_scope():
             profile = self.profile(task)
             knowledge = (verified_knowledge_view(profile, self.sbank) if include_memory else {
                 "available": [{"entry_id": entry.entry_id, "predicates": entry.predicates}
@@ -493,12 +498,17 @@ class ORHarness:
         copy lives in the coverage view (readers that historically looked
         here fall back to it — see ``frozen_knowledge_view``).
         """
-        recent = self.bank.query(task_id=str(task.get("task_id", "")))
+        task_id = str(task.get("task_id", ""))
+        count = self.store.conn.execute(
+            "SELECT COUNT(*) AS n FROM executions WHERE task_id=?", (task_id,)).fetchone()["n"]
+        recent = self.store.conn.execute(
+            "SELECT execution_id FROM executions WHERE task_id=? "
+            "ORDER BY created_at ASC, execution_id ASC LIMIT 20", (task_id,)).fetchall()
         return {
             "experience": {
-                "task_execution_count": len(recent),
+                "task_execution_count": count,
                 "total_executions": self.bank.count(),
-                "recent_execution_ids": [r.execution_id for r in recent[:20]],
+                "recent_execution_ids": [r["execution_id"] for r in recent],
             },
             "tool_config": {
                 "available_solver_families": available_families(),
@@ -668,6 +678,8 @@ class ORHarness:
         }
         return result, bounding
 
+    @index_read_scope
+    @timed_function("context_build")
     def build_prediction_context(
             self, task: Dict[str, Any],
             episode_id: Optional[str] = None, *,
@@ -2719,6 +2731,7 @@ class ORHarness:
 
     # -- world-model M3: bounded planning ----------------------------------------
 
+    @timed_function("candidate_preparation")
     def _candidate_specs(self, task: Dict[str, Any],
                          episode_id: Optional[str],
                          candidates: Optional[Sequence[ActionSpec]],
@@ -2752,6 +2765,7 @@ class ORHarness:
                 specs.append(spec)
         return specs, rejections
 
+    @planning_invocation
     def plan_next(self, task: Dict[str, Any],
                   episode_id: Optional[str] = None, *,
                   candidates: Optional[Sequence[ActionSpec]] = None,
@@ -2766,7 +2780,7 @@ class ORHarness:
         limits. Execute that ID directly; actual adoption is recorded by execute.
         Shadow/disabled/unscorable decisions authorize no execution."""
         from or_harness.world_model.planner import PlanLimits, PlanResult
-        planning_started = time.monotonic()
+        planning_started = current_run().started if current_run() else time.monotonic()
         task = prepare_task_inputs(task, self.home)
         if resume is not None:
             decisions = [a for a in self.actions.query(task_id=str(task.get("task_id", "")))
@@ -2851,33 +2865,49 @@ class ORHarness:
         except (PlanningDeadlineExceeded, EmbeddingBatchError) as exc:
             # A failed batch/expired preprocessing is not an empty memory and
             # must never authorize a WM call with different input semantics.
-            failure = {"kind": exc.kind, "detail": str(exc)}
+            failure = {"kind": exc.kind, "detail": str(exc),
+                       "stage": getattr(exc, "stage", None) or (current_run().failed_phase or current_run().phase if current_run() else None)}
             outcome = {"kind": "plan_next_evaluation", "status": "failed",
                 "failure": failure, "selected_prediction_id": None,
-                "selection_withheld": True, "model_calls_made": 0,
+                "selection_withheld": True, "model_calls_made": current_run().model_calls if current_run() else 0,
                 "planning_elapsed_s": time.monotonic() - started,
                 "truncation_reason": str(exc)}
             if plan.decision_action_id:
-                with self.store.transaction():
+                with (current_run().cleanup() if current_run() else nullcontext()), self.store.transaction():
                     action = self.actions.get(plan.decision_action_id)
-                    if action is not None and action.status == "running":
-                        self.actions.end_action(action.action_id, status="failed", outcome=outcome)
-                return self._planning_receipt(self.actions.get(plan.decision_action_id))
+                    if action is not None:
+                        if current_run() is not None:
+                            outcome["performance"] = current_run().snapshot()
+                        if action.status == "running":
+                            self.actions.end_action(action.action_id, status="failed", outcome=outcome)
+                        elif isinstance(exc, PlanningDeadlineExceeded) and action.status == "completed":
+                            # The final commit can complete before the caller
+                            # notices expiry. Withhold its business selection
+                            # without re-ending an already settled lifecycle.
+                            action.outcome = outcome
+                            self.actions._update(action)
+                    from or_harness.planning_ownership import release_owned_contexts
+                    release_owned_contexts(self, action)
+                    return self._planning_receipt(self.actions.get(plan.decision_action_id))
             return {**plan.to_dict(), **outcome,
                 "authorization": {"allowed": False, "state": "failed", "next": "plan_next"}}
         except BaseException as exc:
             # Settle only this invocation's real action. This says the Python
             # planning call failed/cancelled, not that an external host process
-            # has stopped. SIGKILL recovery still requires a confirmed host stop.
+            # has stopped. A later call can recover only a marked owner whose
+            # liveness lock has actually been released.
             if plan.decision_action_id:
-                with self.store.transaction():
+                with (current_run().cleanup() if current_run() else nullcontext()), self.store.transaction():
                     decision = self.actions.get(plan.decision_action_id)
                     if decision is not None and decision.status == "running":
                         self.actions.end_action(decision.action_id,
                             status="cancelled" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "failed",
                             outcome={**decision.outcome, "status": "failed", "selected_prediction_id": None,
                                 "failure": {"kind": type(exc).__name__, "message": str(exc)},
+                                "performance": current_run().snapshot() if current_run() else {},
                                 "selection_withheld": True})
+                    from or_harness.planning_ownership import release_owned_contexts
+                    release_owned_contexts(self, decision)
             raise
 
     def _evaluate_strategy_plan(self, task, episode_id, *, candidates, limits,
@@ -2987,8 +3017,14 @@ class ORHarness:
                         "metric": getattr(limits, "benefit_metric", None),
                         "unit": getattr(limits, "benefit_unit", None),
                     },
-                    "limits": limits.to_dict()})
+                    "limits": limits.to_dict(),
+                    "planning_owner": current_run().ownership if current_run() else None})
         plan.decision_action_id = decision.action_id
+        if current_run() is not None:
+            current_run().decision_action_id = decision.action_id
+            admission = getattr(current_run(), "admission", None)
+            if admission:
+                admission.release()
         from or_harness.deadline import check_deadline
         check_deadline(preprocessing_deadline)
         calls_made = 0
@@ -3281,6 +3317,11 @@ class ORHarness:
                     "No execution is authorized; actual prediction spend is recorded.")
         # One set of score rows feeds persistence, CLI/Python output and
         # execution authorization; no parallel approval state is maintained.
+        if time.monotonic() >= deadline:
+            plan.selected_prediction_id = None
+            plan.suggested = None
+            plan.status = "truncated"
+            plan.truncation_reason = "planning deadline elapsed; completed call costs are retained, execution is withheld"
         candidate_rows = []
         for (spec, prediction), score in zip(predictions, scores):
             allowed = prediction.prediction_id == plan.selected_prediction_id
@@ -3342,15 +3383,34 @@ class ORHarness:
                     row.update(execution_allowed=False, execution_refusal_reason=live_gate["reason"])
                 self.actions.end_action(decision.action_id, status="cancelled", outcome=decision_result)
                 return self._planning_receipt(self.actions.get(decision.action_id))
+            if time.monotonic() >= deadline:
+                plan.selected_prediction_id = None
+                plan.suggested = None
+                plan.selected_score = None
+                plan.status = "truncated"
+                plan.truncation_reason = "planning deadline elapsed before final authorization"
+                decision_result.update(status="truncated", selected_prediction_id=None,
+                    selected_score=None, suggested=None, selection_withheld=True,
+                    failure={"kind": "planning_timeout", "stage": "final_authorization"},
+                    truncation_reason="planning deadline elapsed before final authorization")
+                for row in decision_result["candidates"]:
+                    row.update(execution_allowed=False, execution_refusal_reason=decision_result["truncation_reason"])
+            if current_run() is not None:
+                decision_result["performance"] = current_run().snapshot()
             self.actions.end_action(decision.action_id, status="completed", outcome=decision_result)
             if plan.selected_prediction_id:
                 selection = self.choose_next(decision.action_id, prediction_id=plan.selected_prediction_id)
                 settled = self.actions.get(decision.action_id)
                 settled.outcome["implementation_selection_action_id"] = selection["action_id"]
                 self.actions._update(settled)
+            else:
+                from or_harness.planning_ownership import release_owned_contexts
+                release_owned_contexts(self, decision)
         result = plan.to_dict()
         if preprocessing_failure:
             result["failure"] = copy.deepcopy(preprocessing_failure)
+        elif decision_result.get("failure"):
+            result["failure"] = copy.deepcopy(decision_result["failure"])
         result.update({key: decision_result[key] for key in (
             "prediction_context_id", "prediction_context_version", "protocol",
             "candidates", "prediction_mode", "prediction_protocol_version", "prediction_fallback")})
@@ -3693,6 +3753,7 @@ class ORHarness:
         return {'results': results, **self.induction_status(task_id=task_id, episode_id=episode_id)}
 
     # -- world-model M3: bounded planning ------------------------------------
+    @timed_function("profile")
     def profile(self, task: Dict[str, Any],
                 cir: Optional[Any] = None) -> ProblemProfile:
         return profile_task(task, cir=cir)
@@ -3707,6 +3768,7 @@ class ORHarness:
         the strategy, and a solve script is a post-strategy artifact."""
         return derivation_report(self.profile(task, cir=cir))
 
+    @index_read_scope
     def recall(self, task: Dict[str, Any], *, top: Optional[int] = None,
                exclude: Optional[Sequence[str]] = None,
                candidates: Optional[Sequence[str]] = None,

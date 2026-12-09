@@ -43,6 +43,8 @@ Mutability contract (fact-preserving while retained, bounded by a window):
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Sequence
 
 from or_harness.core.schema import (
@@ -82,6 +84,21 @@ class ExperienceBank:
 
     def __init__(self, store: Store):
         self.store = store
+        self._read_cache = ContextVar("execution_read_cache", default=None)
+
+    @contextmanager
+    def read_scope(self):
+        """Internal read-only reuse while the caller holds store.locked()."""
+        if self._read_cache.get() is not None:
+            yield
+            return
+        cache = {}
+        token = self._read_cache.set(cache)
+        try:
+            yield
+        finally:
+            cache.clear()
+            self._read_cache.reset(token)
 
     @staticmethod
     def _framework_measured_dims(rec: ExecutionRecord) -> set:
@@ -539,8 +556,12 @@ class ExperienceBank:
         sql += " ORDER BY created_at ASC, execution_id ASC"
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
-        records = [self._decode(r) for r in
-                   self.store.conn.execute(sql, params).fetchall()]
+        from or_harness.planning_runtime import check
+        records = []
+        for index, row in enumerate(self.store.conn.execute(sql, params)):
+            if index % 64 == 0:
+                check("history_decode")
+            records.append(self._decode(row))
         if group_l1 is not None:
             records = [r for r in records
                        if group_key(r.profile_snapshot) == group_l1]
@@ -700,7 +721,18 @@ class ExperienceBank:
     # -- internals -----------------------------------------------------------------
 
     def _decode(self,row: Any) -> ExecutionRecord:
+        from or_harness.planning_runtime import check, count
+        check("history_decode")
+        cache = self._read_cache.get()
+        raw = row["payload"]
+        if cache is not None and raw in cache:
+            count("execution_decode_cache_hits")
+            return cache[raw]
         try:
-            return ExecutionRecord.from_dict(Store.loads(row["payload"]),self.store)
+            count("execution_full_decodes")
+            record = ExecutionRecord.from_dict(Store.loads(raw), self.store)
+            if cache is not None:
+                cache[raw] = record
+            return record
         except (StorageError, ValueError, KeyError) as exc:
             raise StorageError(f"corrupt execution row: {exc}") from exc
