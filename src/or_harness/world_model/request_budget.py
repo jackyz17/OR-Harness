@@ -1,7 +1,7 @@
 """One complete-request input budget, transparent delivery and row-wise trimming.
 
 Selected material is retained unless the full messages/template/schema input
-exceeds its allowance. Character references guide allocation only under pressure.
+exceeds its allowance. Legacy character settings are diagnostic references only.
 Stored evidence, signal semantics, candidate identity and retrieval order stay intact.
 """
 from __future__ import annotations
@@ -72,19 +72,26 @@ def _joint_contexts(request):
         (row["candidate_id"], row["prediction_context"]) for row in request["candidates"]]
 
 
-def resolve_joint_material(value, table):
+def resolve_joint_material(value, table, _trail=()):
     """Expand request-local facts for audit/coverage only; no store references."""
     if isinstance(value, list):
-        return [resolve_joint_material(v, table) for v in value]
+        return [resolve_joint_material(v, table, _trail) for v in value]
     if not isinstance(value, dict):
         return copy.deepcopy(value)
     if "history_ref" in value:
         ref = value["history_ref"]
         if ref not in table:
             raise ValueError(f"dangling joint history reference: {ref}")
-        return {**copy.deepcopy(table[ref]["value"]),
-                **{k: resolve_joint_material(v, table) for k, v in value.items() if k != "history_ref"}}
-    return {k: resolve_joint_material(v, table) for k, v in value.items()}
+        if ref in _trail:
+            raise ValueError(f"cyclic history reference: {ref}")
+        body = resolve_joint_material(table[ref]["value"], table, (*_trail, ref))
+        extra = {k: resolve_joint_material(v, table, _trail) for k, v in value.items() if k != "history_ref"}
+        if not isinstance(body, dict):
+            if extra:
+                raise ValueError("non-object shared material cannot have annotations")
+            return body
+        return {**body, **extra}
+    return {k: resolve_joint_material(v, table, _trail) for k, v in value.items()}
 
 
 def _prune_joint_material(request):
@@ -92,15 +99,20 @@ def _prune_joint_material(request):
     def visit(value):
         if isinstance(value, dict):
             if "history_ref" in value:
-                used.add(value["history_ref"])
+                ref = value["history_ref"]
+                if ref not in table:
+                    raise ValueError(f"unresolved joint history reference: {ref}")
+                if ref not in used:
+                    used.add(ref)
+                    visit(table[ref]["value"])
             for item in value.values():
                 visit(item)
         elif isinstance(value, list):
             for item in value:
                 visit(item)
-    for _, context in _joint_contexts(request):
-        visit(context)
     table = request.get("shared_history") or {}
+    for _, context in _material_contexts(request):
+        visit(context)
     request["shared_history"] = {key: value for key, value in table.items() if key in used}
     if used - set(table):
         raise ValueError("unresolved joint history references")
@@ -112,9 +124,12 @@ def deduplicate_joint_material(request):
     Window/version/observed values remain part of each body. Identity by
     execution_id alone, or sharing a G body as a C/R fact, is never sufficient.
     """
+    if "shared_history" in request:
+        _prune_joint_material(request)
+        return  # request-only interning is idempotent, never resets live refs
     groups = {}
     before = _size(request)
-    for _, context in _joint_contexts(request):
+    for _, context in _material_contexts(request):
         for signal in SIGNAL_BLOCKS:
             block = context.get(signal)
             if not isinstance(block, dict):
@@ -142,11 +157,128 @@ def deduplicate_joint_material(request):
         for parent, index, _, match in locations:
             parent[index] = {"history_ref": ref, **match}
     request["shared_history"] = table
+    _share_pair_fields(request, table)
     request.setdefault("request_diagnostics", {})["joint_material"] = {
-        "candidate_count": len(request["candidates"]), "shared_fact_bodies": len(table),
+        "candidate_count": len(request.get("candidates") or []) or 1, "shared_fact_bodies": len(table),
         "before_dedup_chars": before, "after_dedup_chars": _size(request),
-        "selected": _joint_delivery(request),
+        "selected": _joint_delivery(request) if request.get("candidates") else {},
         "reference_scope": "this request only; signal and complete fact content define equality"}
+
+
+def _pair_reference_bindings(value, pair):
+    """Equal local pointers also need equal referents in their owning pair."""
+    bindings = {}
+    def walk(node):
+        if isinstance(node, list):
+            for child in node:
+                if walk(child) is False:
+                    return False
+        elif isinstance(node, dict):
+            for key, child in node.items():
+                if key.endswith("_ref") and isinstance(child, str) and child.startswith("#"):
+                    # An unresolved audit pointer is relative to its original
+                    # Evaluation, not proof of equal hidden source content.
+                    bindings[child] = {"evaluation_id": pair.get("evaluation_id")}
+                    if not pair.get("evaluation_id"):
+                        return False
+                    continue
+                alias = child[8:] if key == "steps" and isinstance(child, str) and child.startswith("same as ") else None
+                if alias or key.endswith("_ref") and isinstance(child, str) and not child.startswith(("#", "orx ")):
+                    reference = alias or child
+                    target = pair
+                    for part in re.findall(r"[^.\[\]]+", reference):
+                        if isinstance(target, dict) and part in target:
+                            target = target[part]
+                        elif isinstance(target, list) and part.isdigit() and int(part) < len(target):
+                            target = target[int(part)]
+                        else:
+                            return False
+                    bindings[reference] = target
+                elif walk(child) is False:
+                    return False
+        return True
+    return bindings if walk(value) else None
+
+
+def _share_pair_fields(request, table):
+    """Exact same-role values, using the existing request-local history_ref.
+
+    Names alone never prove equality. Full content, including unknown fields,
+    nulls, scope, rule and local pointer bindings, defines each entity.
+    """
+    # A long repeated step is shared verbatim, never shortened or selected.
+    # Planned and performed roles stay separate, including differing steps.
+    for side in ("method_planned", "method_actual"):
+        groups = {}
+        for _, context in _material_contexts(request):
+            for pair in (context.get("prediction_execution_pairs") or {}).get("pairs") or []:
+                steps = (pair.get(side) or {}).get("steps")
+                if isinstance(steps, list):
+                    for index, step in enumerate(steps):
+                        if isinstance(step, str):
+                            groups.setdefault(step, []).append((steps, index))
+        for body, locations in groups.items():
+            if len(locations) < 2:
+                continue
+            ref = "h" + str(len(table))
+            entity = {"signal": "prediction_execution_pairs", "field": side + ".steps[]", "value": body}
+            if _size(body) * len(locations) <= _size({ref: entity}) + _size({"history_ref": ref}) * len(locations):
+                continue
+            table[ref] = entity
+            for parent, index in locations:
+                parent[index] = {"history_ref": ref}
+    paths = [("cost_observed_fact", "conditions"), ("execution_conditions",), ("conditions",),
+             ("execution_policy",), ("benefit", "acceptance_rule"),
+             ("g_observed_fact", "acceptance_rule"), ("cost_observed_fact", "dimension_scopes"),
+             ("method_planned",), ("method_actual",), ("method_deviation",),
+             ("benefit", "attribution"), ("implementation_observation",)]
+    # A whole conditions object may contain a source-relative audit pointer.
+    # Its literal subobjects can still be equal even when the full objects
+    # cannot safely be interned. Keep roles/paths distinct, and try parents
+    # before children so an already shared parent is never counted twice.
+    def subpaths(value, path):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if isinstance(child, (dict, list)) and child:
+                    yield (*path, key)
+                    yield from subpaths(child, (*path, key))
+    nested = set()
+    for _, context in _material_contexts(request):
+        for pair in (context.get("prediction_execution_pairs") or {}).get("pairs") or []:
+            for path in paths:
+                value = pair
+                for key in path:
+                    value = value.get(key) if isinstance(value, dict) else None
+                nested.update(subpaths(value, path))
+    paths += sorted(nested - set(paths), key=lambda path: (len(path), path))
+    for path in paths:
+        groups = {}
+        for _, context in _material_contexts(request):
+            for pair in (context.get("prediction_execution_pairs") or {}).get("pairs") or []:
+                parent = pair
+                for key in path[:-1]:
+                    parent = parent.get(key) if isinstance(parent, dict) else None
+                body = parent.get(path[-1]) if isinstance(parent, dict) else None
+                if not isinstance(body, (dict, list)) or not body or "history_ref" in body:
+                    continue
+                bindings = _pair_reference_bindings(body, pair)
+                if bindings is None:
+                    continue
+                key = json.dumps([body, bindings], ensure_ascii=False, sort_keys=True, allow_nan=False)
+                groups.setdefault(key, []).append((parent, path[-1], body))
+        for locations in groups.values():
+            body = locations[0][2]
+            # Sharing must reduce serialized size, including the entity and
+            # every reference; no arbitrary per-field string truncation.
+            if len(locations) < 2:
+                continue
+            ref = "h" + str(len(table))
+            entity = {"signal": "prediction_execution_pairs", "field": ".".join(path), "value": body}
+            if _size(body) * len(locations) <= _size({ref: entity}) + _size({"history_ref": ref}) * len(locations):
+                continue
+            table[ref] = entity
+            for parent, field, _ in locations:
+                parent[field] = {"history_ref": ref}
 
 
 def _joint_delivery(request):
@@ -639,6 +771,18 @@ def _knowledge_hits(block):
             or str(row.get("identity", "")).startswith("strategic_knowledge:")]
 
 
+def _complete_knowledge(row):
+    content = row.get("content") or row
+    body = content.get("body") or (content.get("rule") or {}).get("body")
+    def whole(value):
+        if isinstance(value, dict):
+            return value.get("state") != "whole_value_by_reference" and not value.get("clipped") and all(whole(v) for v in value.values())
+        if isinstance(value, list):
+            return all(whole(v) for v in value)
+        return True
+    return bool(body) and whole(body)
+
+
 def _knowledge_snapshot(view, block):
     count = len(_knowledge_hits(block))
     knowledge = (view.get("capability_version") or {}).get("knowledge_content") or {}
@@ -660,6 +804,8 @@ def _knowledge_snapshot(view, block):
              else "knowledge_absent_in_frozen_baseline" if empty_inventory
              else "no_relevant_retrieval" if ran else "retrieval_not_run")
     return {
+        "_selected_keys": [_material_identity(row, {}) for row in _knowledge_hits(block)],
+        "complete_semantic_selected_count": sum(_complete_knowledge(row) for row in _knowledge_hits(block)),
         "count_unit": "rows", "count_scope": "subset_of_retrieval_evidence",
         "available_count": count, "filtered_count": count, "selected_count": count,
         "count_source": "unique selected strategic hits; frozen inventory recorded separately",
@@ -681,6 +827,55 @@ def _knowledge_availability(source, count):
         "trimmed_count": trimmed,
         "absence_scope": "only an explicitly empty frozen inventory establishes absence; empty retrieval does not",
     }
+
+
+def _knowledge_floor(request, selection, prompt, provider, bound):
+    """Best selected full rule that fits beside all non-removable material.
+
+    This is a feasibility check within the same request budget, not a new
+    quota or retrieval gate. No rule body is shortened or fabricated.
+    """
+    minimal = copy.deepcopy(request)
+    for _, view in _material_contexts(minimal):
+        for key in _MATERIAL:
+            value = view.get(key)
+            if key in _NONCORE:
+                view.pop(key, None)
+            elif isinstance(value, dict):
+                value[_ROW_FIELDS.get(key, key)] = []
+                if key == "prediction_execution_pairs":
+                    value["same_task_comparisons"] = []
+            elif isinstance(value, list):
+                view[key] = []
+    _refresh_material(minimal, selection)
+    seen, options, unfit = set(), [], []
+    table = request.get("shared_history") or {}
+    for cid, view in _material_contexts(request):
+        for rank, row in enumerate(_knowledge_hits(view.get("retrieval_evidence") or {})):
+            identity = _material_identity(row, table)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if not _complete_knowledge(row):
+                continue
+            probe = copy.deepcopy(minimal)
+            target = dict(_material_contexts(probe))[cid]
+            target.setdefault("retrieval_evidence", {})["hits"] = [copy.deepcopy(row)]
+            _refresh_material(probe, selection)
+            size = measure_request(probe, prompt, provider=provider)
+            if size["tokens"] <= bound:
+                options.append((rank, identity, size["tokens"]))
+            else:
+                unfit.append(identity)
+    chosen = min(options) if options else None
+    for key, data in selection.items():
+        if key.endswith(":strategic_knowledge"):
+            data.update(_anchor=chosen[1] if chosen else None, _anchor_checked=True, _unfit=unfit)
+    return {"feasible": bool(chosen), "anchor_material_id": chosen[1] if chosen else None,
+        "minimal_input_tokens": chosen[2] if chosen else None,
+        "reason": "full_selected_rule_fits" if chosen else "no_selected_rule" if not seen
+                  else "no_complete_rule_fits_remaining_mandatory_material",
+        "infeasible_selected_count": len(unfit)}
 
 
 def _refresh_material(request, selection=None):
@@ -754,7 +949,7 @@ def _refresh_material(request, selection=None):
             if source and source["selected_count"] > count:
                 feedback.update(n_selected=source["selected_count"],
                                 n_budget_trimmed=source["selected_count"] - count)
-    if request.get("candidates"):
+    if "shared_history" in request:
         _prune_joint_material(request)
 
 
@@ -767,22 +962,114 @@ def _nested_lists(value, path=()):
                 yield from _nested_lists(child, (*path, key))
 
 
-def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None):
-    """One relevance-ordered row at a time; soft references matter only here."""
+def _material_identity(value, table):
+    import hashlib
+    row = _read_fact(value, table)
+    if isinstance(row, dict):
+        identity = {k: row[k] for k in ("evaluation_id", "execution_id", "prediction_id", "identity", "group_id", "receipt_ref") if row.get(k)}
+        if not identity:
+            identity = {k: v for k, v in row.items() if k not in _MATCH_FIELDS}
+    else:
+        identity = row
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:20]
+
+
+def _reference_counts(request):
+    from collections import Counter
+    counts = Counter()
+    def visit(value):
+        if isinstance(value, dict):
+            if "history_ref" in value:
+                counts[value["history_ref"]] += 1
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+    for _, view in _material_contexts(request):
+        visit(view)
+    for entry in (request.get("shared_history") or {}).values():
+        visit(entry["value"])
+    return counts, visit
+
+
+def _marginal_chars(value, table, counts, size_fn):
+    from collections import Counter
+    removed = Counter()
+    def refs(node):
+        if isinstance(node, dict):
+            if "history_ref" in node:
+                removed[node["history_ref"]] += 1
+            for child in node.values():
+                refs(child)
+        elif isinstance(node, list):
+            for child in node:
+                refs(child)
+    refs(value)
+    freed, released = size_fn(value), set()
+    while True:
+        unused = [ref for ref, n in removed.items() if n >= counts[ref] and ref not in released]
+        if not unused:
+            break
+        for ref in unused:
+            if ref not in table:
+                raise ValueError("dangling material reference")
+            released.add(ref)
+            freed += size_fn(table[ref]) + len(ref) + 4
+            refs(table[ref]["value"])
+    return freed, released
+
+
+def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None,
+              stop_before_knowledge_floor=False):
+    """One ranked tail: effective coverage, local retention, marginal release.
+
+    Grade vocabularies are reported, not falsely compared across signals.
+    Neither names nor candidate IDs participate in the preference key.
+    """
     from or_harness.planning_runtime import check
     from or_harness.deadline import check_deadline
     check("budget_trimming")
     check_deadline(deadline, stage="budget_trimming")
-    choices = []
-    sizes = {"history_feedback": 0, "gcr_evidence": size_fn(request.get("shared_history") or {}), "noncore": 0}
-    soft = {"history_feedback": history_feedback_budget_chars(),
-            "gcr_evidence": gcr_evidence_budget_chars(), "noncore": noncore_budget_chars()}
-    def add(cid, key, parent, field, rows, path, priority=2, relevance=1):
-        group = "history_feedback" if key == "prediction_execution_pairs" else "gcr_evidence" if key in (*SIGNAL_BLOCKS, "local_attempt_changes") else "noncore"
-        sizes[group] += size_fn(rows)
-        # Do not let one large family erase all other useful families first.
-        last = len(rows) <= 1 and key not in _NONCORE
-        choices.append(((last, priority, relevance), group, cid, key, parent, field, path))
+    table = request.get("shared_history") or {}
+    counts, _ = _reference_counts(request)
+    choices, live, initial = [], {}, {}
+    selection = selection or {}
+    anchor = next((data.get("_anchor") for data in selection.values() if data.get("_anchor")), None)
+    floor_checked = any(data.get("_anchor_checked") for data in selection.values())
+    unfit = {identity for data in selection.values() for identity in data.get("_unfit") or []}
+    knowledge_count = sum(1 for _, v in _material_contexts(request)
+        for row in _knowledge_hits(v.get("retrieval_evidence") or {})
+        if not anchor or _material_identity(row, table) == anchor)
+    def add(cid, key, parent, field, rows, positions, category, priority=2):
+        if not positions:
+            return
+        values = [rows[i] for i in positions]
+        ids = {_material_identity(row, table) for row in values}
+        source = selection.get(cid + ":" + key) or {}
+        selected_ids = set(source.get("_selected_keys") or ids)
+        if key == "retrieval_evidence":
+            knowledge_ids = set((selection.get(cid + ":strategic_knowledge") or {}).get("_selected_keys") or [])
+            selected_ids = knowledge_ids if category == "strategic_knowledge" else selected_ids - knowledge_ids
+        elif field == "same_task_comparisons":
+            selected_ids = set(source.get("_comparison_keys") or ids)
+        initial.setdefault(category, set()).update(selected_ids)
+        live.setdefault(category, set()).update(ids)
+        index = positions[-1]
+        row = rows[index]
+        nominal = size_fn(row)
+        marginal, released = _marginal_chars(row, table, counts, size_fn)
+        last = len(positions) <= 1 and key not in _NONCORE
+        identity = _material_identity(row, table)
+        protection = 2 if category == "strategic_knowledge" and knowledge_count == 1 and (
+            identity == anchor or not floor_checked) else int(last)
+        if category == "strategic_knowledge" and identity in unfit:
+            protection, priority = 0, 1
+        local_fraction = len(positions) / max(1, len(selected_ids))
+        choices.append({"candidate_id": cid, "block": key, "parent": parent, "field": field,
+            "rows": rows, "index": index, "category": category, "protection": protection,
+            "priority": priority, "local_fraction": local_fraction, "marginal": marginal,
+            "nominal": nominal, "released": released, "identity": _material_identity(row, table)})
     for cid, view in _material_contexts(request):
         for key in _MATERIAL:
             value = view.get(key)
@@ -792,41 +1079,134 @@ def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None):
             if rows:
                 field = _ROW_FIELDS.get(key, key)
                 parent = value if isinstance(value, dict) else view
-                tail = _read_fact(rows[-1], request.get("shared_history") or {})
-                rank = {"strict": 3, "same_task": 3, "same_solver_interface": 3,
-                        "similar_method": 2, "similar_technical_work": 2}.get(
-                            tail.get("grade", tail.get("relevance")), 1) if isinstance(tail, dict) else 1
-                # min() trims smaller priorities first; the last-row guard
-                # above still soft-protects the best complete change group.
-                priority = 1 if key == "local_attempt_changes" else 0 if key in _NONCORE else 2
-                add(cid, key, parent, field, rows, field, priority, rank)
+                if key == "retrieval_evidence":
+                    knowledge = {id(row) for row in _knowledge_hits(value)}
+                    positions = [i for i, row in enumerate(rows) if id(row) in knowledge]
+                    if anchor and knowledge_count == 1:
+                        others = [i for i in positions if _material_identity(rows[i], table) != anchor]
+                        if others:
+                            positions = others
+                    add(cid, key, parent, field, rows, positions, "strategic_knowledge")
+                    add(cid, key, parent, field, rows, [i for i, row in enumerate(rows) if id(row) not in knowledge], "retrieval_execution")
+                else:
+                    add(cid, key, parent, field, rows, list(range(len(rows))), key,
+                        1 if key == "local_attempt_changes" else 0 if key in _NONCORE else 2)
             if key == "prediction_execution_pairs" and isinstance(value, dict) and value.get("same_task_comparisons"):
-                add(cid,key,value,"same_task_comparisons",value["same_task_comparisons"],"same_task_comparisons",1)
+                r = value["same_task_comparisons"]
+                add(cid, key, value, "same_task_comparisons", r, list(range(len(r))), "paired_comparisons", 1)
             if key in _NONCORE and isinstance(value, dict):
                 for parent, field, rows, path in _nested_lists(value):
-                    add(cid,key,parent,field,rows,".".join(path),0)
+                    add(cid, key, parent, field, rows, list(range(len(rows))), key, 0)
+    # Scalar-only background must not outlive the last feasible full rule.
+    # Lists still use their fine-grained tails before their empty wrapper.
+    optional = [(cid, key, view) for cid, view in _material_contexts(request)
+                for key in _NONCORE if view.get(key) and not _rows(key, view[key])
+                and not any(_nested_lists(view[key]))]
+    if optional:
+        cid, key, view = min(optional, key=lambda item: _material_identity(item[2][item[1]], table))
+        removed = view.pop(key)
+        stages.append({"stage": "full_request", "candidate_id": cid, "block": key,
+                       "category": key, "material_id": _material_identity(removed, table),
+                       "removed_rows": 1,
+                       "field": "optional_background", "reason": "total_input_budget"})
+        _refresh_material(request, selection)
+        return True
     if not choices:
-        # Optional diagnostic prose may be removed after its row lists; task,
-        # candidate, source evidence and global signal facts remain protected.
-        for cid, view in _material_contexts(request):
-            for key in _NONCORE:
-                if view.get(key):
-                    view.pop(key)
-                    stages.append({"stage":"full_request", "candidate_id":cid,"block":key,
-                                   "field":"optional_background","reason":"total_input_budget"})
-                    return True
         return False
-    item = min(choices, key=lambda row:(*row[0], -sizes[row[1]] / max(1, soft[row[1]]), row[2], row[3], row[6]))
-    _, _, cid, key, parent, field, path = item
-    removed = resolve_joint_material(parent[field].pop(), request.get("shared_history") or {})
-    refs = ({name: removed[name] for name in
-             ("evaluation_id", "execution_id", "identity", "group_id", "detail_ref", "prediction_id", "receipt_ref")
-             if removed.get(name)} if isinstance(removed, dict) else {})
-    stages.append({"stage": "full_request", "candidate_id": cid, "block": key,
-                   "field": path, "removed_rows": 1, "removed_reference": refs,
-                   "reason": "total_input_budget"})
+    def order(item):
+        family = item["category"]
+        fraction = len(live[family]) / max(1, len(initial[family]))
+        return (item["protection"], item["priority"], -fraction, -item["local_fraction"],
+                -item["marginal"], item["identity"])
+    item = min(choices, key=order)
+    if stop_before_knowledge_floor and item["protection"] == 2:
+        return False
+    value = item["rows"].pop(item["index"])
+    removed = resolve_joint_material(value, table)
+    refs = {name: removed[name] for name in ("evaluation_id", "execution_id", "identity", "group_id", "detail_ref", "prediction_id", "receipt_ref") if isinstance(removed, dict) and removed.get(name)}
+    entry = {"stage": "full_request", "candidate_id": item["candidate_id"], "block": item["block"],
+        "field": item["field"], "category": item["category"], "material_id": item["identity"],
+        "removed_rows": 1, "removed_reference": refs, "reason": "total_input_budget"}
+    if item["identity"] in unfit and item["category"] == "strategic_knowledge":
+        entry["reason"] = "complete_rule_exceeds_feasible_input"
+    from or_harness.world_model.provider import _truthy_env
+    if _truthy_env("OR_HARNESS_WM_MATERIAL_DEBUG"):
+        entry.update(criterion="coverage_then_local_retention_then_marginal_release",
+            effective_retention=len(live[item["category"]]) / max(1, len(initial[item["category"]])),
+            local_retention=item["local_fraction"], grade=removed.get("grade", removed.get("relevance")) if isinstance(removed, dict) else None,
+            nominal_chars=item["nominal"], marginal_chars_estimate=item["marginal"],
+            released_shared_entities=sorted(item["released"]), protection=item["protection"])
+    stages.append(entry)
     _refresh_material(request, selection)
     return True
+
+
+def _trim_with_request_tokenizer(request, prompt, provider, budget, current,
+                                  selected, stages, *, deadline=None):
+    """Bounded speculative prefixes, then full-template validation.
+
+    A real tokenizer is not run per deletion. The last batch is narrowed by
+    replaying prefixes, always retaining a known fitting, fully counted body.
+    Character estimates guide diagnostics/cache only; no fixed calibration
+    factor converts them into claimed model tokens.
+    """
+    from or_harness.planning_runtime import count
+    from or_harness.world_model.provider import HttpChatProvider
+    from or_harness.world_model.request_meter import RequestEstimateCache
+    shadow = copy.copy(provider) if isinstance(provider, HttpChatProvider) else None
+    meter = None
+    if shadow is not None:
+        shadow.tokenizer = None
+        if RequestEstimateCache.eligible(shadow):
+            seed = measure_request(request, prompt, provider=shadow)
+            meter = RequestEstimateCache(request, prompt, shadow, seed, deadline=deadline)
+    size_fn = meter.size if meter is not None else _size
+    while current["tokens"] > budget:
+        checkpoint, prefix = copy.deepcopy(request), copy.deepcopy(stages)
+        n = 0
+        for _ in range(8):
+            estimate_before = meter.measure(request) if meter is not None else None
+            if not _trim_one(request, stages, selected, size_fn=size_fn, deadline=deadline,
+                             stop_before_knowledge_floor=True):
+                break
+            n += 1
+            count("budget_trim_iterations")
+            if meter is not None:
+                estimate = meter.measure(request)
+                stages[-1].update(marginal_tokens=estimate_before["tokens"] - estimate["tokens"],
+                    marginal_token_basis="incremental_character_estimate_not_model_tokens")
+        if not n:
+            break
+        current = measure_request(request, prompt, provider=provider)
+        if current["tokens"] > budget:
+            continue
+        best_request, best_stages, best_size = copy.deepcopy(request), copy.deepcopy(stages), current
+        low, high = 1, n - 1
+        while low <= high:
+            k = (low + high) // 2
+            trial, trial_stages = copy.deepcopy(checkpoint), copy.deepcopy(prefix)
+            for _ in range(k):
+                estimate_before = meter.measure(trial) if meter is not None else None
+                if not _trim_one(trial, trial_stages, selected, size_fn=size_fn,
+                        deadline=deadline, stop_before_knowledge_floor=True):
+                    break
+                if meter is not None:
+                    estimate = meter.measure(trial)
+                    trial_stages[-1].update(marginal_tokens=estimate_before["tokens"] - estimate["tokens"],
+                        marginal_token_basis="incremental_character_estimate_not_model_tokens")
+            measured = measure_request(trial, prompt, provider=provider)
+            if measured["tokens"] <= budget:
+                best_request, best_stages, best_size = trial, trial_stages, measured
+                high = k - 1
+            else:
+                low = k + 1
+        request.clear()
+        request.update(best_request)
+        stages[:] = best_stages
+        current = best_size
+        break
+    # Final authority includes complete actual messages, template and schema.
+    return measure_request(request, prompt, provider=provider)
 
 
 def _material_count(key, block):
@@ -874,6 +1254,9 @@ def _delivery_snapshot(request):
                 count_source = "eligible settled feedback / structural display selection"
             mismatch = key == "retrieval_evidence" and data.get("n_hits", count) != count
             result[cid + ":" + key] = {
+                "_selected_keys": [_material_identity(row, request.get("shared_history") or {}) for row in _rows(key, block)],
+                "_comparison_keys": [_material_identity(row, {}) for row in data.get("same_task_comparisons") or []],
+                "before_chars": _size(block),
                 "count_unit": "block" if key in _NONCORE and not isinstance(block, list) else "rows",
                 "available_count": available, "filtered_count":filtered, "selected_count":count,
                 "count_source": count_source,
@@ -886,15 +1269,16 @@ def _delivery_snapshot(request):
                 "availability_state":"source_count_mismatch" if mismatch else "retrieval_degraded" if degraded else "available" if count else "no_relevant_evidence"}
             if key == "hplus_feedback":
                 result[cid + ":" + key]["row_field"] = "settled_examples"
-    if request.get("candidates"):
+    if "shared_history" in request:
         count = len(request.get("shared_history") or {})
         result["shared:shared_history"] = {"count_unit":"unique_shared_bodies", "available_count":count,
+            "before_chars": _size(request.get("shared_history") or {}),
             "filtered_count":count, "selected_count":count, "channels":[], "degraded":[],
             "availability_state":"available" if count else "no_relevant_evidence"}
     return result
 
 
-def _delivery_report(request, before, stages, *, provider=None):
+def _delivery_report(request, before, stages, *, provider=None, sendable=True):
     views = dict(_material_contexts(request))
     result = {}
     for identity, original in before.items():
@@ -913,10 +1297,11 @@ def _delivery_report(request, before, stages, *, provider=None):
         size = (measure_text(json.dumps(block, ensure_ascii=False, default=str), provider=provider)
                 if block is not None else {"tokens": 0, "chars": 0, "basis": "empty"})
         result[identity] = {
-            **original, "delivered_count": count,
+            **{k: v for k, v in original.items() if not k.startswith("_")},
+            "retained_count": count, "delivered_count": count if sendable else 0,
             "trimmed_count": max(0, original["selected_count"] - count),
             "trim_reasons": sorted({r["reason"] for r in removals}),
-            "state": "budget_trimmed" if removals else original["availability_state"],
+            "state": "request_not_sendable" if not sendable else "budget_trimmed" if removals else original["availability_state"],
             "tokens": size["tokens"], "token_basis": size["basis"], "chars": size["chars"],
             "token_scope": "serialized block; shared bodies counted separately once",
         }
@@ -925,7 +1310,11 @@ def _delivery_report(request, before, stages, *, provider=None):
             removals = [row for row in stages if row.get("candidate_id") == cid
                         and row.get("block") == "retrieval_evidence"] if trimmed else []
             result[identity].update(
-                state="budget_trimmed" if trimmed else original["availability_state"],
+                complete_semantic_retained_count=sum(_complete_knowledge(row) for row in _knowledge_hits(retrieval)),
+                complete_semantic_delivered_count=sum(_complete_knowledge(row) for row in _knowledge_hits(retrieval)) if sendable else 0,
+                complete_semantic_state=("request_not_sendable" if not sendable else "full_selected_rule_delivered" if any(_complete_knowledge(row) for row in _knowledge_hits(retrieval))
+                    else "budget_trimmed" if trimmed else "selected_rule_body_unavailable" if count else original["availability_state"]),
+                state="request_not_sendable" if not sendable else "budget_trimmed" if trimmed else original["availability_state"],
                 trim_reasons=sorted({row["reason"] for row in removals}),
                 token_scope="subset of retrieval_evidence; not additive to its token/count totals")
     return result
@@ -964,7 +1353,7 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
                                  deadline=None, _incremental=True):
     """The only trimming authority: complete messages, template and schema.
 
-    Local character settings are soft allocation references, never ceilings.
+    Local character settings are diagnostic references, never ceilings.
     Ordered cases remain atomic; no stored evidence or signal is rewritten.
     """
     from or_harness.deadline import check_deadline
@@ -984,6 +1373,9 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
         and RequestEstimateCache.eligible(provider) else None)
     _refresh_material(request, selected)
     current = measure_request(request, system_prompt, provider=provider)
+    knowledge_floor = None
+    if current["tokens"] > budget["tokens"] and core["tokens"] <= budget["tokens"]:
+        knowledge_floor = _knowledge_floor(request, selected, system_prompt, provider, budget["tokens"])
     stages = []
     meter = None
     if checkpoint is not None and current["tokens"] > budget["tokens"]:
@@ -997,7 +1389,11 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
                 count("incremental_budget_fallbacks")
         except (ValueError, TypeError):
             count("incremental_budget_fallbacks")
-    if core["tokens"] <= budget["tokens"]:
+    tokenized = current.get("basis", "").startswith("configured_chat_template") or current.get("is_estimate") is False
+    if core["tokens"] <= budget["tokens"] and tokenized and current["tokens"] > budget["tokens"]:
+        current = _trim_with_request_tokenizer(request, system_prompt, provider, budget["tokens"],
+            current, selected, stages, deadline=deadline)
+    elif core["tokens"] <= budget["tokens"]:
         try:
             while current["tokens"] > budget["tokens"]:
                 check_deadline(deadline, stage="budget_trimming")
@@ -1005,7 +1401,10 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
                         size_fn=meter.size if meter is not None else _size, deadline=deadline):
                     break
                 count("budget_trim_iterations")
+                previous = current
                 current = meter.measure(request) if meter is not None else measure_request(request, system_prompt, provider=provider)
+                stages[-1].update(marginal_tokens=previous["tokens"] - current["tokens"],
+                    marginal_token_basis=current["basis"])
         except (ValueError, TypeError):
             if meter is None:
                 raise
@@ -1046,7 +1445,10 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
         "within_bound": not over, "sendable": not over,
         "before": {"tokens": before["tokens"], "chars": before["chars"]},
         "core": core_sizes, "joint_material": joint_audit, "attempt_changes": changes,
-        "material_delivery": _delivery_report(request, selected, stages, provider=provider),
+        "material_delivery": _delivery_report(request, selected, stages, provider=provider, sendable=not over),
+        "strategic_knowledge_floor": knowledge_floor,
+        "intermediate_accounting": "bounded_prefix_batches_with_final_full_counter" if tokenized
+            else "cached_character_estimate_with_final_complete_check",
         "delivery_scope": ("final assembled request, not a transport receipt; "
                            "provider_called records invocation separately"),
         "soft_allocation_chars": {

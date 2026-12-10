@@ -1139,11 +1139,12 @@ def _finalize_request_size(request: Dict[str, Any],
     Protected task/candidate/contract content is never silently shortened.
     """
     from or_harness.world_model.request_budget import (
-        enforce_full_request_budget,
+        enforce_full_request_budget, deduplicate_joint_material,
     )
     _cap_displayed_pairs(request)
     for row in request.get("candidates") or []:
         _cap_displayed_pairs({"prediction_context": row["prediction_context"]})
+    deduplicate_joint_material(request)
     request["request_size"] = enforce_full_request_budget(
         request, system_prompt, provider=provider, deadline=deadline)
     from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION, joint_response_schema, schema_diagnostics

@@ -312,8 +312,8 @@ class TestHistoryBlockBudgets(unittest.TestCase):
         self.assertEqual(out["pairs"], [])
         self.assertEqual(out["n_pairs_included"], 0)
         self.assertEqual(out["provider_view_version"],
-                         "wm-pairs-provider/1")
-        self.assertIn("provider_compaction", out)
+                         "wm-pairs-provider/2")
+        self.assertNotIn("provider_compaction", out)
 
     def test_one_pair_is_kept_whole(self):
         from or_harness.strategy.evidence_views import provider_paired_feedback
@@ -345,7 +345,9 @@ class TestHistoryBlockBudgets(unittest.TestCase):
         self.assertEqual(out["n_pairs_included"], len(out["pairs"]))
         self.assertEqual(
             out["n_pairs_provider_dropped"], 12 - len(out["pairs"]))
-        self.assertFalse(out["provider_compaction"]["rows_reduced"])
+        self.assertNotIn("provider_compaction", out)
+        self.assertEqual([p["benefit"]["observed"] for p in out["pairs"]],
+                         [p["benefit"]["observed"] for p in self._block(12)["pairs"]])
 
     def test_local_reference_never_drops_selected_pairs(self):
         from or_harness.strategy.evidence_views import provider_paired_feedback
@@ -367,16 +369,12 @@ class TestHistoryBlockBudgets(unittest.TestCase):
         # The projection never mutates the STORED selection/data.
         self.assertEqual(block, stored_copy)
         after_chars = view_chars(out)
-        compaction = out["provider_compaction"]
-        self.assertEqual(compaction["before_chars"], before_chars)
-        self.assertEqual(compaction["after_chars"], after_chars)
         self.assertLess(after_chars, before_chars)
         # The fixed input keeps every case; prose/audit scaffolding is what
         # was reduced, and the reduction is named.
         self.assertEqual(out["n_pairs_included"], 12)
-        self.assertTrue(compaction["projection_only"])
-        self.assertFalse(compaction["rows_reduced"])
-        self.assertEqual(compaction["n_pairs_dropped_for_size"],0)
+        self.assertNotIn("provider_compaction", out)
+        self.assertEqual(out["n_pairs_provider_dropped"], 0)
         # The same fixed input gives the same output size (no randomness).
         from or_harness.strategy.evidence_views import chars as view_chars2
         self.assertEqual(
@@ -422,8 +420,7 @@ class TestHistoryBlockBudgets(unittest.TestCase):
         for pair in out["pairs"]:
             self.assertEqual(pair["benefit"]["attribution"]["assessment"],
                              recorded["assessment"])
-        self.assertNotIn("benefit.attribution.assessment",
-                         out["provider_compaction"]["fields_reduced"])
+        self.assertNotIn("provider_compaction", out)
 
     def test_legends_explain_only_codes_that_are_displayed(self):
         from or_harness.strategy.evidence_views import provider_paired_feedback

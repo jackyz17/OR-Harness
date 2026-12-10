@@ -153,7 +153,12 @@ class TestIncrementalBudget(unittest.TestCase):
                 provider = HttpChatProvider("http://unused", "fixture", "", max_output_tokens=12288)
                 run, result = self.replay(raw, provider=provider)
                 self.assertGreater(result["n_trim_stages"], 10)
-                self.assertEqual(run.counters["full_request_measurements"], 4)
+                from or_harness.world_model.request_budget import _material_contexts, _knowledge_hits
+                knowledge = {row.get("identity") for _, view in _material_contexts(raw)
+                             for row in _knowledge_hits(view.get("retrieval_evidence") or {})}
+                # Four authoritative/cache checks plus one exact feasibility
+                # check per distinct selected rule, never per trim iteration.
+                self.assertEqual(run.counters["full_request_measurements"], 4 + len(knowledge))
                 self.assertEqual(run.counters["incremental_budget_fallbacks"], 0)
 
     def test_character_estimator_matches_old_unicode_and_escape_counting(self):

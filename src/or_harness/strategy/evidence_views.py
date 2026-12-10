@@ -273,20 +273,21 @@ def _pair_ref(row, field):
             f" #{field}")
 
 
-def _compact_pair_methods(row):
+def _compact_pair_methods(row, *, projection=False):
     """Keep the performed method whole; point the plan at it when they agree.
 
     The original plan and the performed method are BOTH predictions the
     world model needs, so neither is dropped. When the two describe the same
     method with at most two textual step differences, the performed steps are
     carried once and the plan keeps its name plus the exact differing steps.
-    A genuinely different method keeps both full lists.
+    The send-only projection also allows other lossless step deltas when
+    smaller, without inferring or changing the recorded method deviation.
     """
     planned = row.get("method_planned")
     actual = row.get("method_actual")
     if not (isinstance(planned, dict) and isinstance(actual, dict)):
         return
-    if planned.get("name") != actual.get("name"):
+    if not projection and planned.get("name") != actual.get("name"):
         return
     planned_steps = planned.get("steps")
     actual_steps = actual.get("steps")
@@ -298,18 +299,25 @@ def _compact_pair_methods(row):
         for index, (planned_step, actual_step)
         in enumerate(zip(planned_steps, actual_steps))
         if planned_step != actual_step]
-    if len(differences) > 2:
+    if projection:
+        delta = {"steps_ref": "method_actual.steps"}
+        if differences:
+            delta["step_differences"] = differences
+        if chars(delta) >= chars({"steps": planned_steps}):
+            return
+    elif len(differences) > 2:
         return
     planned.pop("steps", None)
     planned["steps_ref"] = "method_actual.steps"
     if differences:
         planned["step_differences"] = differences
-        row.setdefault("method_deviation", {
-            "state": "minor_textual_difference",
-            "differences": differences,
-            "note": ("the performed steps are carried once under "
-                     "method_actual.steps; only the differing plan steps are "
-                     "restated here")})
+        if not projection:
+            row.setdefault("method_deviation", {
+                "state": "minor_textual_difference",
+                "differences": differences,
+                "note": ("the performed steps are carried once under "
+                         "method_actual.steps; only the differing plan steps are "
+                         "restated here")})
 
 
 def _compact_pair_cost_fact(row):
@@ -443,9 +451,47 @@ def _compact_pair_risk(row):
     }
 
 
-def compact_feedback_pair(value):
+def compact_feedback_pair(value, *, provider=False):
     """Project current or cached pairs without changing labels or coverage."""
     row=copy.deepcopy(value)
+    if provider:
+        # Publication /1 deliberately avoids the legacy whitelist below:
+        # it loses facts, lower-bound qualifications and recorded causes.
+        # Reuse this entry point with an explicit send-only, lossless pass.
+        _compact_pair_methods(row, projection=True)
+        observation = row.get("implementation_observation")
+        if isinstance(observation, dict):
+            _compact_event_duplicates(observation)
+        for owner, field, source, source_field in (
+                (row.get("g_observed_fact"), "acceptance_rule", row.get("benefit"), "acceptance_rule"),
+                (row.get("g_observed_fact"), "attribution", row.get("benefit"), "attribution"),
+                (row.get("benefit"), "attribution", row.get("implementation_observation"), "semantic_attribution")):
+            if not isinstance(owner, dict) or not isinstance(source, dict):
+                continue
+            if field not in owner or source_field not in source:
+                continue
+            target = ("benefit." + source_field if source is row.get("benefit")
+                      else "implementation_observation." + source_field)
+            if (_same_pair_value(owner[field], source[source_field])
+                    and chars(owner[field]) > chars(target) + 20):
+                owner.pop(field)
+                owner[field + "_ref"] = target
+        attribution = (row.get("benefit") or {}).get("attribution")
+        if isinstance(attribution, dict) and "assessment" in attribution:
+            benefit = row.get("benefit") or {}
+            sources = [("benefit.reason", benefit.get("reason"))] + [
+                (f"benefit.notes[{i}]", note) for i, note in enumerate(benefit.get("notes") or [])]
+            for path, value in sources:
+                if (isinstance(value, str) and _same_pair_value(value, attribution["assessment"])
+                        and chars(value) > chars(path) + 20):
+                    attribution.pop("assessment")
+                    attribution["assessment_ref"] = path
+                    break
+        # Binding/management IDs are recoverable from the retained Evaluation
+        # identity; source facts, timestamps, full free text and unknown fields
+        # remain. In particular no attribution text is clipped here.
+        row.pop("action_id", None)
+        return row
     for key in ('benefit','g_observed_fact'):
         rule=(row.get(key) or {}).get('acceptance_rule')
         if isinstance(rule,dict) and rule.get('fingerprint') and row.get('evaluation_id'):
@@ -474,6 +520,18 @@ def compact_feedback_pair(value):
     return row
 
 
+def _compact_event_duplicates(evidence):
+    """Exact values only; retain aggregate/per-unit and rule differences."""
+    for duplicate, original in (("r_events", "events"),
+                                ("r_events_observation", "events")):
+        if (duplicate in evidence and original in evidence
+                and isinstance(evidence[duplicate], (dict, list))
+                and _same_pair_value(evidence[duplicate], evidence[original])
+                and chars(evidence[duplicate]) > len(original) + 30):
+            evidence.pop(duplicate)
+            evidence[duplicate + "_ref"] = original
+
+
 # ---------------------------------------------------------------------------
 # provider-only compact history feedback
 # ---------------------------------------------------------------------------
@@ -493,7 +551,7 @@ def compact_feedback_pair(value):
 # never becomes G=0).
 
 #: Version of the PROVIDER-ONLY feedback projection.
-PROVIDER_FEEDBACK_VERSION = "wm-pairs-provider/1"
+PROVIDER_FEEDBACK_VERSION = "wm-pairs-provider/2"
 PAIR_MATERIAL_VERSION = "wm-pair-material/1"
 
 #: Soft allocation references, used only when the full input exceeds its
@@ -1053,6 +1111,8 @@ def provider_feedback_pair(row, *, for_publication=False):
                 out[key] = copy.deepcopy(value)
         out["material_version"] = PAIR_MATERIAL_VERSION
         _publication_pair_fields(out)
+    if not for_publication:
+        out = compact_feedback_pair(out, provider=True)
     return out
 
 
@@ -1334,7 +1394,10 @@ def provider_paired_feedback(block, *, budget_chars=None):
     projected = [provider_feedback_pair(pair) for pair in source_pairs]
     out = {k:copy.deepcopy(v) for k,v in block.items() if k not in
            ("pairs","same_task_comparisons","observation_facts","selection_meta",
-            "risk_reason_legend","selection_reason_legend")}
+            "risk_reason_legend","selection_reason_legend", "provider_compaction",
+            "selection", "selection_signature", "n_pairs_publish_total",
+            "n_pairs_publish_included", "n_pairs_publish_omitted", "n_pairs_withheld",
+            "used_chars", "budget_chars")}
     out.update(provider_view_version=PROVIDER_FEEDBACK_VERSION,pairs=projected,
         same_task_comparisons=[_provider_comparison(c) for c in block.get("same_task_comparisons") or [] if isinstance(c,dict)],
         n_pairs_selected=len(source_pairs),n_pairs_included=len(projected),n_pairs_provider_dropped=0)
@@ -1347,13 +1410,6 @@ def provider_paired_feedback(block, *, budget_chars=None):
     selection={code for row in projected for code in row.get("selected_reason_codes") or []}
     out["risk_reason_legend"]={k:v for k,v in risk_legends.items() if k in risk}
     out["selection_reason_legend"]={k:v for k,v in SELECTION_REASON_LEGEND.items() if k in selection}
-    out["provider_compaction"]={"before_chars":chars(block),"after_chars":None,
-        "n_pairs_before":len(source_pairs),"n_pairs_displayed":len(projected),
-        "n_pairs_dropped_for_size":0,"rows_reduced":False,"fields_reduced":[],
-        "projection_only":True}
-    # Fixed point includes the diagnostic field itself, without trimming data.
-    for _ in range(5):
-        out["provider_compaction"]["after_chars"]=chars(out)
     return out
 
 

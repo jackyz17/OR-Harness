@@ -2319,6 +2319,8 @@ def _r_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         case["failure_classes"] = list(row["failure_classes"])[:3]
     if row.get("implementation_evidence"):
         case["implementation_evidence"] = _r_predictive_facts(row["implementation_evidence"])
+        from or_harness.strategy.evidence_views import _compact_event_duplicates
+        _compact_event_duplicates(case["implementation_evidence"])
     if row.get("formal_technical_outcome"):
         case["formal_technical_outcome"] = copy.deepcopy(row["formal_technical_outcome"])
     if row.get("has_reusable_script"):

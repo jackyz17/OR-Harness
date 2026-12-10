@@ -40,14 +40,14 @@ class TestUnifiedMaterialBudget(unittest.TestCase):
             "OR_HARNESS_NONCORE_CHARS":"10"})
         self.env.start();self.addCleanup(self.env.stop)
 
-    def test_default_is_100k_effective_input_and_output_is_independent(self):
+    def test_default_is_105k_effective_input_and_output_is_independent(self):
         with patch.dict(os.environ,{"OR_HARNESS_INPUT_BUDGET_TOKENS":""}):
             provider=HttpChatProvider('http://unused','Qwen3.8-27B','',max_output_tokens=12288)
             for n in (1,2,3):
                 b=input_token_budget(candidate_count=n,provider=provider)
-                self.assertEqual(b['tokens'],100000)
+                self.assertEqual(b['tokens'],105000)
                 self.assertEqual(b['reserved_output_tokens'],12288)
-                self.assertEqual(b['total_context_tokens'],112288)
+                self.assertEqual(b['total_context_tokens'],117288)
             self.assertEqual(provider.max_output_tokens,12288)
 
     def test_configured_input_and_invalid_configuration(self):

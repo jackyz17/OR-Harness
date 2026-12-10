@@ -79,10 +79,10 @@ See [H+ experiment modes](docs/validation/hplus_binary.md) and [fixed-memory tes
 
 ### WM budget deployment
 
-`OR_HARNESS_INPUT_BUDGET_TOKENS` defaults to **100000 effective input tokens**,
+`OR_HARNESS_INPUT_BUDGET_TOKENS` defaults to **105000 effective input tokens**,
 including system/user messages, template accounting and the JSON Schema allowance.
 Generation space is independent. A 12288-token output limit therefore requires
-at least **112288 tokens** of effective server context capacity; thinking is
+at least **117288 tokens** of effective server context capacity; thinking is
 already inside that output limit. Joint candidates share one request/output
 reservation, rather than multiplying it by the candidate count.
 
@@ -97,7 +97,7 @@ the required allowance, not the server's observed limit.
 Example WM-side settings for that output allowance:
 
 ```bash
-export OR_HARNESS_INPUT_BUDGET_TOKENS=100000
+export OR_HARNESS_INPUT_BUDGET_TOKENS=105000
 export OR_WM_MAX_TOKENS=12288
 export OR_WM_TOKENIZER_PATH=/absolute/path/to/deployed-model-tokenizer
 ```
@@ -114,6 +114,21 @@ conservative estimate**, not verified model tokens. Inspect `request_size`'s
 `token_basis`, `is_estimate` and `server_usage_verified`; even local tokenization
 reserves Schema space separately. Compare with `observed_prompt_tokens` only
 after an actual call. Estimated counts alone cannot certify capacity compatibility.
+
+The full request has one trimming authority. Exact template counting runs on
+bounded batches of removals and again on the final body. Shared facts count once;
+their bodies are released only when the last reference is removed. Legacy local
+character settings remain diagnostic references, not local ceilings or fixed
+G/C/R allocations. Paired Feedback still allows 12 selected rows and calibration
+still uses 50 closed episodes; publication and stored facts stay complete.
+
+`request_size.material_delivery` distinguishes selection, budget removal and
+unsendable requests, including complete strategic-rule delivery. Set
+`OR_HARNESS_WM_MATERIAL_DEBUG=1` for per-removal criteria and reference diagnostics;
+these diagnostics are local and never enter WM input. The offline verifier
+`scripts/verify_wm_material_delivery.py` accepts frozen contexts or pre-projection
+requests and does not call model services. Supply `--server-context-tokens` with
+the verified deployment capacity to check input plus output compatibility.
 
 ## License
 

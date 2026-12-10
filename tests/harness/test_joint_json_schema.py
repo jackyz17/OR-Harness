@@ -240,7 +240,7 @@ class TestSchemaRequests(SchemaCase):
         self.assertLessEqual(size["tokens"], size["bound_tokens"])
         self.assertEqual(size["observed_prompt_tokens"],100)
         self.assertEqual(size["observed_minus_measured_tokens"],100-size["tokens"])
-        self.assertEqual(size["bound_tokens"],100000)
+        self.assertEqual(size["bound_tokens"],105000)
         self.assertTrue(all("observed_prompt_tokens" not in p.trace.model_info["request_size"] for p in predictions[1:]))
         diagnostic = predictions[0].trace.model_info["provider_diagnostics"]
         self.assertEqual(diagnostic["http_body_bytes"], len(self.provider.last_body_bytes))

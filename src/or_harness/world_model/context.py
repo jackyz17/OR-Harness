@@ -2720,7 +2720,7 @@ def _dedupe_lines(lines: List[str]) -> List[str]:
 
 
 # Effective INPUT tokens; generation space is reported independently.
-DEFAULT_INPUT_BUDGET_TOKENS = 100000
+DEFAULT_INPUT_BUDGET_TOKENS = 105000
 DEFAULT_CHARS_PER_TOKEN = 4.0
 RESERVED_OUTPUT_TOKENS = 8192
 

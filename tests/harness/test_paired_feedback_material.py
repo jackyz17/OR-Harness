@@ -79,13 +79,15 @@ class TestPublicationMaterial(unittest.TestCase):
         original = copy.deepcopy(row)
         compact = provider_feedback_pair(row, for_publication=True)
         sent = provider_feedback_pair(compact)
+        from tests.harness.test_wm_material_delivery_phase05 import expanded_pair
+        restored = expanded_pair(sent)
         for key in ('method_planned', 'method_actual', 'benefit', 'implementation_observation'):
             expected = original[key]
             if key == 'benefit':
                 expected = copy.deepcopy(expected)
                 expected['acceptance_rule'].pop('spec')
                 expected['acceptance_rule']['spec_ref'] = '#benefit.acceptance_rule.spec'
-            self.assertEqual(sent[key], expected)
+            self.assertEqual(restored[key], expected)
         self.assertEqual(sent['unrecognised_original_note'], original['unrecognised_original_note'])
         self.assertEqual(sent['method_deviation']['assessment'], 'Recorded explanation.')
         self.assertEqual(sent['method_deviation']['actual_steps_ref'], 'method_actual.steps')
@@ -218,7 +220,8 @@ class TestPublicationMaterial(unittest.TestCase):
         pair = provider_feedback_pair(material_pair(), for_publication=True)
         full = provider_paired_feedback({'pairs': [pair], 'n_pairs_included': 1}, budget_chars=100000)
         small = provider_paired_feedback({'pairs': [pair], 'n_pairs_included': 1}, budget_chars=3000)
-        self.assertEqual(full['pairs'][0]['method_planned']['steps'], pair['method_planned']['steps'])
+        from tests.harness.test_wm_material_delivery_phase05 import expanded_pair
+        self.assertEqual(expanded_pair(full['pairs'][0])['method_planned']['steps'], pair['method_planned']['steps'])
         self.assertEqual(small['pairs'],full['pairs'])
         from or_harness.world_model.request_budget import enforce_full_request_budget
         request={'prediction_context':{'prediction_execution_pairs':small}}
@@ -251,7 +254,8 @@ class TestPublicationMaterial(unittest.TestCase):
         self.assertLessEqual(size['bound_tokens'], 80000)
         self.assertEqual(request['prediction_context']['joint_problem'], task)
         for row in request['prediction_context']['prediction_execution_pairs']['pairs']:
-            self.assertEqual(len(row['method_planned']['steps']), 16)
+            from tests.harness.test_wm_material_delivery_phase05 import expanded_pair
+            self.assertEqual(len(expanded_pair(row)['method_planned']['steps']), 16)
             self.assertTrue(row['benefit']['attribution']['assessment'].endswith('FINAL CAUSE.'))
 
 
