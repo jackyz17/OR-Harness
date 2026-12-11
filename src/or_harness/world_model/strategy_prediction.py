@@ -1074,7 +1074,8 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
                benefit_convention=benefit_convention, finalize=False) for c in candidates]
     views = [s["prediction_context"] for s in singles]
     shared = {key: value for key, value in views[0].items()
-              if all(key in v and v[key] == value for v in views[1:])}
+              if (len(views) == 1 or key != "strategy_outcome_calibration")
+              and all(key in v and v[key] == value for v in views[1:])}
     request = {key: value for key, value in singles[0].items()
                if key not in ("candidate", "prediction_context", "output_contract")}
     request.update({PROTOCOL_REQUEST_KEY: JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION,

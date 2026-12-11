@@ -29,6 +29,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
 #: Version of the request schema this module builds (mirrored into the
@@ -350,10 +351,10 @@ class HttpChatProvider(WorldModelProvider):
         kwargs = payload.get("chat_template_kwargs") or {}
         tokens = self.tokenizer.apply_chat_template(
             payload["messages"], tokenize=True, add_generation_prompt=True, **kwargs)
+        if isinstance(tokens, Mapping):
+            tokens = tokens["input_ids"]
         if hasattr(tokens, "tolist"):
             tokens = tokens.tolist()
-        if isinstance(tokens, dict):
-            tokens = tokens["input_ids"]
         if tokens and isinstance(tokens[0], list):
             tokens = tokens[0]
         schema = (payload.get("response_format") or {}).get("json_schema")
