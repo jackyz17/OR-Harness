@@ -32,6 +32,7 @@ import copy
 
 import time
 import json
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
 
 from or_harness.core.schema import (
@@ -95,6 +96,39 @@ def apply_transitions(entry: StrategicEntry) -> List[str]:
 
 
 
+KNOWLEDGE_ACCESS_KEY = "strategic_knowledge|access"
+
+
+def knowledge_read_only(conn) -> bool:
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (KNOWLEDGE_ACCESS_KEY,)).fetchone()
+    return row is not None and row[0] == "read_only"
+
+
+def protect_knowledge(store) -> None:
+    """Provision a read-only strategy library on an idle home.
+
+    Existing strategy rows, versions, checks and events remain readable.
+    Execution facts and their calibration continue to use their own stores.
+    """
+    with store.transaction() as conn:
+        if knowledge_read_only(conn):
+            return
+        conn.execute("INSERT INTO meta(key,value) VALUES (?,?)", (KNOWLEDGE_ACCESS_KEY, "read_only"))
+        for operation in ("INSERT", "UPDATE", "DELETE"):
+            guards = {table: "" for table in ("strategic_entries", "cold_archive",
+                                              "rule_versions", "rule_checks", "rule_events")}
+            ref = "NEW" if operation == "INSERT" else "OLD"
+            guards["meta"] = f"WHEN {ref}.key='{KNOWLEDGE_ACCESS_KEY}'"
+            if operation == "UPDATE":
+                guards["meta"] += f" OR NEW.key='{KNOWLEDGE_ACCESS_KEY}'"
+            if operation in ("UPDATE", "DELETE"):
+                guards["condition_values"] = "WHEN OLD.kind IN ('rule_body', 'rule_metadata')"
+            for table, condition in guards.items():
+                conn.execute(f"CREATE TRIGGER knowledge_access_guard_{table}_{operation.lower()} "
+                             f"BEFORE {operation} ON {table} {condition} "
+                             "BEGIN SELECT RAISE(ABORT, 'strategy knowledge is read-only'); END")
+
+
 class StrategicBank:
     """CRUD + lifecycle for :class:`StrategicEntry`, plus the cold archive."""
 
@@ -102,6 +136,10 @@ class StrategicBank:
         self.store = store
 
     # -- CRUD --------------------------------------------------------------------
+
+    @cached_property
+    def read_only(self) -> bool:
+        return knowledge_read_only(self.store.conn)
 
     def add(self, entry: StrategicEntry) -> str:
         """Add a new entry, ASSIGNING it the next number.
@@ -253,6 +291,8 @@ class StrategicBank:
                 if possibly_applicable(profile, e.predicates)]
 
     def mark_consulted(self, entry_ids: List[str], at: Optional[float] = None) -> None:
+        if self.read_only:
+            return
         at = time.time() if at is None else at
         with self.store.transaction() as conn:
             for entry_id in entry_ids:

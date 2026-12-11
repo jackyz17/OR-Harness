@@ -241,7 +241,7 @@ def _execution_entry(harness, item: Dict[str, Any], score: float,
                      task_profile: Optional[ProblemProfile],
                      query_cell: Optional[str], *, solving=False) -> Optional[Dict[str, Any]]:
     """One execution hit, re-read from the CURRENT record (or None to skip)."""
-    record = harness.bank.get(str(item.get("id")))
+    record = harness.bank.get(str(item.get("id")), memory=True)
     if record is None:
         return None  # the fact is gone; a vector without a record is nothing
     stored_text = (harness.store.get_task_text(record.task_id,
@@ -716,7 +716,7 @@ def _unindexed_summary(harness, backend) -> Dict[str, Any]:
     else:  # pragma: no cover - defensive, ORHarness always wires one
         exec_indexed = _indexed_ids(backend, LAYER_EXECUTION)
         knowledge_indexed = _indexed_ids(backend, LAYER_STRATEGIC)
-        executions = [r for r in harness.bank.all() if r.source == "executed"]
+        executions = [r for r in harness.bank.all(memory=True) if r.source == "executed"]
         entries = harness.sbank.list(include_dormant=True)
         counts = {
             LAYER_EXECUTION: sum(1 for r in executions

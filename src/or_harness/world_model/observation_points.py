@@ -286,6 +286,7 @@ def status(harness):
     recent = harness.store.loads(recent["value"]) if recent else {}
     return {"version": STATE_VERSION, "state": "pending_revision" if state.get("pending_episodes") else "published" if state.get("summary") else "not_initialized",
         "point_revision": state.get("point_revision", 0), "summary_revision": state.get("summary_revision"),
+        "policy_compatible": state.get("policy_key") == policy_key(configured_policy()),
         "n_points": row["n"], "n_active_points": row["active"] or 0, "point_payload_bytes": row["bytes"] or 0,
         "n_published_points": ((state.get("summary") or {}).get("diagnostics") or {}).get("n_active_points", 0),
         "coverage": state.get("coverage"), "pending_episodes": state.get("pending_episodes") or [],

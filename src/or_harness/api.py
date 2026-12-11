@@ -302,7 +302,8 @@ class ORHarness:
         self.embedding_backend = (embedding if embedding is not None
                                  else create_embedding_backend())
         self.embedding_index = (EmbeddingIndex(
-            index_dir_for(self.home), self.embedding_backend)
+            index_dir_for(self.home), self.embedding_backend,
+            read_only=os.environ.get("OR_EMBEDDING_INDEX_READ_ONLY") == "1")
             if self.embedding_backend is not None else None)
         # Index synchronization (writes) — deliberately separate from recall
         # (read-only). A failed sync is reported, never fatal.
@@ -507,7 +508,7 @@ class ORHarness:
         return {
             "experience": {
                 "task_execution_count": count,
-                "total_executions": self.bank.count(),
+                "total_executions": self.bank.count(memory=True),
                 "recent_execution_ids": [r["execution_id"] for r in recent],
             },
             "tool_config": {
@@ -548,7 +549,7 @@ class ORHarness:
             return self.capability_evidence(
                 snapshot=self.snapshot(task))
         evidence = capability_evidence_from_legacy_harness_state({
-            "experience": {"total_executions": self.bank.count()},
+            "experience": {"total_executions": self.bank.count(memory=True)},
             "tool_config": {
                 "available_solver_families": available_families(),
                 "executor_timeout_seconds": getattr(
@@ -603,7 +604,7 @@ class ORHarness:
         """
         try:
             if layer == "execution_evidence":
-                record = self.bank.get(str(evidence_id))
+                record = self.bank.get(str(evidence_id), memory=True)
                 return (float(record.created_at)
                         if record is not None else None)
             entry = self.sbank.get(str(evidence_id))
@@ -760,6 +761,8 @@ class ORHarness:
         if not (historical or (snapshot is not None and historical is None)):
             task = prepare_task_inputs(task, self.home)
         if recall_result is not None:
+            if self.bank.reuse_scope is not None:
+                raise ValueError("a fixed experience scope requires recall gathered from this home")
             supplied = recall_result.get("task_digest") \
                 if isinstance(recall_result, dict) else None
             problems = retrieval_reuse_problems(
@@ -4131,7 +4134,7 @@ class ORHarness:
         conditions = ((entry.claim or {}).get("conditions") or {}).get(
             "predicates") or {}
         count = 0
-        for record in self.bank.all():
+        for record in self.bank.all(memory=True):
             if record.source != "executed":
                 continue
             if record.created_at <= float(verified_at):
@@ -6615,7 +6618,7 @@ class ORHarness:
         record=resolve_execution(self,execution_id,include_excluded=True)
         if self.bank.get(execution_id) is not None:
             record=self.bank.exclude(execution_id,reason,superseded_by=superseded_by)
-        elif record is not None and record.source!='excluded':
+        elif record is not None and record.source!='excluded' and not self.sbank.read_only:
             if superseded_by and resolve_execution(self,superseded_by) is None:
                 raise ValueError('superseded_by execution does not exist')
             record.source='excluded'
@@ -6668,7 +6671,7 @@ class ORHarness:
         record=resolve_execution(self,execution_id,include_excluded=True)
         if self.bank.get(execution_id) is not None:
             record=self.bank.restore(execution_id,reason)
-        elif record is not None and record.source=='excluded':
+        elif record is not None and record.source=='excluded' and not self.sbank.read_only:
             record.source='executed'
             record.execution_features.setdefault('correction',{}).update(restored=True,
                 restore_reason=str(reason),restored_at=time.time())
@@ -7224,6 +7227,9 @@ class ORHarness:
         retained=record is not None and self.bank.get(execution_id) is None and not staged
         if record is None:
             raise ValueError(f'unknown execution_id {execution_id!r}: unavailable or withdrawn evidence')
+        if (self.bank.reuse_scope is not None and self.bank.has_pinned_execution(execution_id)
+                or retained and self.sbank.read_only):
+            raise ValueError("cannot amend protected evidence")
         task_id = str(record.task_id)
         if check is not None and not isinstance(check, dict):
             raise ValueError('check must be a JSON object')

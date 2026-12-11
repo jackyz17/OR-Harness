@@ -597,9 +597,10 @@ class EmbeddingIndex:
     """Atomic sidecar-JSON index over one embedding backend."""
 
     def __init__(self, index_dir: os.PathLike[str] | str,
-                 backend: EmbeddingBackend):
+                 backend: EmbeddingBackend, *, read_only: bool = False):
         self.index_dir = Path(index_dir)
         self.backend = backend
+        self.read_only = read_only
         self._read_scope = ContextVar("embedding_index_read_scope", default=None)
         self._read_deadline = ContextVar("embedding_index_read_deadline", default=None)
 
@@ -775,6 +776,8 @@ class EmbeddingIndex:
         it by writing a ``.tmp`` file and ``replace()``-ing it: a concurrent
         reader sees the old index or the new one, never a half-written file.
         """
+        if self.read_only:
+            raise ValueError("embedding index is read-only")
         rows = [(str(doc_id), str(text)) for doc_id, text in documents]
         documents_only = [text for _, text in rows]
         vectors = (self.backend.embed_documents(documents_only)
@@ -834,6 +837,8 @@ class EmbeddingIndex:
         report the mismatch and let ``rebuild-index`` (an explicit write
         operation) settle it.
         """
+        if self.read_only:
+            return {"layer": layer, "upserted": 0, "items": None, "skipped": "embedding index is read-only"}
         rows = [(str(doc_id), str(text)) for doc_id, text in documents]
         if not rows:
             return {"layer": layer, "upserted": 0, "items": None}
@@ -897,6 +902,8 @@ class EmbeddingIndex:
         """Drop items by id (e.g. a retired entry). No-op when the index is
         absent or belongs to another model — an index that cannot be trusted
         is never partially edited."""
+        if self.read_only:
+            return {"layer": layer, "removed": 0, "skipped": "embedding index is read-only"}
         wanted = {str(i) for i in ids}
         if not wanted:
             return {"layer": layer, "removed": 0}

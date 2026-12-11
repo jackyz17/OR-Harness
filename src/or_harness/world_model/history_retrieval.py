@@ -1174,7 +1174,7 @@ def _recalled_from_index(harness, execution_id: str) -> Dict[str, Any]:
     vanished or stale one). The task excerpt is filled from the record's
     stored text when available.
     """
-    record = harness.bank.get(execution_id)
+    record = harness.bank.get(execution_id, memory=True)
     text = None
     if record is not None and record.task_text_digest:
         text = harness.store.get_task_text(record.task_id,
@@ -1205,7 +1205,7 @@ def _pool_row(harness, recalled: Dict[str, Any], *,
     counted by reason — never silently included.
     """
     execution_id = str(recalled.get("execution_id") or "")
-    record = harness.bank.get(execution_id) if execution_id else None
+    record = harness.bank.get(execution_id, memory=True) if execution_id else None
     if record is None:
         return None, "missing_record"
     if str(getattr(record, "source", "executed")) != "executed":
@@ -2738,7 +2738,7 @@ def local_attempt_changes(harness, context, selected_views, *, limit=None):
                     or any(row.get("action_id") != action.action_id for row, action in ((old, left), (new, right)))
                     or left.ended_at > right.started_at):
                 continue
-            records = [harness.bank.get(eid) for eid in ids]
+            records = [harness.bank.get(eid, memory=True) for eid in ids]
             if (any(not r or r.source != "executed" or r.created_at > context.created_at for r in records)
                     or not records[0].task_text_digest or records[0].task_text_digest != records[1].task_text_digest):
                 continue

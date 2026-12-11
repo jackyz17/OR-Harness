@@ -45,6 +45,7 @@ from __future__ import annotations
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Sequence
 
 from or_harness.core.schema import (
@@ -85,6 +86,16 @@ class ExperienceBank:
     def __init__(self, store: Store):
         self.store = store
         self._read_cache = ContextVar("execution_read_cache", default=None)
+
+    @cached_property
+    def reuse_scope(self):
+        """Pinned reuse population, queried once per bank on first demand."""
+        from or_harness.strategy.experience_scope import read_scope
+        return read_scope(self.store.conn)
+
+    def has_pinned_execution(self, execution_id: str) -> bool:
+        return bool(self.reuse_scope is not None and self.store.conn.execute(
+            "SELECT 1 FROM experience_scope_members WHERE execution_id=?", (execution_id,)).fetchone())
 
     @contextmanager
     def read_scope(self):
@@ -517,10 +528,11 @@ class ExperienceBank:
 
     # -- reads --------------------------------------------------------------------
 
-    def get(self, execution_id: str) -> Optional[ExecutionRecord]:
-        row = self.store.conn.execute(
-            "SELECT payload FROM executions WHERE execution_id=?",
-            (execution_id,)).fetchone()
+    def get(self, execution_id: str, *, memory: bool = False) -> Optional[ExecutionRecord]:
+        sql = "SELECT payload FROM executions WHERE execution_id=?"
+        if memory and self.reuse_scope is not None:
+            sql += " AND execution_id IN (SELECT execution_id FROM experience_scope_members)"
+        row = self.store.conn.execute(sql, (execution_id,)).fetchone()
         return self._decode(row) if row else None
 
     def query(self, *, task_id: Optional[str] = None,
@@ -529,7 +541,8 @@ class ExperienceBank:
               group_l1: Optional[str] = None,
               source: Optional[str] = None,
               scope: Optional[str] = None,
-              limit: Optional[int] = None) -> List[ExecutionRecord]:
+              limit: Optional[int] = None,
+              memory: bool = False) -> List[ExecutionRecord]:
         """Query facts.
 
         ``family`` is the authoritative selector. ``group_l1`` is a DERIVED
@@ -544,7 +557,12 @@ class ExperienceBank:
           visible. Relying on the column directly is exactly how a whole
           generation of records dropped out of the statistics.
         """
-        sql = "SELECT payload FROM executions"
+        sql = "SELECT e.payload FROM executions AS e"
+        if memory and self.reuse_scope is not None:
+            # Drive the query from the immutable population, even as the
+            # execution table grows. The join is an execution_id PK lookup.
+            sql = ("SELECT e.payload FROM experience_scope_members AS f "
+                   "CROSS JOIN executions AS e ON e.execution_id=f.execution_id")
         clauses, params = [], []
         if task_id is not None:
             clauses.append("task_id=?"); params.append(task_id)
@@ -566,7 +584,7 @@ class ExperienceBank:
             clauses.append("source=?"); params.append(source)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY created_at ASC, execution_id ASC"
+        sql += " ORDER BY e.created_at ASC, e.execution_id ASC"
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
         from or_harness.planning_runtime import check
@@ -607,10 +625,12 @@ class ExperienceBank:
                          "from each record's profile snapshot, so stale rows "
                          "are still counted correctly")}
 
-    def all(self) -> List[ExecutionRecord]:
-        return self.query()
+    def all(self, *, memory: bool = False) -> List[ExecutionRecord]:
+        return self.query(memory=memory)
 
-    def count(self) -> int:
+    def count(self, *, memory: bool = False) -> int:
+        if memory and self.reuse_scope is not None:
+            return self.reuse_scope["execution_count"]
         row = self.store.conn.execute("SELECT COUNT(*) AS n FROM executions").fetchone()
         return int(row["n"])
 

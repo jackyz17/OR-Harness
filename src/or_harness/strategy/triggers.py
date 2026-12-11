@@ -152,7 +152,7 @@ def solver_advisories(bank) -> List[Dict[str, Any]]:
     solver. Like conditional statistics, this is arithmetic over facts, not
     knowledge; compaction naturally retires it."""
     per_solver: Dict[str, Dict[str, Any]] = {}
-    for rec in bank.all():
+    for rec in bank.all(memory=True):
         if rec.source != "executed" or rec.quality.get("feasible", False):
             continue
         solver = str((rec.solver or {}).get("name", ""))

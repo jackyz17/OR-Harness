@@ -1105,7 +1105,7 @@ class _FakeBank:
     def __init__(self, records):
         self.records = records
 
-    def get(self, execution_id):
+    def get(self, execution_id, *, memory=False):
         return self.records.get(execution_id)
 
 

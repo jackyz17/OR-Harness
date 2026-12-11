@@ -592,6 +592,7 @@ ENV_ARCHIVE_MAX_FILE_BYTES = "OR_CALIBRATION_ARCHIVE_MAX_FILE_BYTES"
 ENV_ARCHIVE_MAX_TOTAL_BYTES = "OR_CALIBRATION_ARCHIVE_MAX_TOTAL_BYTES"
 ENV_ARCHIVE_RETENTION_DAYS = "OR_CALIBRATION_ARCHIVE_RETENTION_DAYS"
 ENV_AUTO_ARCHIVE_THRESHOLD = "OR_CALIBRATION_AUTO_ARCHIVE_THRESHOLD"
+ENV_AUTO_ARCHIVE_ENABLED = "OR_CALIBRATION_AUTO_ARCHIVE_ENABLED"
 
 # ---------------------------------------------------------------------------
 # evidence-window defaults (the Execution Evidence Bank is BOUNDED)
@@ -625,6 +626,7 @@ DEFAULT_EVIDENCE_OPEN_GRACE_DAYS = 30.0
 
 ENV_EVIDENCE_WINDOW_EPISODES = "OR_EVIDENCE_WINDOW_EPISODES"
 ENV_EVIDENCE_OPEN_GRACE_DAYS = "OR_EVIDENCE_OPEN_GRACE_DAYS"
+ENV_EVIDENCE_RETENTION_ENABLED = "OR_EVIDENCE_RETENTION_ENABLED"
 
 
 @dataclass
@@ -647,11 +649,13 @@ class EvidenceWindowPolicy:
 
     window_episodes: int = DEFAULT_EVIDENCE_WINDOW_EPISODES
     open_grace_days: float = DEFAULT_EVIDENCE_OPEN_GRACE_DAYS
+    enabled: bool = True
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "EvidenceWindowPolicy":
         """Defaults <- environment <- explicit overrides (later wins)."""
         policy = cls(
+            enabled=os.environ.get(ENV_EVIDENCE_RETENTION_ENABLED) != "0",
             window_episodes=_env_int(ENV_EVIDENCE_WINDOW_EPISODES,
                                      DEFAULT_EVIDENCE_WINDOW_EPISODES),
             open_grace_days=_env_float(ENV_EVIDENCE_OPEN_GRACE_DAYS,
@@ -719,11 +723,13 @@ class CalibrationPolicy:
     archive_max_total_bytes: int = DEFAULT_ARCHIVE_MAX_TOTAL_BYTES
     archive_retention_days: float = DEFAULT_ARCHIVE_RETENTION_DAYS
     auto_archive_threshold: int = DEFAULT_AUTO_ARCHIVE_THRESHOLD
+    auto_archive_enabled: bool = True
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "CalibrationPolicy":
         """Defaults <- environment <- explicit overrides (later wins)."""
         policy = cls(
+            auto_archive_enabled=os.environ.get(ENV_AUTO_ARCHIVE_ENABLED) != "0",
             window=_env_int(ENV_CALIBRATION_WINDOW,
                             DEFAULT_CALIBRATION_WINDOW),
             late_check_grace_days=_env_float(
@@ -7466,6 +7472,8 @@ def maybe_auto_archive(harness, *,
     that the check happened and what it decided.
     """
     policy = policy or CalibrationPolicy.from_env()
+    if not policy.auto_archive_enabled:
+        return {"checked": False, "triggered": False, "reason": "automatic calibration archiving is disabled"}
     store = harness.store
     window = calibration_window(harness, policy)
     window_ids = {(str(r["task_id"]), str(r["episode_id"] or ""))
@@ -7586,6 +7594,9 @@ def enforce_evidence_window(harness, *,
     only rows in the banks' own store and derived index items.
     """
     policy = policy or EvidenceWindowPolicy.from_env()
+    if not policy.enabled:
+        return {"checked": False, "triggered": False, "n_evicted": 0,
+                "dry_run": dry_run, "reason": "execution retention is disabled"}
     calibration = calibration_policy or CalibrationPolicy.from_env()
     window = calibration_window(harness, calibration, readonly=dry_run)
     window_ids = {(str(r["task_id"]), str(r["episode_id"] or ""))
@@ -7625,8 +7636,13 @@ def enforce_evidence_window(harness, *,
         # before (the registry tombstone stays online for close idempotence
         # and window locatability). It is not a candidate again — otherwise
         # every later pass would keep re-reporting it.
-        if not _episode_execution_ids(harness, identity[0],
-                                      row["episode_id"]):
+        execution_ids = _episode_execution_ids(harness, identity[0], row["episode_id"])
+        if not execution_ids:
+            continue
+        if harness.bank.reuse_scope is not None and any(
+                harness.bank.has_pinned_execution(eid) for eid in execution_ids):
+            protected.append({"task_id": identity[0], "episode_id": row["episode_id"],
+                              "reason": "an execution is pinned for reuse"})
             continue
         eligible.append(row)
     # Newest eligible first: keep the first ``window_episodes``.
@@ -7656,6 +7672,11 @@ def enforce_evidence_window(harness, *,
     evicted_unclosed: List[Dict[str, Any]] = []
     for (task_id, episode_id), execution_ids in \
             _open_episode_execution_ids(harness).items():
+        if harness.bank.reuse_scope is not None and any(
+                harness.bank.has_pinned_execution(eid) for eid in execution_ids):
+            protected.append({"task_id": task_id, "episode_id": episode_id,
+                              "reason": "an execution is pinned for reuse"})
+            continue
         newest = max((harness.bank.get(e).created_at
                       for e in execution_ids if harness.bank.get(e) is not None),
                      default=None)
@@ -7759,6 +7780,9 @@ def maybe_enforce_evidence_window(harness, *,
     so an ordinary close-out does not walk the bank. Reported either way, so
     the caller can see the check happened and what it decided."""
     policy = policy or EvidenceWindowPolicy.from_env()
+    if not policy.enabled:
+        return {"checked": False, "triggered": False, "n_evicted": 0,
+                "dry_run": False, "reason": "execution retention is disabled"}
     calibration = calibration_policy or CalibrationPolicy.from_env()
     window = calibration_window(harness, calibration, readonly=True)
     protected = {(str(r["task_id"]), str(r["episode_id"] or ""))

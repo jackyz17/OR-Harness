@@ -61,12 +61,12 @@ def configure(harness, value):
     if value not in MODES:
         raise ValueError("induction mode must be one of " + str(MODES))
     prior = meta_read(harness.store, "induction_mode")
-    if value=='auto' and prior=='hplus':
+    if prior == value or (value == 'auto' and prior == 'hplus'):
         return
     if prior and prior != value and value != 'frozen':
         raise ValueError("induction mode is fixed per memory home; fork a separate control home")
-    if value=='frozen' and any(j['state']=='pending' for j in jobs(harness)):
-        raise ValueError('cannot freeze a library with pending required induction receipts')
+    # A serving replica can pause induction with pending work. The jobs
+    # and their evidence remain stored, and submission is refused while paused.
     with harness.store.transaction():
         meta_write(harness.store, "induction_mode", value)
 
@@ -227,6 +227,8 @@ def _verification(record, signal):
 
 def schedule_episode(harness, task_id, episode_id):
     """Called before retention; idempotent by episode and bound prediction."""
+    if mode(harness) == "frozen":
+        return schedule_view([])
     scheduled, unobserved = [], []
     predictions = harness.strategy_predictions.query(task_id=task_id, episode_id=episode_id,exact_episode=True)
     for prediction in predictions:

@@ -226,7 +226,7 @@ class ConditionalStats:
             count("snapshot_statistics_cache_hits")
             return scope["records"]
         records = []
-        for index, record in enumerate(self.bank.all()):
+        for index, record in enumerate(self.bank.all(memory=True)):
             if index % 64 == 0:
                 check("snapshot_statistics")
             if self._is_attempt_evidence(record):
@@ -345,7 +345,7 @@ class ConditionalStats:
         call compatibility but no longer filters: the grouping anchor is the
         problem class, so a label never hides comparable structure."""
         by_cell: Dict[str, List[ExecutionRecord]] = {}
-        for rec in self.bank.query(strategy_id=strategy_id):
+        for rec in self.bank.query(strategy_id=strategy_id, memory=True):
             if not self._is_attempt_evidence(rec):
                 continue
             by_cell.setdefault(group_key(rec.profile_snapshot), []).append(rec)
@@ -379,7 +379,7 @@ class ConditionalStats:
         rather than as evidence of a shared structure."""
         by_class: Dict[str, List[ExecutionRecord]] = {}
         reference_cell = cell_token(like) if like is not None else None
-        for rec in self.bank.query(strategy_id=strategy_id):
+        for rec in self.bank.query(strategy_id=strategy_id, memory=True):
             if not self._is_attempt_evidence(rec):
                 continue
             if (reference_cell is not None
@@ -396,7 +396,7 @@ class ConditionalStats:
 
         Groups are keyed by the DERIVED key of each record's own profile, so
         the invariant holds even when the stored index column is stale."""
-        everything = [r for r in self.bank.all() if r.source == "executed"]
+        everything = [r for r in self.bank.all(memory=True) if r.source == "executed"]
         by_key: Dict[str, List[ExecutionRecord]] = {}
         for rec in everything:
             by_key.setdefault(group_key(rec.profile_snapshot), []).append(rec)
