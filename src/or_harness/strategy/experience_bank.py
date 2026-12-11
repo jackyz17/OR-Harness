@@ -45,7 +45,6 @@ from __future__ import annotations
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import cached_property
 from typing import Any, Dict, List, Optional, Sequence
 
 from or_harness.core.schema import (
@@ -86,16 +85,6 @@ class ExperienceBank:
     def __init__(self, store: Store):
         self.store = store
         self._read_cache = ContextVar("execution_read_cache", default=None)
-
-    @cached_property
-    def reuse_scope(self):
-        """Pinned reuse population, queried once per bank on first demand."""
-        from or_harness.strategy.experience_scope import read_scope
-        return read_scope(self.store.conn)
-
-    def has_pinned_execution(self, execution_id: str) -> bool:
-        return bool(self.reuse_scope is not None and self.store.conn.execute(
-            "SELECT 1 FROM experience_scope_members WHERE execution_id=?", (execution_id,)).fetchone())
 
     @contextmanager
     def read_scope(self):
@@ -530,8 +519,8 @@ class ExperienceBank:
 
     def get(self, execution_id: str, *, memory: bool = False) -> Optional[ExecutionRecord]:
         sql = "SELECT payload FROM executions WHERE execution_id=?"
-        if memory and self.reuse_scope is not None:
-            sql += " AND execution_id IN (SELECT execution_id FROM experience_scope_members)"
+        if memory and self.store.memory_freeze:
+            sql += " AND execution_id IN (SELECT execution_id FROM frozen_memory_executions)"
         row = self.store.conn.execute(sql, (execution_id,)).fetchone()
         return self._decode(row) if row else None
 
@@ -558,10 +547,10 @@ class ExperienceBank:
           generation of records dropped out of the statistics.
         """
         sql = "SELECT e.payload FROM executions AS e"
-        if memory and self.reuse_scope is not None:
+        if memory and self.store.memory_freeze:
             # Drive the query from the immutable population, even as the
             # execution table grows. The join is an execution_id PK lookup.
-            sql = ("SELECT e.payload FROM experience_scope_members AS f "
+            sql = ("SELECT e.payload FROM frozen_memory_executions AS f "
                    "CROSS JOIN executions AS e ON e.execution_id=f.execution_id")
         clauses, params = [], []
         if task_id is not None:
@@ -629,8 +618,8 @@ class ExperienceBank:
         return self.query(memory=memory)
 
     def count(self, *, memory: bool = False) -> int:
-        if memory and self.reuse_scope is not None:
-            return self.reuse_scope["execution_count"]
+        if memory and self.store.memory_freeze:
+            return self.store.memory_freeze["execution_count"]
         row = self.store.conn.execute("SELECT COUNT(*) AS n FROM executions").fetchone()
         return int(row["n"])
 

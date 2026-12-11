@@ -420,6 +420,14 @@ class Store:
             self.close()
             raise
 
+    @property
+    def memory_freeze(self):
+        """Read once per Store; activation takes place on an idle replica."""
+        if not hasattr(self, "_memory_freeze"):
+            from or_harness.strategy.memory_freeze import _state
+            self._memory_freeze = _state(self.conn)
+        return self._memory_freeze
+
     # -- connection management -------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:

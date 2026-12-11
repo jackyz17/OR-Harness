@@ -302,8 +302,7 @@ class ORHarness:
         self.embedding_backend = (embedding if embedding is not None
                                  else create_embedding_backend())
         self.embedding_index = (EmbeddingIndex(
-            index_dir_for(self.home), self.embedding_backend,
-            read_only=os.environ.get("OR_EMBEDDING_INDEX_READ_ONLY") == "1")
+            index_dir_for(self.home), self.embedding_backend)
             if self.embedding_backend is not None else None)
         # Index synchronization (writes) — deliberately separate from recall
         # (read-only). A failed sync is reported, never fatal.
@@ -761,8 +760,8 @@ class ORHarness:
         if not (historical or (snapshot is not None and historical is None)):
             task = prepare_task_inputs(task, self.home)
         if recall_result is not None:
-            if self.bank.reuse_scope is not None:
-                raise ValueError("a fixed experience scope requires recall gathered from this home")
+            if self.store.memory_freeze:
+                raise ValueError("frozen memory requires recall gathered from this home")
             supplied = recall_result.get("task_digest") \
                 if isinstance(recall_result, dict) else None
             problems = retrieval_reuse_problems(
@@ -6618,7 +6617,7 @@ class ORHarness:
         record=resolve_execution(self,execution_id,include_excluded=True)
         if self.bank.get(execution_id) is not None:
             record=self.bank.exclude(execution_id,reason,superseded_by=superseded_by)
-        elif record is not None and record.source!='excluded' and not self.sbank.read_only:
+        elif record is not None and record.source!='excluded' and not self.store.memory_freeze:
             if superseded_by and resolve_execution(self,superseded_by) is None:
                 raise ValueError('superseded_by execution does not exist')
             record.source='excluded'
@@ -6632,7 +6631,7 @@ class ORHarness:
         affected=[v['entry_id'] for v in dependencies['affected_versions']]
         if affected:sync_rule_entries(self,affected,affected)
         unindexed = None
-        if self.embedding_index is not None:
+        if self.embedding_index is not None and not self.store.memory_freeze:
             from or_harness.strategy.embedding_index import LAYER_EXECUTION
             try:
                 unindexed = self.embedding_index.remove(LAYER_EXECUTION,
@@ -6671,7 +6670,7 @@ class ORHarness:
         record=resolve_execution(self,execution_id,include_excluded=True)
         if self.bank.get(execution_id) is not None:
             record=self.bank.restore(execution_id,reason)
-        elif record is not None and record.source=='excluded' and not self.sbank.read_only:
+        elif record is not None and record.source=='excluded' and not self.store.memory_freeze:
             record.source='executed'
             record.execution_features.setdefault('correction',{}).update(restored=True,
                 restore_reason=str(reason),restored_at=time.time())
@@ -7227,9 +7226,8 @@ class ORHarness:
         retained=record is not None and self.bank.get(execution_id) is None and not staged
         if record is None:
             raise ValueError(f'unknown execution_id {execution_id!r}: unavailable or withdrawn evidence')
-        if (self.bank.reuse_scope is not None and self.bank.has_pinned_execution(execution_id)
-                or retained and self.sbank.read_only):
-            raise ValueError("cannot amend protected evidence")
+        if self.store.memory_freeze and (retained or self.bank.get(execution_id, memory=True) is not None):
+            raise ValueError("cannot amend frozen evidence")
         task_id = str(record.task_id)
         if check is not None and not isinstance(check, dict):
             raise ValueError('check must be a JSON object')

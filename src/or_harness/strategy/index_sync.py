@@ -77,13 +77,11 @@ class IndexSynchronizer:
 
     def sync_execution(self, record) -> Dict[str, Any]:
         """Refresh one execution's index item. Never raises."""
-        if self.index is not None and self.index.read_only:
-            return {"layer": LAYER_EXECUTION, "state": "skipped", "reason": "embedding index is read-only"}
+        if self.store.memory_freeze:
+            return {"layer": LAYER_EXECUTION, "state": "skipped", "reason": "long-term memory is frozen"}
         if self.index is None:
             return {"layer": LAYER_EXECUTION, "state": "skipped",
                     "reason": "no embedding backend configured"}
-        if self.bank.reuse_scope is not None and not self.bank.has_pinned_execution(record.execution_id):
-            return {"layer": LAYER_EXECUTION, "state": "skipped", "reason": "outside the reusable experience scope"}
         document = self.execution_document(record)
         if document is None:
             return {"layer": LAYER_EXECUTION, "state": "skipped",
@@ -114,8 +112,8 @@ class IndexSynchronizer:
         REMOVED from the index instead — a vector that outlives its record
         would be pure noise.
         """
-        if self.index is not None and self.index.read_only:
-            return {"layer": LAYER_STRATEGIC, "state": "skipped", "reason": "embedding index is read-only"}
+        if self.store.memory_freeze:
+            return {"layer": LAYER_STRATEGIC, "state": "skipped", "reason": "long-term memory is frozen"}
         if self.index is None:
             return {"layer": LAYER_STRATEGIC, "state": "skipped",
                     "reason": "no embedding backend configured"}
@@ -154,8 +152,9 @@ class IndexSynchronizer:
         counts what WOULD be indexed and touches nothing — not even the
         index directory.
         """
-        if not dry_run and self.index is not None and self.index.read_only:
-            raise ValueError("embedding index is read-only")
+        if self.store.memory_freeze and not dry_run:
+            from or_harness.core.storage import StorageError
+            raise StorageError("cannot rebuild the frozen retrieval index")
         aliases = {"execution": LAYER_EXECUTION,
                    "strategic": LAYER_STRATEGIC}
         layer = aliases.get(layer, layer)
@@ -232,7 +231,7 @@ class IndexSynchronizer:
                        for item in self.index.items(name)}
             if name == LAYER_EXECUTION:
                 documents = []
-                for record in self.bank.all(memory=True):
+                for record in self.bank.all():
                     if record.source != "executed":
                         continue
                     document = self.execution_document(record)
@@ -267,7 +266,7 @@ class IndexSynchronizer:
         if LAYER_EXECUTION in layers:
             indexed = {str(i.get("id")) for i in self.index.items(LAYER_EXECUTION)}
             counts[LAYER_EXECUTION] = sum(
-                1 for r in self.bank.all(memory=True)
+                1 for r in self.bank.all()
                 if r.source == "executed"
                 and (r.execution_id not in indexed
                      or self.execution_document(r) is None))

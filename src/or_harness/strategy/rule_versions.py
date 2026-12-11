@@ -829,7 +829,7 @@ def update_publication(harness,entry_id,version,decision=None):
 
 
 def record_uses(harness,records):
-    if harness.sbank.read_only:
+    if harness.store.memory_freeze:
         # Adoption remains in the execution's used_entries annotation.
         return {"checks": [], "affected_entry_ids": [], "index_entry_ids": []}
     results=[];affected=set()
@@ -854,7 +854,7 @@ def record_uses(harness,records):
 
 def settle_episode_uses(harness, task_id, episode_id):
     """Freeze attributable checks before retention can evict their facts."""
-    if harness.sbank.read_only:
+    if harness.store.memory_freeze:
         return record_uses(harness, ())
     actions = harness.actions.query(task_id=task_id,episode_id=episode_id,action_type='execute_strategy')
     ids = {a.linked_execution_id for a in actions if a.linked_execution_id}

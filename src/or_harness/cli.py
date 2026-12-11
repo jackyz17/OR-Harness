@@ -1831,43 +1831,22 @@ def cmd_archive_calibration(args) -> int:
         h.close()
 
 
-def cmd_experience_scope(args) -> int:
-    """Read or capture the reusable execution population on one home."""
-    from or_harness.core.storage import Store, resolve_home
-    from or_harness.strategy.experience_scope import capture, status
-    home = resolve_home(args.home)
-    if not (home / "or_harness.db").is_file():
-        return _fail("experience-scope requires an existing memory home")
-    if args.capture:
+def cmd_freeze_memory(args) -> int:
+    """Establish or inspect the persistent memory boundary on one home."""
+    from or_harness.strategy.memory_freeze import activate, status
+    if args.activate:
+        from or_harness.core.storage import Store, resolve_home
+        home = resolve_home(args.home)
+        if not (home / "or_harness.db").is_file():
+            return _fail("memory-freeze --activate requires an existing replica")
         store = Store(home)
         try:
-            scope = capture(store)
+            boundary = activate(store)
         finally:
             store.close()
     else:
-        scope = status(home)
-    return _emit({"scope": scope}, "Reusable execution population for this home.")
-
-
-def cmd_knowledge_access(args) -> int:
-    """Read or provision the strategic knowledge access mode."""
-    from contextlib import closing
-    import sqlite3
-    from or_harness.core.storage import Store, resolve_home
-    from or_harness.strategy.strategic_bank import knowledge_read_only, protect_knowledge
-    home = resolve_home(args.home)
-    db = home / "or_harness.db"
-    if not db.is_file():
-        return _fail("knowledge-access requires an existing memory home")
-    if args.read_only:
-        store = Store(home)
-        try:
-            protect_knowledge(store)
-        finally:
-            store.close()
-    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
-        read_only = knowledge_read_only(conn)
-    return _emit({"read_only": read_only}, "Strategic knowledge access for this home.")
+        boundary = status(args.home)
+    return _emit({"boundary": boundary}, "Long-term memory visibility for this home.")
 
 
 def cmd_conditional_history(args) -> int:
@@ -3000,13 +2979,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "explicit migration/repair path)")
     p.set_defaults(func=cmd_calibration)
 
-    p = sub.add_parser("experience-scope", help="inspect or capture a stable execution population for reuse")
-    p.add_argument("--capture", action="store_true", help="capture the current population on an idle home")
-    p.set_defaults(func=cmd_experience_scope)
-
-    p = sub.add_parser("knowledge-access", help="inspect or protect the strategic knowledge library")
-    p.add_argument("--read-only", action="store_true", help="protect an idle home against knowledge modification")
-    p.set_defaults(func=cmd_knowledge_access)
+    p = sub.add_parser("memory-freeze", help="inspect or establish an immutable memory population on a replica")
+    p.add_argument("--activate", action="store_true", help="freeze the current long-term memory on an idle replica")
+    p.set_defaults(func=cmd_freeze_memory)
 
     p = sub.add_parser("conditional-history",
         help="inspect durable WM numeric statistics, initialize from online/archive history, or rebuild their summary")
