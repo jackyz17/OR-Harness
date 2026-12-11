@@ -231,7 +231,7 @@ class IndexSynchronizer:
                        for item in self.index.items(name)}
             if name == LAYER_EXECUTION:
                 documents = []
-                for record in self.bank.all():
+                for record in self.bank.all(memory=True):
                     if record.source != "executed":
                         continue
                     document = self.execution_document(record)
@@ -266,7 +266,7 @@ class IndexSynchronizer:
         if LAYER_EXECUTION in layers:
             indexed = {str(i.get("id")) for i in self.index.items(LAYER_EXECUTION)}
             counts[LAYER_EXECUTION] = sum(
-                1 for r in self.bank.all()
+                1 for r in self.bank.all(memory=True)
                 if r.source == "executed"
                 and (r.execution_id not in indexed
                      or self.execution_document(r) is None))
