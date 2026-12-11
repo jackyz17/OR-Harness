@@ -147,6 +147,10 @@ def deduplicate_joint_material(request):
                 if isinstance(body, dict) and body:
                     key = (signal, field, json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
                     groups.setdefault(key, []).append((block, field, body, {}))
+        conditional = context.get("conditional_history") or {}
+        for index, body in enumerate(conditional.get("profiles") or []):
+            key = ("conditional_history", "profiles", json.dumps(body, sort_keys=True, ensure_ascii=False, allow_nan=False))
+            groups.setdefault(key, []).append((conditional["profiles"], index, body, {}))
     table = {}
     for (signal, field, _), locations in groups.items():
         body = locations[0][2]
@@ -743,11 +747,11 @@ def _material_contexts(request):
 
 _NONCORE = ("harness_capability", "capability_version", "prediction_reminders", "notes")
 _MATERIAL = (*SIGNAL_BLOCKS, "prediction_execution_pairs", "retrieval_evidence",
-             "local_attempt_changes", "hplus_feedback", *_NONCORE)
+             "local_attempt_changes", "hplus_feedback", "conditional_history", *_NONCORE)
 _ROW_FIELDS = {**dict.fromkeys(SIGNAL_BLOCKS, "cases"),
                "prediction_execution_pairs": "pairs", "retrieval_evidence": "hits",
                "strategic_knowledge": "hits", "local_attempt_changes": "groups",
-               "hplus_feedback": "settled_examples"}
+               "hplus_feedback": "settled_examples", "conditional_history": "profiles"}
 
 
 def _rows(key, block):
@@ -949,6 +953,11 @@ def _refresh_material(request, selection=None):
             if source and source["selected_count"] > count:
                 feedback.update(n_selected=source["selected_count"],
                                 n_budget_trimmed=source["selected_count"] - count)
+        conditional = view.get("conditional_history")
+        if isinstance(conditional, dict):
+            conditional["n_profiles_included"] = len(conditional.get("profiles") or [])
+            if not conditional["n_profiles_included"] and ((selection or {}).get(cid + ":conditional_history") or {}).get("selected_count"):
+                view.pop("conditional_history")  # no permanent empty-statistics core
     if "shared_history" in request:
         _prune_joint_material(request)
 
@@ -966,7 +975,7 @@ def _material_identity(value, table):
     import hashlib
     row = _read_fact(value, table)
     if isinstance(row, dict):
-        identity = {k: row[k] for k in ("evaluation_id", "execution_id", "prediction_id", "identity", "group_id", "receipt_ref") if row.get(k)}
+        identity = {k: row[k] for k in ("evaluation_id", "execution_id", "prediction_id", "identity", "group_id", "receipt_ref", "profile_id") if row.get(k)}
         if not identity:
             identity = {k: v for k, v in row.items() if k not in _MATCH_FIELDS}
     else:
@@ -1041,6 +1050,9 @@ def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None,
     knowledge_count = sum(1 for _, v in _material_contexts(request)
         for row in _knowledge_hits(v.get("retrieval_evidence") or {})
         if not anchor or _material_identity(row, table) == anchor)
+    global_profiles = sum(1 for _, view in _material_contexts(request)
+        for p in (view.get("conditional_history") or {}).get("profiles") or []
+        if _read_fact(p, table).get("condition_level") == "global")
     def add(cid, key, parent, field, rows, positions, category, priority=2):
         if not positions:
             return
@@ -1063,6 +1075,8 @@ def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None,
         identity = _material_identity(row, table)
         protection = 2 if category == "strategic_knowledge" and knowledge_count == 1 and (
             identity == anchor or not floor_checked) else int(last)
+        if category == "conditional_history" and global_profiles == 1 and _read_fact(row, table).get("condition_level") == "global":
+            protection = 1.5  # bounded summary, below the feasible full-rule floor
         if category == "strategic_knowledge" and identity in unfit:
             protection, priority = 0, 1
         local_fraction = len(positions) / max(1, len(selected_ids))
@@ -1090,7 +1104,7 @@ def _trim_one(request, stages, selection=None, *, size_fn=_size, deadline=None,
                     add(cid, key, parent, field, rows, [i for i, row in enumerate(rows) if id(row) not in knowledge], "retrieval_execution")
                 else:
                     add(cid, key, parent, field, rows, list(range(len(rows))), key,
-                        1 if key == "local_attempt_changes" else 0 if key in _NONCORE else 2)
+                        1 if key in ("local_attempt_changes", "conditional_history") else 0 if key in _NONCORE else 2)
             if key == "prediction_execution_pairs" and isinstance(value, dict) and value.get("same_task_comparisons"):
                 r = value["same_task_comparisons"]
                 add(cid, key, value, "same_task_comparisons", r, list(range(len(r))), "paired_comparisons", 1)
@@ -1252,6 +1266,11 @@ def _delivery_snapshot(request):
             elif key == "hplus_feedback":
                 available = filtered = data.get("n_applicable", count)
                 count_source = "eligible settled feedback / structural display selection"
+            elif key == "conditional_history":
+                available = data.get("n_profiles_available", count)
+                filtered = count
+                channels = [data.get("source") or "unavailable_publication"]
+                count_source = "published window profiles / supported condition matching / total input budget"
             mismatch = key == "retrieval_evidence" and data.get("n_hits", count) != count
             result[cid + ":" + key] = {
                 "_selected_keys": [_material_identity(row, request.get("shared_history") or {}) for row in _rows(key, block)],
@@ -1317,6 +1336,14 @@ def _delivery_report(request, before, stages, *, provider=None, sendable=True):
                 state="request_not_sendable" if not sendable else "budget_trimmed" if trimmed else original["availability_state"],
                 trim_reasons=sorted({row["reason"] for row in removals}),
                 token_scope="subset of retrieval_evidence; not additive to its token/count totals")
+        elif key == "conditional_history":
+            table = request.get("shared_history") or {}
+            result[identity]["delivered_profile_refs"] = [
+                {"profile_id": _read_fact(row, table).get("profile_id"),
+                 "condition_level": _read_fact(row, table).get("condition_level"),
+                 **({"history_ref": row["history_ref"]} if "history_ref" in row else {})}
+                for row in (block or {}).get("profiles") or []] if sendable else []
+            result[identity]["fallback_reason"] = copy.deepcopy((block or {}).get("fallback_reason") or {})
     return result
 
 

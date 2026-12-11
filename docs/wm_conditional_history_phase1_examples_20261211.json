@@ -1,0 +1,1617 @@
+{
+  "scope": "synthetic independent 50 closed Episodes; excerpt of final JSON Schema HTTP user body; no server call",
+  "task_state_profile": {
+    "profile_id": "ch_2b857cf7cbe10985",
+    "n_observations": 13,
+    "model_identity": "fixture@1",
+    "condition_level": "family+problem_class",
+    "conditions": {
+      "family": "allocation",
+      "problem_class": "milp"
+    },
+    "n_distinct_episodes": 13,
+    "min_episodes": 10,
+    "support": {
+      "C.output_tokens": {
+        "n_observations": 13,
+        "n_distinct_episodes": 13,
+        "n_matched": 13,
+        "n_matched_episodes": 13,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "C.remaining_latency_s": {
+        "n_observations": 13,
+        "n_distinct_episodes": 13,
+        "n_matched": 13,
+        "n_matched_episodes": 13,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "C.retries": {
+        "n_observations": 13,
+        "n_distinct_episodes": 13,
+        "n_matched": 13,
+        "n_matched_episodes": 13,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "C.tool_calls": {
+        "n_observations": 13,
+        "n_distinct_episodes": 13,
+        "n_matched": 13,
+        "n_matched_episodes": 13,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "G": {
+        "n_observations": 13,
+        "n_distinct_episodes": 13,
+        "n_matched": 13,
+        "n_matched_episodes": 13,
+        "support": "supported",
+        "matched_support": "supported",
+        "positive_episode_support": 0
+      },
+      "R.implementation_failure": {
+        "n_observations": 13,
+        "n_distinct_episodes": 13,
+        "n_matched": 13,
+        "n_matched_episodes": 13,
+        "support": "supported",
+        "matched_support": "supported",
+        "positive_episode_support": 13
+      }
+    },
+    "outcome_distribution": {
+      "C.output_tokens": {
+        "mean": 2500.0,
+        "p50": 2500.0,
+        "p90": 4420.0
+      },
+      "C.remaining_latency_s": {
+        "mean": 250.0,
+        "p50": 250.0,
+        "p90": 442.0
+      },
+      "C.retries": {
+        "mean": 0.0,
+        "p50": 0.0,
+        "p90": 0.0,
+        "zero_rate": 1.0,
+        "with_retry_rate": 0.0,
+        "nonzero": {
+          "n": 0
+        }
+      },
+      "C.tool_calls": {
+        "mean": 24.0,
+        "p50": 24.0,
+        "p90": 43.2
+      },
+      "G": {
+        "positive": 0,
+        "negative": 13,
+        "rate": 0.0
+      },
+      "R.implementation_failure": {
+        "positive": 13,
+        "negative": 0,
+        "rate": 1.0
+      }
+    },
+    "prediction_distribution": {
+      "C.output_tokens": {
+        "mean": 1250.0,
+        "p50": 1250.0,
+        "p90": 2210.0
+      },
+      "C.remaining_latency_s": {
+        "mean": 125.0,
+        "p50": 125.0,
+        "p90": 221.0
+      },
+      "C.retries": {
+        "mean": 0.5,
+        "p50": 0.5,
+        "p90": 0.5
+      },
+      "C.tool_calls": {
+        "mean": 12.0,
+        "p50": 12.0,
+        "p90": 21.6
+      },
+      "G": {
+        "mean": 0.25,
+        "p50": 0.25,
+        "p90": 0.25,
+        "p10": 0.25
+      },
+      "R.implementation_failure": {
+        "mean": 0.1,
+        "p50": 0.1,
+        "p90": 0.1,
+        "p10": 0.1
+      }
+    },
+    "residual_distribution": {
+      "C.output_tokens": {
+        "mean_signed_error": 1250.0,
+        "mae": 1250.0,
+        "log_actual_over_predicted": {
+          "n": 13,
+          "excluded_zero_pairs": 0,
+          "coverage": 1.0,
+          "p50": 0.693147,
+          "p10": 0.693147,
+          "p90": 0.693147
+        }
+      },
+      "C.remaining_latency_s": {
+        "mean_signed_error": 125.0,
+        "mae": 125.0,
+        "log_actual_over_predicted": {
+          "n": 13,
+          "excluded_zero_pairs": 0,
+          "coverage": 1.0,
+          "p50": 0.693147,
+          "p10": 0.693147,
+          "p90": 0.693147
+        }
+      },
+      "C.retries": {
+        "mean_signed_error": -0.5,
+        "mae": 0.5
+      },
+      "C.tool_calls": {
+        "mean_signed_error": 12.0,
+        "mae": 12.0,
+        "log_actual_over_predicted": {
+          "n": 12,
+          "excluded_zero_pairs": 1,
+          "coverage": 0.923077,
+          "p50": 0.693147,
+          "p10": 0.693147,
+          "p90": 0.693147
+        }
+      },
+      "G": {
+        "mean_signed_error": -0.25,
+        "brier": 0.0625
+      },
+      "R.implementation_failure": {
+        "mean_signed_error": 0.9,
+        "brier": 0.81
+      }
+    },
+    "fallback_to_global": {}
+  },
+  "solver_profile": {
+    "profile_id": "ch_c068bac74c1ea472",
+    "n_observations": 25,
+    "model_identity": "fixture@1",
+    "condition_level": "solver",
+    "conditions": {
+      "solver": "highs"
+    },
+    "n_distinct_episodes": 25,
+    "min_episodes": 5,
+    "support": {
+      "C.output_tokens": {
+        "n_observations": 25,
+        "n_distinct_episodes": 25,
+        "n_matched": 25,
+        "n_matched_episodes": 25,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "C.remaining_latency_s": {
+        "n_observations": 25,
+        "n_distinct_episodes": 25,
+        "n_matched": 25,
+        "n_matched_episodes": 25,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "C.retries": {
+        "n_observations": 25,
+        "n_distinct_episodes": 25,
+        "n_matched": 25,
+        "n_matched_episodes": 25,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "C.tool_calls": {
+        "n_observations": 25,
+        "n_distinct_episodes": 25,
+        "n_matched": 25,
+        "n_matched_episodes": 25,
+        "support": "supported",
+        "matched_support": "supported"
+      },
+      "R.implementation_failure": {
+        "n_observations": 25,
+        "n_distinct_episodes": 25,
+        "n_matched": 25,
+        "n_matched_episodes": 25,
+        "support": "supported",
+        "matched_support": "supported",
+        "positive_episode_support": 13
+      }
+    },
+    "outcome_distribution": {
+      "C.output_tokens": {
+        "mean": 2500.0,
+        "p50": 2500.0,
+        "p90": 4420.0
+      },
+      "C.remaining_latency_s": {
+        "mean": 250.0,
+        "p50": 250.0,
+        "p90": 442.0
+      },
+      "C.retries": {
+        "mean": 0.0,
+        "p50": 0.0,
+        "p90": 0.0,
+        "zero_rate": 1.0,
+        "with_retry_rate": 0.0,
+        "nonzero": {
+          "n": 0
+        }
+      },
+      "C.tool_calls": {
+        "mean": 24.0,
+        "p50": 24.0,
+        "p90": 43.2
+      },
+      "R.implementation_failure": {
+        "positive": 13,
+        "negative": 12,
+        "rate": 0.52
+      }
+    },
+    "prediction_distribution": {
+      "C.output_tokens": {
+        "mean": 1250.0,
+        "p50": 1250.0,
+        "p90": 2210.0
+      },
+      "C.remaining_latency_s": {
+        "mean": 125.0,
+        "p50": 125.0,
+        "p90": 221.0
+      },
+      "C.retries": {
+        "mean": 0.5,
+        "p50": 0.5,
+        "p90": 0.5
+      },
+      "C.tool_calls": {
+        "mean": 12.0,
+        "p50": 12.0,
+        "p90": 21.6
+      },
+      "R.implementation_failure": {
+        "mean": 0.1,
+        "p50": 0.1,
+        "p90": 0.1,
+        "p10": 0.1
+      }
+    },
+    "residual_distribution": {
+      "C.output_tokens": {
+        "mean_signed_error": 1250.0,
+        "mae": 1250.0,
+        "log_actual_over_predicted": {
+          "n": 25,
+          "excluded_zero_pairs": 0,
+          "coverage": 1.0,
+          "p50": 0.693147,
+          "p10": 0.693147,
+          "p90": 0.693147
+        }
+      },
+      "C.remaining_latency_s": {
+        "mean_signed_error": 125.0,
+        "mae": 125.0,
+        "log_actual_over_predicted": {
+          "n": 25,
+          "excluded_zero_pairs": 0,
+          "coverage": 1.0,
+          "p50": 0.693147,
+          "p10": 0.693147,
+          "p90": 0.693147
+        }
+      },
+      "C.retries": {
+        "mean_signed_error": -0.5,
+        "mae": 0.5
+      },
+      "C.tool_calls": {
+        "mean_signed_error": 12.0,
+        "mae": 12.0,
+        "log_actual_over_predicted": {
+          "n": 24,
+          "excluded_zero_pairs": 1,
+          "coverage": 0.96,
+          "p50": 0.693147,
+          "p10": 0.693147,
+          "p90": 0.693147
+        }
+      },
+      "R.implementation_failure": {
+        "mean_signed_error": 0.42,
+        "brier": 0.426
+      }
+    },
+    "fallback_to_global": {}
+  },
+  "fallback_profile": {
+    "version": "wm-cond-hist/1",
+    "source": "published_observation_facts_legacy_summary",
+    "as_of": 1000.0,
+    "published_at": 900.0,
+    "window": {
+      "kind": "published_closed_episode_window",
+      "limit": null,
+      "n_distinct_episodes_in_source": 50
+    },
+    "population": "closed_window_observations; predictions/residuals = matched_observed_predictions",
+    "residual": "observed - predicted; positive means underprediction",
+    "normalized_C_basis": "each historical decision's own frozen scales/weights; heterogeneous, not today's C scale",
+    "normalized_C_available": false,
+    "support_thresholds": {
+      "task_state": 10,
+      "solver": 5
+    },
+    "action_axis": "declared solver interface; selected historical actions, not causal solver performance",
+    "task_state_level": "global",
+    "action_level": "global",
+    "same_population_as_global": [],
+    "matched_conditions": {
+      "task_state": {},
+      "candidate_action": {}
+    },
+    "fallback_reason": {
+      "task_state": "insufficient_independent_episode_support_or_unknown_conditions",
+      "action": "insufficient_independent_episode_support_or_unknown_solver"
+    },
+    "n_profiles_available": 11,
+    "n_profiles_selected": 1,
+    "n_profiles_included": 1,
+    "profiles": [
+      {
+        "profile_id": "ch_274556402ef72249",
+        "n_observations": 50,
+        "model_identity": "fixture@1",
+        "condition_level": "global",
+        "conditions": {},
+        "n_distinct_episodes": 50,
+        "min_episodes": 10,
+        "support": {
+          "C.output_tokens": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported"
+          },
+          "C.remaining_latency_s": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported"
+          },
+          "C.retries": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported"
+          },
+          "C.tool_calls": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported"
+          },
+          "G": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported",
+            "positive_episode_support": 25
+          },
+          "R.environment_failure": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported",
+            "positive_episode_support": 0
+          },
+          "R.implementation_failure": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported",
+            "positive_episode_support": 13
+          },
+          "R.timeout": {
+            "n_observations": 50,
+            "n_distinct_episodes": 50,
+            "n_matched": 50,
+            "n_matched_episodes": 50,
+            "support": "supported",
+            "matched_support": "supported",
+            "positive_episode_support": 0
+          }
+        },
+        "outcome_distribution": {
+          "C.output_tokens": {
+            "mean": 2550.0,
+            "p50": 2550.0,
+            "p90": 4510.0
+          },
+          "C.remaining_latency_s": {
+            "mean": 255.0,
+            "p50": 255.0,
+            "p90": 451.0
+          },
+          "C.retries": {
+            "mean": 0.5,
+            "p50": 0.5,
+            "p90": 1.0,
+            "zero_rate": 0.5,
+            "with_retry_rate": 0.5,
+            "nonzero": {
+              "n": 25,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p90": 1.0
+            }
+          },
+          "C.tool_calls": {
+            "mean": 24.5,
+            "p50": 24.5,
+            "p90": 44.1
+          },
+          "G": {
+            "positive": 25,
+            "negative": 25,
+            "rate": 0.5
+          },
+          "R.environment_failure": {
+            "positive": 0,
+            "negative": 50,
+            "rate": 0.0
+          },
+          "R.implementation_failure": {
+            "positive": 13,
+            "negative": 37,
+            "rate": 0.26
+          },
+          "R.timeout": {
+            "positive": 0,
+            "negative": 50,
+            "rate": 0.0
+          }
+        },
+        "prediction_distribution": {
+          "C.output_tokens": {
+            "mean": 1275.0,
+            "p50": 1275.0,
+            "p90": 2255.0
+          },
+          "C.remaining_latency_s": {
+            "mean": 127.5,
+            "p50": 127.5,
+            "p90": 225.5
+          },
+          "C.retries": {
+            "mean": 0.5,
+            "p50": 0.5,
+            "p90": 0.5
+          },
+          "C.tool_calls": {
+            "mean": 12.25,
+            "p50": 12.25,
+            "p90": 22.05
+          },
+          "G": {
+            "mean": 0.25,
+            "p50": 0.25,
+            "p90": 0.25,
+            "p10": 0.25
+          },
+          "R.environment_failure": {
+            "mean": 0.02,
+            "p50": 0.02,
+            "p90": 0.02,
+            "p10": 0.02
+          },
+          "R.implementation_failure": {
+            "mean": 0.1,
+            "p50": 0.1,
+            "p90": 0.1,
+            "p10": 0.1
+          },
+          "R.timeout": {
+            "mean": 0.05,
+            "p50": 0.05,
+            "p90": 0.05,
+            "p10": 0.05
+          }
+        },
+        "residual_distribution": {
+          "C.output_tokens": {
+            "mean_signed_error": 1275.0,
+            "mae": 1275.0,
+            "log_actual_over_predicted": {
+              "n": 50,
+              "excluded_zero_pairs": 0,
+              "coverage": 1.0,
+              "p50": 0.693147,
+              "p10": 0.693147,
+              "p90": 0.693147
+            }
+          },
+          "C.remaining_latency_s": {
+            "mean_signed_error": 127.5,
+            "mae": 127.5,
+            "log_actual_over_predicted": {
+              "n": 50,
+              "excluded_zero_pairs": 0,
+              "coverage": 1.0,
+              "p50": 0.693147,
+              "p10": 0.693147,
+              "p90": 0.693147
+            }
+          },
+          "C.retries": {
+            "mean_signed_error": 0.0,
+            "mae": 0.5
+          },
+          "C.tool_calls": {
+            "mean_signed_error": 12.25,
+            "mae": 12.25,
+            "log_actual_over_predicted": {
+              "n": 49,
+              "excluded_zero_pairs": 1,
+              "coverage": 0.98,
+              "p50": 0.693147,
+              "p10": 0.693147,
+              "p90": 0.693147
+            }
+          },
+          "G": {
+            "mean_signed_error": 0.25,
+            "brier": 0.3125
+          },
+          "R.environment_failure": {
+            "mean_signed_error": -0.02,
+            "brier": 0.0004
+          },
+          "R.implementation_failure": {
+            "mean_signed_error": 0.16,
+            "brier": 0.218
+          },
+          "R.timeout": {
+            "mean_signed_error": -0.05,
+            "brier": 0.0025
+          }
+        },
+        "fallback_to_global": {}
+      }
+    ]
+  },
+  "full_shared_summary_and_three_candidate_refs": {
+    "prediction_context": {},
+    "candidates": [
+      {
+        "candidate_id": "candidate_0",
+        "candidate_digest": "9cd1eba058b164784f726afa578f65f3e3cb655bab5942e0236b76f6c29fb568",
+        "solver": "highs",
+        "prediction_context": {
+          "conditional_history": {
+            "version": "wm-cond-hist/1",
+            "source": "published_observation_facts_legacy_summary",
+            "as_of": 1000.0,
+            "published_at": 900.0,
+            "window": {
+              "kind": "published_closed_episode_window",
+              "limit": null,
+              "n_distinct_episodes_in_source": 50
+            },
+            "population": "closed_window_observations; predictions/residuals = matched_observed_predictions",
+            "residual": "observed - predicted; positive means underprediction",
+            "normalized_C_basis": "each historical decision's own frozen scales/weights; heterogeneous, not today's C scale",
+            "normalized_C_available": false,
+            "support_thresholds": {
+              "task_state": 10,
+              "solver": 5
+            },
+            "action_axis": "declared solver interface; selected historical actions, not causal solver performance",
+            "task_state_level": "family+problem_class",
+            "action_level": "solver",
+            "same_population_as_global": [],
+            "matched_conditions": {
+              "task_state": {
+                "family": "allocation",
+                "problem_class": "milp"
+              },
+              "candidate_action": {
+                "solver": "highs"
+              }
+            },
+            "fallback_reason": {
+              "task_state": null,
+              "action": null
+            },
+            "n_profiles_available": 11,
+            "n_profiles_selected": 3,
+            "n_profiles_included": 3,
+            "profiles": [
+              {
+                "history_ref": "h2"
+              },
+              {
+                "history_ref": "h3"
+              },
+              {
+                "profile_id": "ch_c068bac74c1ea472",
+                "n_observations": 25,
+                "model_identity": "fixture@1",
+                "condition_level": "solver",
+                "conditions": {
+                  "solver": "highs"
+                },
+                "n_distinct_episodes": 25,
+                "min_episodes": 5,
+                "support": [
+                  {
+                    "metrics": [
+                      "C.output_tokens",
+                      "C.remaining_latency_s",
+                      "C.retries",
+                      "C.tool_calls"
+                    ],
+                    "n_observations": 25,
+                    "n_distinct_episodes": 25,
+                    "n_matched": 25,
+                    "n_matched_episodes": 25,
+                    "support": "supported",
+                    "matched_support": "supported"
+                  },
+                  {
+                    "metrics": [
+                      "R.implementation_failure"
+                    ],
+                    "n_observations": 25,
+                    "n_distinct_episodes": 25,
+                    "n_matched": 25,
+                    "n_matched_episodes": 25,
+                    "support": "supported",
+                    "matched_support": "supported",
+                    "positive_episode_support": 13
+                  }
+                ],
+                "outcome_distribution": {
+                  "C.output_tokens": {
+                    "mean": 2500.0,
+                    "p50": 2500.0,
+                    "p90": 4420.0
+                  },
+                  "C.remaining_latency_s": {
+                    "mean": 250.0,
+                    "p50": 250.0,
+                    "p90": 442.0
+                  },
+                  "C.retries": {
+                    "mean": 0.0,
+                    "p50": 0.0,
+                    "p90": 0.0,
+                    "zero_rate": 1.0,
+                    "with_retry_rate": 0.0,
+                    "nonzero": {
+                      "n": 0
+                    }
+                  },
+                  "C.tool_calls": {
+                    "mean": 24.0,
+                    "p50": 24.0,
+                    "p90": 43.2
+                  },
+                  "R.implementation_failure": {
+                    "positive": 13,
+                    "negative": 12,
+                    "rate": 0.52
+                  }
+                },
+                "prediction_distribution": {
+                  "C.output_tokens": {
+                    "mean": 1250.0,
+                    "p50": 1250.0,
+                    "p90": 2210.0
+                  },
+                  "C.remaining_latency_s": {
+                    "mean": 125.0,
+                    "p50": 125.0,
+                    "p90": 221.0
+                  },
+                  "C.retries": {
+                    "mean": 0.5,
+                    "p50": 0.5,
+                    "p90": 0.5
+                  },
+                  "C.tool_calls": {
+                    "mean": 12.0,
+                    "p50": 12.0,
+                    "p90": 21.6
+                  },
+                  "R.implementation_failure": {
+                    "mean": 0.1,
+                    "p50": 0.1,
+                    "p90": 0.1,
+                    "p10": 0.1
+                  }
+                },
+                "residual_distribution": {
+                  "C.output_tokens": {
+                    "mean_signed_error": 1250.0,
+                    "mae": 1250.0,
+                    "log_actual_over_predicted": {
+                      "n": 25,
+                      "excluded_zero_pairs": 0,
+                      "coverage": 1.0,
+                      "p50": 0.693147,
+                      "p10": 0.693147,
+                      "p90": 0.693147
+                    }
+                  },
+                  "C.remaining_latency_s": {
+                    "mean_signed_error": 125.0,
+                    "mae": 125.0,
+                    "log_actual_over_predicted": {
+                      "n": 25,
+                      "excluded_zero_pairs": 0,
+                      "coverage": 1.0,
+                      "p50": 0.693147,
+                      "p10": 0.693147,
+                      "p90": 0.693147
+                    }
+                  },
+                  "C.retries": {
+                    "mean_signed_error": -0.5,
+                    "mae": 0.5
+                  },
+                  "C.tool_calls": {
+                    "mean_signed_error": 12.0,
+                    "mae": 12.0,
+                    "log_actual_over_predicted": {
+                      "n": 24,
+                      "excluded_zero_pairs": 1,
+                      "coverage": 0.96,
+                      "p50": 0.693147,
+                      "p10": 0.693147,
+                      "p90": 0.693147
+                    }
+                  },
+                  "R.implementation_failure": {
+                    "mean_signed_error": 0.42,
+                    "brier": 0.426
+                  }
+                },
+                "fallback_to_global": {}
+              }
+            ]
+          }
+        }
+      },
+      {
+        "candidate_id": "candidate_1",
+        "candidate_digest": "24705b4d85e19dcd466945697ac2a4065b5d9e87b500c204a8ad1b2fad6472c9",
+        "solver": "python",
+        "prediction_context": {
+          "conditional_history": {
+            "version": "wm-cond-hist/1",
+            "source": "published_observation_facts_legacy_summary",
+            "as_of": 1000.0,
+            "published_at": 900.0,
+            "window": {
+              "kind": "published_closed_episode_window",
+              "limit": null,
+              "n_distinct_episodes_in_source": 50
+            },
+            "population": "closed_window_observations; predictions/residuals = matched_observed_predictions",
+            "residual": "observed - predicted; positive means underprediction",
+            "normalized_C_basis": "each historical decision's own frozen scales/weights; heterogeneous, not today's C scale",
+            "normalized_C_available": false,
+            "support_thresholds": {
+              "task_state": 10,
+              "solver": 5
+            },
+            "action_axis": "declared solver interface; selected historical actions, not causal solver performance",
+            "task_state_level": "family+problem_class",
+            "action_level": "solver",
+            "same_population_as_global": [],
+            "matched_conditions": {
+              "task_state": {
+                "family": "allocation",
+                "problem_class": "milp"
+              },
+              "candidate_action": {
+                "solver": "python"
+              }
+            },
+            "fallback_reason": {
+              "task_state": null,
+              "action": null
+            },
+            "n_profiles_available": 11,
+            "n_profiles_selected": 3,
+            "n_profiles_included": 3,
+            "profiles": [
+              {
+                "history_ref": "h2"
+              },
+              {
+                "history_ref": "h3"
+              },
+              {
+                "profile_id": "ch_3455dbf80de70d9e",
+                "n_observations": 25,
+                "model_identity": "fixture@1",
+                "condition_level": "solver",
+                "conditions": {
+                  "solver": "python"
+                },
+                "n_distinct_episodes": 25,
+                "min_episodes": 5,
+                "support": [
+                  {
+                    "metrics": [
+                      "C.output_tokens",
+                      "C.remaining_latency_s",
+                      "C.retries",
+                      "C.tool_calls"
+                    ],
+                    "n_observations": 25,
+                    "n_distinct_episodes": 25,
+                    "n_matched": 25,
+                    "n_matched_episodes": 25,
+                    "support": "supported",
+                    "matched_support": "supported"
+                  },
+                  {
+                    "metrics": [
+                      "R.implementation_failure"
+                    ],
+                    "n_observations": 25,
+                    "n_distinct_episodes": 25,
+                    "n_matched": 25,
+                    "n_matched_episodes": 25,
+                    "support": "supported",
+                    "matched_support": "supported",
+                    "positive_episode_support": 0
+                  }
+                ],
+                "outcome_distribution": {
+                  "C.output_tokens": {
+                    "mean": 2600.0,
+                    "p50": 2600.0,
+                    "p90": 4520.0
+                  },
+                  "C.remaining_latency_s": {
+                    "mean": 260.0,
+                    "p50": 260.0,
+                    "p90": 452.0
+                  },
+                  "C.retries": {
+                    "mean": 1.0,
+                    "p50": 1.0,
+                    "p90": 1.0,
+                    "zero_rate": 0.0,
+                    "with_retry_rate": 1.0,
+                    "nonzero": {
+                      "n": 25,
+                      "mean": 1.0,
+                      "p50": 1.0,
+                      "p90": 1.0
+                    }
+                  },
+                  "C.tool_calls": {
+                    "mean": 25.0,
+                    "p50": 25.0,
+                    "p90": 44.2
+                  },
+                  "R.implementation_failure": {
+                    "positive": 0,
+                    "negative": 25,
+                    "rate": 0.0
+                  }
+                },
+                "prediction_distribution": {
+                  "C.output_tokens": {
+                    "mean": 1300.0,
+                    "p50": 1300.0,
+                    "p90": 2260.0
+                  },
+                  "C.remaining_latency_s": {
+                    "mean": 130.0,
+                    "p50": 130.0,
+                    "p90": 226.0
+                  },
+                  "C.retries": {
+                    "mean": 0.5,
+                    "p50": 0.5,
+                    "p90": 0.5
+                  },
+                  "C.tool_calls": {
+                    "mean": 12.5,
+                    "p50": 12.5,
+                    "p90": 22.1
+                  },
+                  "R.implementation_failure": {
+                    "mean": 0.1,
+                    "p50": 0.1,
+                    "p90": 0.1,
+                    "p10": 0.1
+                  }
+                },
+                "residual_distribution": {
+                  "C.output_tokens": {
+                    "mean_signed_error": 1300.0,
+                    "mae": 1300.0,
+                    "log_actual_over_predicted": {
+                      "n": 25,
+                      "excluded_zero_pairs": 0,
+                      "coverage": 1.0,
+                      "p50": 0.693147,
+                      "p10": 0.693147,
+                      "p90": 0.693147
+                    }
+                  },
+                  "C.remaining_latency_s": {
+                    "mean_signed_error": 130.0,
+                    "mae": 130.0,
+                    "log_actual_over_predicted": {
+                      "n": 25,
+                      "excluded_zero_pairs": 0,
+                      "coverage": 1.0,
+                      "p50": 0.693147,
+                      "p10": 0.693147,
+                      "p90": 0.693147
+                    }
+                  },
+                  "C.retries": {
+                    "mean_signed_error": 0.5,
+                    "mae": 0.5
+                  },
+                  "C.tool_calls": {
+                    "mean_signed_error": 12.5,
+                    "mae": 12.5,
+                    "log_actual_over_predicted": {
+                      "n": 25,
+                      "excluded_zero_pairs": 0,
+                      "coverage": 1.0,
+                      "p50": 0.693147,
+                      "p10": 0.693147,
+                      "p90": 0.693147
+                    }
+                  },
+                  "R.implementation_failure": {
+                    "mean_signed_error": -0.1,
+                    "brier": 0.01
+                  }
+                },
+                "fallback_to_global": {}
+              }
+            ]
+          }
+        }
+      },
+      {
+        "candidate_id": "candidate_2",
+        "candidate_digest": "9f4a1a50f155e8e37e0ed47bf4729d3d909e39b5a6d673cbfed5ad27fcb2cc63",
+        "solver": null,
+        "prediction_context": {
+          "conditional_history": {
+            "version": "wm-cond-hist/1",
+            "source": "published_observation_facts_legacy_summary",
+            "as_of": 1000.0,
+            "published_at": 900.0,
+            "window": {
+              "kind": "published_closed_episode_window",
+              "limit": null,
+              "n_distinct_episodes_in_source": 50
+            },
+            "population": "closed_window_observations; predictions/residuals = matched_observed_predictions",
+            "residual": "observed - predicted; positive means underprediction",
+            "normalized_C_basis": "each historical decision's own frozen scales/weights; heterogeneous, not today's C scale",
+            "normalized_C_available": false,
+            "support_thresholds": {
+              "task_state": 10,
+              "solver": 5
+            },
+            "action_axis": "declared solver interface; selected historical actions, not causal solver performance",
+            "task_state_level": "family+problem_class",
+            "action_level": "global",
+            "same_population_as_global": [],
+            "matched_conditions": {
+              "task_state": {
+                "family": "allocation",
+                "problem_class": "milp"
+              },
+              "candidate_action": {}
+            },
+            "fallback_reason": {
+              "task_state": null,
+              "action": "insufficient_independent_episode_support_or_unknown_solver"
+            },
+            "n_profiles_available": 11,
+            "n_profiles_selected": 2,
+            "n_profiles_included": 2,
+            "profiles": [
+              {
+                "history_ref": "h2"
+              },
+              {
+                "history_ref": "h3"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "shared_history": {
+      "h2": {
+        "signal": "conditional_history",
+        "field": "profiles",
+        "value": {
+          "profile_id": "ch_274556402ef72249",
+          "n_observations": 50,
+          "model_identity": "fixture@1",
+          "condition_level": "global",
+          "conditions": {},
+          "n_distinct_episodes": 50,
+          "min_episodes": 10,
+          "support": [
+            {
+              "metrics": [
+                "C.output_tokens",
+                "C.remaining_latency_s",
+                "C.retries",
+                "C.tool_calls"
+              ],
+              "n_observations": 50,
+              "n_distinct_episodes": 50,
+              "n_matched": 50,
+              "n_matched_episodes": 50,
+              "support": "supported",
+              "matched_support": "supported"
+            },
+            {
+              "metrics": [
+                "G"
+              ],
+              "n_observations": 50,
+              "n_distinct_episodes": 50,
+              "n_matched": 50,
+              "n_matched_episodes": 50,
+              "support": "supported",
+              "matched_support": "supported",
+              "positive_episode_support": 25
+            },
+            {
+              "metrics": [
+                "R.environment_failure",
+                "R.timeout"
+              ],
+              "n_observations": 50,
+              "n_distinct_episodes": 50,
+              "n_matched": 50,
+              "n_matched_episodes": 50,
+              "support": "supported",
+              "matched_support": "supported",
+              "positive_episode_support": 0
+            },
+            {
+              "metrics": [
+                "R.implementation_failure"
+              ],
+              "n_observations": 50,
+              "n_distinct_episodes": 50,
+              "n_matched": 50,
+              "n_matched_episodes": 50,
+              "support": "supported",
+              "matched_support": "supported",
+              "positive_episode_support": 13
+            }
+          ],
+          "outcome_distribution": {
+            "C.output_tokens": {
+              "mean": 2550.0,
+              "p50": 2550.0,
+              "p90": 4510.0
+            },
+            "C.remaining_latency_s": {
+              "mean": 255.0,
+              "p50": 255.0,
+              "p90": 451.0
+            },
+            "C.retries": {
+              "mean": 0.5,
+              "p50": 0.5,
+              "p90": 1.0,
+              "zero_rate": 0.5,
+              "with_retry_rate": 0.5,
+              "nonzero": {
+                "n": 25,
+                "mean": 1.0,
+                "p50": 1.0,
+                "p90": 1.0
+              }
+            },
+            "C.tool_calls": {
+              "mean": 24.5,
+              "p50": 24.5,
+              "p90": 44.1
+            },
+            "G": {
+              "positive": 25,
+              "negative": 25,
+              "rate": 0.5
+            },
+            "R.environment_failure": {
+              "positive": 0,
+              "negative": 50,
+              "rate": 0.0
+            },
+            "R.implementation_failure": {
+              "positive": 13,
+              "negative": 37,
+              "rate": 0.26
+            },
+            "R.timeout": {
+              "positive": 0,
+              "negative": 50,
+              "rate": 0.0
+            }
+          },
+          "prediction_distribution": {
+            "C.output_tokens": {
+              "mean": 1275.0,
+              "p50": 1275.0,
+              "p90": 2255.0
+            },
+            "C.remaining_latency_s": {
+              "mean": 127.5,
+              "p50": 127.5,
+              "p90": 225.5
+            },
+            "C.retries": {
+              "mean": 0.5,
+              "p50": 0.5,
+              "p90": 0.5
+            },
+            "C.tool_calls": {
+              "mean": 12.25,
+              "p50": 12.25,
+              "p90": 22.05
+            },
+            "G": {
+              "mean": 0.25,
+              "p50": 0.25,
+              "p90": 0.25,
+              "p10": 0.25
+            },
+            "R.environment_failure": {
+              "mean": 0.02,
+              "p50": 0.02,
+              "p90": 0.02,
+              "p10": 0.02
+            },
+            "R.implementation_failure": {
+              "mean": 0.1,
+              "p50": 0.1,
+              "p90": 0.1,
+              "p10": 0.1
+            },
+            "R.timeout": {
+              "mean": 0.05,
+              "p50": 0.05,
+              "p90": 0.05,
+              "p10": 0.05
+            }
+          },
+          "residual_distribution": {
+            "C.output_tokens": {
+              "mean_signed_error": 1275.0,
+              "mae": 1275.0,
+              "log_actual_over_predicted": {
+                "n": 50,
+                "excluded_zero_pairs": 0,
+                "coverage": 1.0,
+                "p50": 0.693147,
+                "p10": 0.693147,
+                "p90": 0.693147
+              }
+            },
+            "C.remaining_latency_s": {
+              "mean_signed_error": 127.5,
+              "mae": 127.5,
+              "log_actual_over_predicted": {
+                "n": 50,
+                "excluded_zero_pairs": 0,
+                "coverage": 1.0,
+                "p50": 0.693147,
+                "p10": 0.693147,
+                "p90": 0.693147
+              }
+            },
+            "C.retries": {
+              "mean_signed_error": 0.0,
+              "mae": 0.5
+            },
+            "C.tool_calls": {
+              "mean_signed_error": 12.25,
+              "mae": 12.25,
+              "log_actual_over_predicted": {
+                "n": 49,
+                "excluded_zero_pairs": 1,
+                "coverage": 0.98,
+                "p50": 0.693147,
+                "p10": 0.693147,
+                "p90": 0.693147
+              }
+            },
+            "G": {
+              "mean_signed_error": 0.25,
+              "brier": 0.3125
+            },
+            "R.environment_failure": {
+              "mean_signed_error": -0.02,
+              "brier": 0.0004
+            },
+            "R.implementation_failure": {
+              "mean_signed_error": 0.16,
+              "brier": 0.218
+            },
+            "R.timeout": {
+              "mean_signed_error": -0.05,
+              "brier": 0.0025
+            }
+          },
+          "fallback_to_global": {}
+        }
+      },
+      "h3": {
+        "signal": "conditional_history",
+        "field": "profiles",
+        "value": {
+          "profile_id": "ch_2b857cf7cbe10985",
+          "n_observations": 13,
+          "model_identity": "fixture@1",
+          "condition_level": "family+problem_class",
+          "conditions": {
+            "family": "allocation",
+            "problem_class": "milp"
+          },
+          "n_distinct_episodes": 13,
+          "min_episodes": 10,
+          "support": [
+            {
+              "metrics": [
+                "C.output_tokens",
+                "C.remaining_latency_s",
+                "C.retries",
+                "C.tool_calls"
+              ],
+              "n_observations": 13,
+              "n_distinct_episodes": 13,
+              "n_matched": 13,
+              "n_matched_episodes": 13,
+              "support": "supported",
+              "matched_support": "supported"
+            },
+            {
+              "metrics": [
+                "G"
+              ],
+              "n_observations": 13,
+              "n_distinct_episodes": 13,
+              "n_matched": 13,
+              "n_matched_episodes": 13,
+              "support": "supported",
+              "matched_support": "supported",
+              "positive_episode_support": 0
+            },
+            {
+              "metrics": [
+                "R.implementation_failure"
+              ],
+              "n_observations": 13,
+              "n_distinct_episodes": 13,
+              "n_matched": 13,
+              "n_matched_episodes": 13,
+              "support": "supported",
+              "matched_support": "supported",
+              "positive_episode_support": 13
+            }
+          ],
+          "outcome_distribution": {
+            "C.output_tokens": {
+              "mean": 2500.0,
+              "p50": 2500.0,
+              "p90": 4420.0
+            },
+            "C.remaining_latency_s": {
+              "mean": 250.0,
+              "p50": 250.0,
+              "p90": 442.0
+            },
+            "C.retries": {
+              "mean": 0.0,
+              "p50": 0.0,
+              "p90": 0.0,
+              "zero_rate": 1.0,
+              "with_retry_rate": 0.0,
+              "nonzero": {
+                "n": 0
+              }
+            },
+            "C.tool_calls": {
+              "mean": 24.0,
+              "p50": 24.0,
+              "p90": 43.2
+            },
+            "G": {
+              "positive": 0,
+              "negative": 13,
+              "rate": 0.0
+            },
+            "R.implementation_failure": {
+              "positive": 13,
+              "negative": 0,
+              "rate": 1.0
+            }
+          },
+          "prediction_distribution": {
+            "C.output_tokens": {
+              "mean": 1250.0,
+              "p50": 1250.0,
+              "p90": 2210.0
+            },
+            "C.remaining_latency_s": {
+              "mean": 125.0,
+              "p50": 125.0,
+              "p90": 221.0
+            },
+            "C.retries": {
+              "mean": 0.5,
+              "p50": 0.5,
+              "p90": 0.5
+            },
+            "C.tool_calls": {
+              "mean": 12.0,
+              "p50": 12.0,
+              "p90": 21.6
+            },
+            "G": {
+              "mean": 0.25,
+              "p50": 0.25,
+              "p90": 0.25,
+              "p10": 0.25
+            },
+            "R.implementation_failure": {
+              "mean": 0.1,
+              "p50": 0.1,
+              "p90": 0.1,
+              "p10": 0.1
+            }
+          },
+          "residual_distribution": {
+            "C.output_tokens": {
+              "mean_signed_error": 1250.0,
+              "mae": 1250.0,
+              "log_actual_over_predicted": {
+                "n": 13,
+                "excluded_zero_pairs": 0,
+                "coverage": 1.0,
+                "p50": 0.693147,
+                "p10": 0.693147,
+                "p90": 0.693147
+              }
+            },
+            "C.remaining_latency_s": {
+              "mean_signed_error": 125.0,
+              "mae": 125.0,
+              "log_actual_over_predicted": {
+                "n": 13,
+                "excluded_zero_pairs": 0,
+                "coverage": 1.0,
+                "p50": 0.693147,
+                "p10": 0.693147,
+                "p90": 0.693147
+              }
+            },
+            "C.retries": {
+              "mean_signed_error": -0.5,
+              "mae": 0.5
+            },
+            "C.tool_calls": {
+              "mean_signed_error": 12.0,
+              "mae": 12.0,
+              "log_actual_over_predicted": {
+                "n": 12,
+                "excluded_zero_pairs": 1,
+                "coverage": 0.923077,
+                "p50": 0.693147,
+                "p10": 0.693147,
+                "p90": 0.693147
+              }
+            },
+            "G": {
+              "mean_signed_error": -0.25,
+              "brier": 0.0625
+            },
+            "R.implementation_failure": {
+              "mean_signed_error": 0.9,
+              "brier": 0.81
+            }
+          },
+          "fallback_to_global": {}
+        }
+      }
+    }
+  },
+  "request_delivery": {
+    "candidate_0:conditional_history": {
+      "before_chars": 3093,
+      "count_unit": "rows",
+      "available_count": 11,
+      "filtered_count": 3,
+      "selected_count": 3,
+      "count_source": "published window profiles / supported condition matching / total input budget",
+      "filter_excluded_count": 8,
+      "selection_omitted_count": 0,
+      "selection_omission_reason": null,
+      "reported_count_mismatch": false,
+      "channels": [
+        "published_observation_facts_legacy_summary"
+      ],
+      "degraded": [],
+      "availability_state": "available",
+      "retained_count": 3,
+      "delivered_count": 3,
+      "trimmed_count": 0,
+      "trim_reasons": [],
+      "state": "available",
+      "tokens": 1117,
+      "token_basis": "labeled_conservative_estimate",
+      "chars": 3350,
+      "token_scope": "serialized block; shared bodies counted separately once",
+      "delivered_profile_refs": [
+        {
+          "profile_id": "ch_274556402ef72249",
+          "condition_level": "global",
+          "history_ref": "h2"
+        },
+        {
+          "profile_id": "ch_2b857cf7cbe10985",
+          "condition_level": "family+problem_class",
+          "history_ref": "h3"
+        },
+        {
+          "profile_id": "ch_c068bac74c1ea472",
+          "condition_level": "solver"
+        }
+      ],
+      "fallback_reason": {
+        "task_state": null,
+        "action": null
+      }
+    },
+    "candidate_1:conditional_history": {
+      "before_chars": 3121,
+      "count_unit": "rows",
+      "available_count": 11,
+      "filtered_count": 3,
+      "selected_count": 3,
+      "count_source": "published window profiles / supported condition matching / total input budget",
+      "filter_excluded_count": 8,
+      "selection_omitted_count": 0,
+      "selection_omission_reason": null,
+      "reported_count_mismatch": false,
+      "channels": [
+        "published_observation_facts_legacy_summary"
+      ],
+      "degraded": [],
+      "availability_state": "available",
+      "retained_count": 3,
+      "delivered_count": 3,
+      "trimmed_count": 0,
+      "trim_reasons": [],
+      "state": "available",
+      "tokens": 1128,
+      "token_basis": "labeled_conservative_estimate",
+      "chars": 3384,
+      "token_scope": "serialized block; shared bodies counted separately once",
+      "delivered_profile_refs": [
+        {
+          "profile_id": "ch_274556402ef72249",
+          "condition_level": "global",
+          "history_ref": "h2"
+        },
+        {
+          "profile_id": "ch_2b857cf7cbe10985",
+          "condition_level": "family+problem_class",
+          "history_ref": "h3"
+        },
+        {
+          "profile_id": "ch_3455dbf80de70d9e",
+          "condition_level": "solver"
+        }
+      ],
+      "fallback_reason": {
+        "task_state": null,
+        "action": null
+      }
+    },
+    "candidate_2:conditional_history": {
+      "before_chars": 1114,
+      "count_unit": "rows",
+      "available_count": 11,
+      "filtered_count": 2,
+      "selected_count": 2,
+      "count_source": "published window profiles / supported condition matching / total input budget",
+      "filter_excluded_count": 9,
+      "selection_omitted_count": 0,
+      "selection_omission_reason": null,
+      "reported_count_mismatch": false,
+      "channels": [
+        "published_observation_facts_legacy_summary"
+      ],
+      "degraded": [],
+      "availability_state": "available",
+      "retained_count": 2,
+      "delivered_count": 2,
+      "trimmed_count": 0,
+      "trim_reasons": [],
+      "state": "available",
+      "tokens": 391,
+      "token_basis": "labeled_conservative_estimate",
+      "chars": 1173,
+      "token_scope": "serialized block; shared bodies counted separately once",
+      "delivered_profile_refs": [
+        {
+          "profile_id": "ch_274556402ef72249",
+          "condition_level": "global",
+          "history_ref": "h2"
+        },
+        {
+          "profile_id": "ch_2b857cf7cbe10985",
+          "condition_level": "family+problem_class",
+          "history_ref": "h3"
+        }
+      ],
+      "fallback_reason": {
+        "task_state": null,
+        "action": "insufficient_independent_episode_support_or_unknown_solver"
+      }
+    }
+  }
+}

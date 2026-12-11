@@ -2088,7 +2088,7 @@ class PredictionContext:
             "execution_constraints": copy.deepcopy(self.execution_constraints),
             "strategy_outcome_calibration": calibration_projection(
                 {key: value for key, value in self.strategy_calibration.items()
-                 if key != "conditional_cost"}),
+                 if key not in ("conditional_cost", "conditional_history")}),
             "prediction_execution_pairs": provider_paired_feedback(
                 self.paired_feedback),
             "prediction_reminders": filter_prediction_reminders(
@@ -2181,6 +2181,14 @@ class PredictionContext:
                 history, context=self, candidate=g_candidate)
             view["implementation_r_evidence"] = select_r_history_evidence(
                 history, context=self, candidate=g_candidate)
+            from or_harness.world_model.conditional_history import (
+                select_profiles, compact_profile_support)
+            selected = select_profiles(history.get("conditional_history"),
+                profile=self.joint.profile or {}, solver=getattr(g_candidate, "solver", None),
+                convention=convention, as_of=self.created_at)
+            if selected:
+                view["conditional_history"] = selected
+                compact_profile_support(selected)
         elif history:
             # A caller-supplied non-PredictionContext view still gets the
             # honest retrieval status (never a fabricated candidate match).

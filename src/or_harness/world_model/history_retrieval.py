@@ -840,7 +840,7 @@ def global_g_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         if observed in (0, 1):
             labels.append(int(observed))
             tasks.add(str(pair.get("task_id") or "unknown"))
-            episodes.add(str(pair.get("episode_id") or "unknown"))
+            episodes.add((str(pair.get("task_id") or "unknown"), str(pair.get("episode_id") or "")))
             if predicted is not None:
                 scored.append((predicted, int(observed)))
             else:
@@ -980,7 +980,7 @@ def global_c_statistics(pairs: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
             continue
         n_pairs += 1
         tasks.add(str(pair.get("task_id") or "unknown"))
-        episodes.add(str(pair.get("episode_id") or "unknown"))
+        episodes.add((str(pair.get("task_id") or "unknown"), str(pair.get("episode_id") or "")))
         for dim in PREDICTED_COST_DIMENSIONS:
             if dim in values:
                 dimension_values[dim].append(values[dim])
@@ -1329,6 +1329,36 @@ def build_history_retrieval(
     from or_harness.world_model.execution_policy import configured_policy, policy_key
     config["execution_policy"] = configured_policy()
     compatible_pairs = [p for p in pairs if policy_key(p.get("execution_policy")) == policy_key(config["execution_policy"])]
+    # Prefer the existing publication's shared aggregate. Old publications can
+    # use their already-loaded, independent observation projection once; never
+    # aggregate the selected 12 pairs or open the archive on this read path.
+    from or_harness.world_model.conditional_history import build_conditional_history, for_model
+    as_of = cutoff if cutoff is not None else time.time()
+    summary = strategy_calibration or {}
+    conditional = summary.get("conditional_history") or {}
+    published = _number(summary.get("published_at"))
+    if (conditional and published is not None and published <= as_of and
+            _number(conditional.get("as_of")) is not None and conditional["as_of"] <= as_of):
+        conditional = {**conditional, "published_at": published}
+    else:
+        publication = paired_feedback or {}
+        published = _number(publication.get("published_at"))
+        observation = publication.get("observation_facts") or {}
+        if (isinstance(observation, dict) and observation.get("version") == "wm-observation-facts/1"
+                and published is not None and published <= as_of):
+            conditional = build_conditional_history(
+                [p for p in compatible_pairs if _number(p.get("available_at")) is not None and p["available_at"] <= as_of],
+                as_of=as_of, source="published_observation_facts_legacy_summary", publication_time=published,
+                window={"kind": "published_closed_episode_window", "limit": None,
+                    "n_distinct_episodes_in_source": len({(p.get("task_id"), p.get("episode_id")) for p in compatible_pairs})})
+        else:
+            conditional = {"version": "wm-cond-hist/1", "profiles": [],
+                "diagnostics": {"unavailable": "no_time_proven_published_window_summary"}}
+    identity = getattr(getattr(harness, "strategy_predictions", None), "model_identity_label", None)
+    if identity is not None:
+        conditional = for_model(conditional, identity)
+    else:
+        conditional = copy.deepcopy(conditional)
     block: Dict[str, Any] = {
         "version": HISTORY_RETRIEVAL_VERSION,
         "generated_at": time.time(),
@@ -1343,6 +1373,7 @@ def build_history_retrieval(
             "c": global_c_statistics(compatible_pairs),
             "r": global_r_statistics(strategy_calibration),
         },
+        "conditional_history": conditional,
         "accounting": {},
         "observation_source": {
             "source": "observation_facts" if "observation_facts" in (paired_feedback or {}) else "legacy_pairs",

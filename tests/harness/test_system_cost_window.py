@@ -22,6 +22,8 @@ class TestVersionIsolation(unittest.TestCase):
         evaluations = []
         for index, (contract, version, actual) in enumerate((('wm-c-predict/4', 'wm-c-window/1', 1000), ('wm-c-predict/6', 'wm-c-window/3', 100))):
             p = synthetic_prediction(str(index), {'output_tokens': 100})
+            from or_harness.world_model.execution_policy import configured_policy
+            p.trace.model_info['execution_policy'] = configured_policy()
             p.cost.prediction_contract = contract
             predictions[p.prediction_id] = p
             fact = {'observation_rule_version': version, 'values': {'output_tokens': actual}, 'conditions': {'scope': 'remaining_to_candidate_end', 'window_coverage': 'complete'}, 'window': {'anchor': index, 'end': 10}, 'execution_ids': ['ex' + str(index)], 'source_refs': ['ex' + str(index)]}

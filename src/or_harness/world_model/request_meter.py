@@ -80,7 +80,7 @@ class RequestEstimateCache:
                     "n_pairs_included", "n_pairs_selected", "n_pairs_provider_dropped", "n_pairs_omitted",
                     "n_hits", "semantic", "structural", "deduplication", "evidence_classes",
                     "strategic_knowledge_availability", "n_included", "n_selected", "n_budget_trimmed",
-                    "settled_examples"}
+                    "settled_examples", "profiles", "n_profiles_included"}
         from or_harness.world_model.request_budget import _rows
         for _, view in _material_contexts(request):
             for key, value in view.items():

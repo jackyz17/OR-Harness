@@ -293,7 +293,9 @@ def filter_prediction_reminders(reminders):
 
 def calibration_projection(summary):
     """Keep audit details at their source; send counts/reasons to the model."""
-    out = copy.deepcopy(summary or {})
+    # Exclude before copying: this population has its own shared Context
+    # selection and must not be copied again into every calibration view.
+    out = {k: copy.deepcopy(v) for k, v in (summary or {}).items() if k != "conditional_history"}
     from or_harness.world_model.contracts import RETRIES_FUTURE_VERSION, COST_SYSTEM_WINDOW_VERSION
     for name, group in (out.get("groups") or {}).items():
         if group.get("cost_observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:

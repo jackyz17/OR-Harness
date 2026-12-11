@@ -4701,6 +4701,11 @@ def build_calibration_summary(harness, *,
     occurrence = live["occurrence"]
     from or_harness.world_model.r_signal import technical_r_statistics
 
+    from or_harness.world_model.conditional_history import from_evaluations
+    conditional_history = from_evaluations(harness,
+        [s for s in g_samples if policy_key(s[1]) == active_policy_key],
+        window=window, as_of=time.time(), window_limit=policy.window)
+
     return {
         "calibration_version": CALIBRATION_SUMMARY_VERSION,
         "event_vocabulary_version": EVENT_VOCABULARY_VERSION,
@@ -4721,6 +4726,7 @@ def build_calibration_summary(harness, *,
         "conditional_g": conditional_g_statistics([s for s in g_samples if policy_key(s[1]) == active_policy_key], min_samples),
         "execution_policy": configured_policy(),
         "conditional_cost": conditional_cost_statistics([s for s in g_samples if policy_key(s[1]) == active_policy_key], min_samples),
+        "conditional_history": conditional_history,
         "technical_r": technical_r_statistics(live["_records"], g_samples, min_samples=min_samples, harness=harness),
         "occurrence": occurrence,
         # DETERMINISTIC rule reminders: the measured statistics turned into
@@ -4933,6 +4939,8 @@ def republish_calibration(harness, *,
         harness, min_samples=min_calibration_samples, policy=policy,
         derived=derived)
     summary["published_at"] = time.time()
+    if summary.get("conditional_history"):
+        summary["conditional_history"]["published_at"] = summary["published_at"]
     publish_calibration_summary(harness, summary, window)
     # The paired feedback is DERIVED here (the single publish point) and
     # stored, so a prediction read serves it in O(1) instead of re-deriving
@@ -5368,7 +5376,7 @@ def calibration_summary_for_context(harness, *,
     published_policy = summary.get("execution_policy") or (summary.get("technical_r") or {}).get("execution_policy")
     if policy_key(published_policy) != active:
         summary["withheld_execution_policy"] = published_policy or {"version": "wm-u-decision/1"}
-        for field in ("conditional_cost", "technical_r", "occurrence"):
+        for field in ("conditional_cost", "technical_r", "occurrence", "conditional_history"):
             summary[field] = {}
         summary["reminders"] = []
     if model_identity is None:
@@ -6901,7 +6909,7 @@ def _filter_calibration_by_model(summary: Dict[str, Any],
     legacy group would silently stand in for a model it may not describe.
     The comparison is therefore exact on the LABEL, in both directions.
     """
-    filtered = copy.deepcopy(summary)
+    filtered = {k: copy.deepcopy(v) for k, v in summary.items() if k != "conditional_history"}
     kept: Dict[str, Any] = {}
     withheld: List[str] = []
     for key, group in (summary.get("groups") or {}).items():
@@ -6916,6 +6924,9 @@ def _filter_calibration_by_model(summary: Dict[str, Any],
     if "conditional_g" in filtered:
         filtered["conditional_g"] = [g for g in filtered["conditional_g"]
             if g.get("model_identity", "(unknown)") == str(model_identity)]
+    if "conditional_history" in summary:
+        from or_harness.world_model.conditional_history import for_model
+        filtered["conditional_history"] = for_model(summary["conditional_history"], model_identity)
     filtered["model_identity"] = str(model_identity)
     if withheld:
         filtered["withheld_groups"] = withheld
