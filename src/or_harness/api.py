@@ -2711,7 +2711,11 @@ class ORHarness:
                           **dimensions: float) -> Dict[str, Any]:
         """Explicit cost-amendment channel for an action (replace
         semantics, idempotent — re-applying never double-counts)."""
-        record = self.actions.amend_action_cost(action_id, **dimensions)
+        from or_harness.world_model.observation_points import queue_revision
+        with self.store.transaction():
+            record = self.actions.amend_action_cost(action_id, **dimensions)
+            queue_revision(self.store, record.task_id, record.episode_id, "cost")
+        self._republish_calibration_if_in_window(record.task_id, record.episode_id)
         return {"action_id": record.action_id,
                 "cost": record.cost.to_dict() if record.cost else None}
 
@@ -6715,7 +6719,11 @@ class ORHarness:
         )
         try:
             return republish_if_in_window(self, task_id, episode_id)
-        except Exception:  # a republish failure must never lose the fact
+        except Exception:  # the fact survives; its queued statistical revision remains visible
+            import warnings
+            from or_harness.world_model.observation_points import queue_revision
+            queue_revision(self.store, task_id, episode_id)
+            warnings.warn("WM statistical revision remains pending; inspect conditional-history and rebuild after repairing its source", RuntimeWarning)
             return None
 
     # -- retrieval index maintenance ----------------------------------------------
@@ -7303,6 +7311,8 @@ class ORHarness:
             verification_block["action_id"] = action.action_id
         g_assessment_ref = None
         with self.store.transaction():
+            from or_harness.world_model.observation_points import queue_execution_revision
+            queue_execution_revision(self.store, record, "task_check")
             if attribution is not None:
                 g_convention = g_observation_convention(
                     self.strategy_predictions.get(prediction_id)) if prediction_id else None
@@ -7350,8 +7360,8 @@ class ORHarness:
         # late verdict on an episode still in the window changes a
         # calibration sample, so the published summary must be rebuilt —
         # otherwise a stale label would keep being served to later
-        # predictions. An episode outside the window cannot change the
-        # statistics and is skipped without a rebuild.
+        # predictions. Outside-window corrections update only that episode's
+        # durable points and the long-term summary.
         republished = self._republish_calibration_if_in_window(
             task_id, resolved_episode)
         result: Dict[str, Any] = {

@@ -291,6 +291,8 @@ class ExperienceBank:
         with self.store.transaction() as conn:
             conn.execute("UPDATE executions SET payload=? WHERE execution_id=?",
                          (self.store.dumps(rec.to_storage_dict(self.store)), execution_id))
+            from or_harness.world_model.observation_points import queue_execution_revision
+            queue_execution_revision(self.store, rec, "cost")
         return rec
 
     def annotate_features(self, execution_id: str,
@@ -328,6 +330,9 @@ class ExperienceBank:
             conn.execute(
                 f"UPDATE {table} SET payload=? WHERE execution_id=?",
                 (self.store.dumps(rec.to_storage_dict(self.store)), execution_id))
+            if set(patch) & {"task_check", "verification_evidence", "host_interrupt", "technical_outcome", "execution_config", "method_receipt", "host_usage"}:
+                from or_harness.world_model.observation_points import queue_execution_revision
+                queue_execution_revision(self.store, rec)
         return rec
 
     def set_cost_feedback(self, execution_id: str,
@@ -388,6 +393,8 @@ class ExperienceBank:
                 f"UPDATE {table} SET payload=? WHERE execution_id=?",
                 (self.store.dumps(rec.to_storage_dict(self.store)),
                  execution_id))
+            from or_harness.world_model.observation_points import queue_execution_revision
+            queue_execution_revision(self.store, rec, "verification")
         return rec
 
     def set_task_check(self, execution_id: str,
@@ -433,6 +440,8 @@ class ExperienceBank:
             conn.execute(
                 f"UPDATE {table} SET payload=? WHERE execution_id=?",
                 (self.store.dumps(rec.to_storage_dict(self.store)), execution_id))
+            from or_harness.world_model.observation_points import queue_execution_revision
+            queue_execution_revision(self.store, rec, "task_check")
         return rec
 
     def exclude(self, execution_id: str, reason: str, *,
@@ -474,6 +483,8 @@ class ExperienceBank:
                 "UPDATE executions SET payload=?, source=? "
                 "WHERE execution_id=?",
                 (self.store.dumps(rec.to_storage_dict(self.store)), rec.source, execution_id))
+            from or_harness.world_model.observation_points import queue_execution_revision
+            queue_execution_revision(self.store, rec, "exclude")
         return rec
 
     def restore(self, execution_id: str, reason: str) -> ExecutionRecord:
@@ -500,6 +511,8 @@ class ExperienceBank:
                 "UPDATE executions SET payload=?, source=? "
                 "WHERE execution_id=?",
                 (self.store.dumps(rec.to_storage_dict(self.store)), rec.source, execution_id))
+            from or_harness.world_model.observation_points import queue_execution_revision
+            queue_execution_revision(self.store, rec, "restore")
         return rec
 
     # -- reads --------------------------------------------------------------------

@@ -1,8 +1,7 @@
-"""Bounded, descriptive history. No fitted correction, bank scan or model call.
+"""Descriptive distributions. No fitted correction, bank scan or model call.
 
-The three distributions share one closed-window population and one grouping
-pass. Publication reuses already derived evaluations; old publications can be
-read through their independent observation projection, never selected pairs.
+The three distributions share qualification and grouping. Persistence supplies
+the population; projection never selects local cases to estimate a base rate.
 """
 from __future__ import annotations
 
@@ -181,9 +180,27 @@ def _same_population_and_support(profile, global_):
             and all(s == global_["support"].get(m) for m, s in profile["support"].items()))
 
 
+def observation_exclusion(row, as_of):
+    """Common identity/availability gate for publication and durable points."""
+    available = number(row.get("available_at"))
+    ends = [(row.get("cost_observed_fact") or {}).get("window", {}).get("end"),
+            (row.get("implementation_observation") or {}).get("end")]
+    return ("identity_mismatch" if row.get("identity_matches") is False else
+        "pending_or_unexecuted" if row.get("state") == "pending" or row.get("executed") is False else
+        "unproven_or_future_availability" if available is None or available > as_of else
+        "unproven_or_future_outcome_end" if any(end is not None and (number(end) is None or end > as_of) for end in ends) else
+        "missing_identity" if not row.get("evaluation_id") or not row.get("prediction_id") or not row.get("task_id") or "episode_id" not in row else None)
+
+
 @timed_function("conditional_history_aggregation")
-def build_conditional_history(rows, *, as_of, source, window=None, publication_time=None):
-    """One aggregation over already available, bounded CLOSED feedback rows."""
+def build_conditional_history(rows, *, as_of, source, window=None, publication_time=None,
+                              prediction_model=None):
+    """One exact grouping pass over eligible numeric facts supplied by a caller.
+
+    With prediction_model, comparable outcomes from other predictors remain
+    observations; only this model's forecasts can enter matched distributions.
+    The reserved outcome-only identity '*' has no matched forecasts.
+    """
     as_of = number(as_of)
     if as_of is None:
         raise ValueError("conditional history as_of must be a finite nonnegative timestamp")
@@ -193,16 +210,8 @@ def build_conditional_history(rows, *, as_of, source, window=None, publication_t
     for row in rows:
         check("conditional_history_aggregation")
         count("conditional_history_input_rows")
-        available = number(row.get("available_at"))
-        ends = [(row.get("cost_observed_fact") or {}).get("window", {}).get("end"),
-                (row.get("implementation_observation") or {}).get("end")]
-        identity = (row.get("evaluation_id"), row.get("prediction_id"))
         episode = (str(row.get("task_id") or ""), str(row.get("episode_id") or ""))
-        reason = ("identity_mismatch" if row.get("identity_matches") is False else
-                  "pending_or_unexecuted" if row.get("state") == "pending" or row.get("executed") is False else
-                  "unproven_or_future_availability" if available is None or available > as_of else
-                  "unproven_or_future_outcome_end" if any(end is not None and (number(end) is None or end > as_of) for end in ends) else
-                  "missing_identity" if not all(identity) or not episode[0] or "episode_id" not in row else None)
+        reason = observation_exclusion(row, as_of)
         if reason:
             excluded[reason] += 1
             continue
@@ -213,9 +222,12 @@ def build_conditional_history(rows, *, as_of, source, window=None, publication_t
             excluded["duplicate_candidate_observation"] += 1
             continue
         seen.add(key)
-        model = str(row.get("model_identity") or "(unknown)")
+        original_model = str(row.get("model_identity") or "(unknown)")
+        model = str(prediction_model) if prediction_model is not None else original_model
         models.add(model)
         metrics = _metrics(row)
+        if prediction_model is not None and (prediction_model == "*" or original_model != prediction_model):
+            metrics = {m: (a, None, s) for m, (a, _, s) in metrics.items()}
         if not metrics:
             excluded["no_qualified_metric"] += 1
             continue
@@ -299,10 +311,12 @@ def _normalized(row, prediction, scored):
     predicted = mapped(expected)
     if _probability(score.get("cost_normalized")) is None or abs(predicted - score["cost_normalized"]) > 1.1e-6:
         return None
-    return {"predicted": predicted, "actual": mapped(actual), "basis_digest": digest([dims, scales, weights])}
+    return {"predicted": predicted, "actual": mapped(actual), "basis_digest": digest([dims, scales, weights]),
+            "frozen_basis": {"dimensions": list(dims), "scales": dict(scales), "weights": dict(weights),
+                             "normalization": basis["cost_normalization"]}}
 
 
-def from_evaluations(harness, samples, *, window, as_of, window_limit=50):
+def project_evaluations(harness, samples, *, window, as_of):
     """Project only numeric facts from the publisher's already derived rows.
 
     Full method/attribution prose is not built or serialized a second time.
@@ -347,7 +361,17 @@ def from_evaluations(harness, samples, *, window, as_of, window_limit=50):
             "implementation_observation": {"end": ((evaluation.risk or {}).get("implementation_observation") or {}).get("end")},
             "available_at": as_of, "valid_prediction": prediction.status == "valid",
             "valid_cost_prediction": uses_candidate_cost_window(prediction),
-            "valid_risk_prediction": r_scoring_version(prediction) == R_SCORING_VERSION}
+            "valid_risk_prediction": r_scoring_version(prediction) == R_SCORING_VERSION,
+            "candidate_digest": digest(prediction.candidate.to_dict()),
+            "execution_policy": copy.deepcopy(info.get("execution_policy")),
+            "prediction_contract_version": prediction.contract_version,
+            "cost_prediction_contract": getattr(prediction.cost, "prediction_contract", None),
+            "risk_scoring_version": r_scoring_version(prediction),
+            "evaluation_rule_version": evaluation.observation_rule_version,
+            "source_times": {"prediction": predicted_at, "evaluation": evaluated, "closed": close}}
+        from or_harness.world_model.episode_closeout import _evaluation_execution_ids
+        row["source_execution_ids"] = sorted(set(_evaluation_execution_ids(evaluation)) |
+            set((cost.get("observed_fact") or {}).get("execution_ids") or []))
         declared = copy.deepcopy(prediction.trace.model_info.get("cost_conditions") or {})
         declared["solver_conditions"] = {"solver": prediction.candidate.solver}
         row["prediction_conditions"] = declared
@@ -355,6 +379,15 @@ def from_evaluations(harness, samples, *, window, as_of, window_limit=50):
         if normalized:
             row["normalized_c"] = normalized
         rows.append(row)
+    return rows, dict(withheld)
+
+
+def from_evaluations(harness, samples, *, window, as_of, window_limit=None):
+    """Compatibility helper for an explicitly supplied recent-window population."""
+    if window_limit is None:
+        from or_harness.world_model.episode_closeout import CalibrationPolicy
+        window_limit = CalibrationPolicy.from_env().window
+    rows, withheld = project_evaluations(harness, samples, window=window, as_of=as_of)
     result = build_conditional_history(rows, as_of=as_of, source="published_calibration_window",
         window={"kind": "last_closed_episodes", "limit": window_limit, "n_episodes": len(window)})
     result["diagnostics"]["normalized_C"] = {"n_with_frozen_basis": sum("normalized_c" in r for r in rows),
@@ -366,6 +399,10 @@ def from_evaluations(harness, samples, *, window, as_of, window_limit=50):
 def for_model(block, model_identity):
     out = {k: copy.deepcopy(v) for k, v in (block or {}).items() if k != "profiles"}
     out["profiles"] = [copy.deepcopy(p) for p in (block or {}).get("profiles") or [] if p.get("model_identity") == str(model_identity)]
+    if not out["profiles"] and block and block.get("temporal_scope") == "cumulative_eligible_history":
+        out["profiles"] = [copy.deepcopy(p) for p in block.get("profiles") or [] if p.get("model_identity") == "*"]
+        out["prediction_history_status"] = "no_matched_history_for_this_model"
+    out["matched_prediction_model_identity"] = str(model_identity)
     return out
 
 
@@ -395,13 +432,15 @@ def select_profiles(block, *, profile, solver, convention=None, as_of=None):
         raise ValueError("conditional history cutoff must be a finite nonnegative timestamp")
     if as_of is not None and (number(block.get("as_of")) is None or block["as_of"] > as_of or
                              number(block.get("published_at")) is None or block["published_at"] > as_of):
-        return {"version": VERSION, "profiles": [], "unavailable": "unproven_or_future_publication"}
+        return {"version": VERSION, "profiles": [], "unavailable": "unproven_or_future_publication",
+                "temporal_scope": block.get("temporal_scope"), "coverage": copy.deepcopy(block.get("coverage"))}
     count("conditional_history_matches")
     pool = block.get("profiles") or []
     globals_ = [p for p in pool if p["condition_level"] == "global"]
     # An unfiltered mixed-model publication cannot be called this model's history.
     if len(globals_) != 1:
-        return {"version": VERSION, "profiles": [], "unavailable":
+        return {"version": VERSION, "profiles": [], "source": block.get("source"),
+            "temporal_scope": block.get("temporal_scope"), "coverage": copy.deepcopy(block.get("coverage")), "unavailable":
             "model_identity_not_uniquely_filtered" if globals_ else
             (block.get("diagnostics") or {}).get("unavailable", "no_qualified_published_observations")}
     global_ = globals_[0]
@@ -437,6 +476,9 @@ def select_profiles(block, *, profile, solver, convention=None, as_of=None):
                 for m, s in p["support"].items() if s["support"] != "supported" or s["matched_support"] != "supported"} if p["condition_level"] != "global" else {}
             selected.append(p)
     return {"version": VERSION, "source": block.get("source"), "as_of": block.get("as_of"),
+        "temporal_scope": block.get("temporal_scope", "recent_closed_episode_window"),
+        **{k: copy.deepcopy(block[k]) for k in ("coverage", "point_revision", "matched_prediction_model_identity",
+            "observation_model_scope", "compatibility", "prediction_history_status") if k in block},
         "published_at": block.get("published_at"), "window": copy.deepcopy(block.get("window")),
         "population": block.get("population"), "residual": "observed - predicted; positive means underprediction",
         "normalized_C_basis": "each historical decision's own frozen scales/weights; heterogeneous, not today's C scale",
@@ -444,6 +486,8 @@ def select_profiles(block, *, profile, solver, convention=None, as_of=None):
         "support_thresholds": {"task_state": STATE_MIN_EPISODES, "solver": SOLVER_MIN_EPISODES},
         "action_axis": "declared solver interface; selected historical actions, not causal solver performance",
         "task_state_level": state["condition_level"], "action_level": action["condition_level"],
+        "profile_axes": {"task_state": global_["profile_id"] if "task_state" in equivalents else state["profile_id"],
+                         "candidate_action": global_["profile_id"] if "candidate_action" in equivalents else action["profile_id"]},
         "same_population_as_global": equivalents,
         "matched_conditions": {"task_state": copy.deepcopy(state["conditions"]), "candidate_action": copy.deepcopy(action["conditions"])},
         "fallback_reason": {"task_state": "insufficient_independent_episode_support_or_unknown_conditions" if state is global_ else None,

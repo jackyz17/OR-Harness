@@ -160,6 +160,8 @@ def set_validity(harness,record,valid,reason):
         event={'valid':valid,'revision':previous.get('revision',0)+1,'reason':str(reason),
                'at':time.time(),'previous_ref':put_value(conn,harness.store,'rule_validity',previous)}
         meta_write(harness.store,'rule_evidence_validity:'+record.execution_id,event)
+        from or_harness.world_model.observation_points import queue_execution_revision
+        queue_execution_revision(harness.store, record, "restore" if valid else "exclude")
         refresh_retained(harness,record)
     return event
 

@@ -219,6 +219,30 @@ CREATE INDEX IF NOT EXISTS idx_closeouts_closed_at
 CREATE INDEX IF NOT EXISTS idx_closeouts_published
     ON episode_closeouts(published);
 
+-- WM-only derived numeric facts, independent of evidence/calibration retention.
+-- No case prose, embeddings or Agent-memory access. One current revision per
+-- candidate prediction; a withdrawn fact remains an inactive tombstone.
+CREATE TABLE IF NOT EXISTS wm_observation_points (
+    prediction_id TEXT PRIMARY KEY,
+    evaluation_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    episode_id TEXT NOT NULL DEFAULT '',
+    model_identity TEXT NOT NULL,
+    policy_key TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    updated_at REAL NOT NULL,
+    fingerprint TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    source_refs TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_wm_points_episode
+    ON wm_observation_points(task_id, episode_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wm_points_evaluation
+    ON wm_observation_points(evaluation_id);
+CREATE INDEX IF NOT EXISTS idx_wm_points_policy
+    ON wm_observation_points(policy_key, active);
+
 -- that table is read as strategy-outcome payloads by the budget ledger and
 -- the query entry, so a capability record stored there would either
 -- mis-deserialize as an OR prediction or silently disappear from the
@@ -814,7 +838,8 @@ class Store:
                           offset: int = 0,
                           published: Optional[bool] = None,
                           archived: Optional[bool] = None,
-                          before: Optional[float] = None
+                          before: Optional[float] = None,
+                          not_after: Optional[float] = None
                           ) -> List[Dict[str, Any]]:
         """Registry rows NEWEST FIRST, by ``closed_at``.
 
@@ -838,6 +863,9 @@ class Store:
         if before is not None:
             clauses.append("closed_at < ?")
             params.append(float(before))
+        if not_after is not None:
+            clauses.append("closed_at <= ?")
+            params.append(float(not_after))
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         sql += " ORDER BY closed_at DESC, task_id DESC, episode_id DESC"

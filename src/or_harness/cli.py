@@ -1108,6 +1108,7 @@ def cmd_amend_cost(args) -> int:
             result["usage"] = result_breakdown
         dependencies=h._refresh_rule_evidence(record.execution_id)
         if dependencies['affected_versions']:result['rule_validation']=dependencies
+        h._republish_calibration_if_in_window(record.task_id, h._episode_of(record.execution_id))
         summary = (f"Amended {record.execution_id} ({args.mode}): "
                    + ", ".join(f"{d}={dimensions[d]:g}" for d in dimensions)
                    + ".")
@@ -1828,6 +1829,24 @@ def cmd_archive_calibration(args) -> int:
         return _emit(result, summary)
     finally:
         h.close()
+
+
+def cmd_conditional_history(args) -> int:
+    """Explicit WM numeric-history initialization/repair; no model calls."""
+    from or_harness.world_model import observation_points as points
+    if args.dry_run and not args.backfill:
+        return _fail("--dry-run requires --backfill")
+    if not args.backfill and not args.rebuild:
+        result = points.readonly_admin(args.home)
+    elif args.dry_run:
+        result = points.readonly_admin(args.home, preview=True)
+    else:
+        h = _harness(args)
+        try:
+            result = points.backfill(h) if args.backfill else points.rebuild(h)
+        finally:
+            h.close()
+    return _emit(result, "WM cumulative history: explicit numeric initialization/status; recent calibration remains separate.")
 
 
 def cmd_enforce_window(args) -> int:
@@ -2941,6 +2960,17 @@ def build_parser() -> argparse.ArgumentParser:
                         "window instead of reading the published one (the "
                         "explicit migration/repair path)")
     p.set_defaults(func=cmd_calibration)
+
+    p = sub.add_parser("conditional-history",
+        help="inspect durable WM numeric statistics, initialize from online/archive history, or rebuild their summary")
+    action = p.add_mutually_exclusive_group()
+    action.add_argument("--backfill", action="store_true",
+        help="explicit idempotent history initialization; also recover only the configured recent window's archived detail")
+    action.add_argument("--rebuild", action="store_true",
+        help="recompute the published distribution from durable numeric points, without scanning historical archives")
+    p.add_argument("--dry-run", action="store_true",
+        help="preview --backfill on a read-only backup; do not change the source home")
+    p.set_defaults(func=cmd_conditional_history)
 
     p = sub.add_parser(
         "archive-calibration",

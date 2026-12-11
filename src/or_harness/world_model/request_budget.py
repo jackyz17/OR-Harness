@@ -956,6 +956,20 @@ def _refresh_material(request, selection=None):
         conditional = view.get("conditional_history")
         if isinstance(conditional, dict):
             conditional["n_profiles_included"] = len(conditional.get("profiles") or [])
+            actual = {_read_fact(p, table).get("profile_id"): _read_fact(p, table)
+                      for p in conditional.get("profiles") or []}
+            global_ = next((p for p in actual.values() if p.get("condition_level") == "global"), None)
+            for axis, profile_id in (conditional.get("profile_axes") or {}).items():
+                if profile_id in actual:
+                    continue
+                level = "task_state_level" if axis == "task_state" else "action_level"
+                reason_axis = "task_state" if axis == "task_state" else "action"
+                conditional["profile_axes"][axis] = global_["profile_id"] if global_ else None
+                conditional[level] = "global" if global_ else "unavailable_after_budget_trimming"
+                conditional.setdefault("matched_conditions", {})[axis] = {}
+                conditional.setdefault("fallback_reason", {})[reason_axis] = "profile_trimmed_by_input_budget"
+            if not global_:
+                conditional["same_population_as_global"] = []
             if not conditional["n_profiles_included"] and ((selection or {}).get(cid + ":conditional_history") or {}).get("selected_count"):
                 view.pop("conditional_history")  # no permanent empty-statistics core
     if "shared_history" in request:

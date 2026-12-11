@@ -560,7 +560,7 @@ def _new_id(prefix: str) -> str:
 #: The window is the unit of the calibration sample set — it bounds both the
 #: statistics and the work a close-out does, so prediction reads a small,
 #: published summary instead of scanning the whole history.
-DEFAULT_CALIBRATION_WINDOW = 50
+DEFAULT_CALIBRATION_WINDOW = 250
 
 #: Days a closed episode's ONLINE detail is kept so a LATE task check can
 #: still land on it. This is a grace period for episodes that may still be
@@ -3937,7 +3937,7 @@ def calibration_window(harness, policy: Optional[CalibrationPolicy] = None,
     if not readonly:
         backfill_closeout_registry(harness)
     policy = policy or CalibrationPolicy.from_env()
-    return harness.store.closeout_registry(limit=policy.window)
+    return harness.store.closeout_registry(limit=policy.window, not_after=time.time())
 
 
 def backfill_closeout_registry(harness, *, limit: Optional[int] = None
@@ -4011,8 +4011,11 @@ def _evaluations_for_window(harness, window: Sequence[Dict[str, Any]]
             [f"strategy_evaluation|{eid}" for eid in chunk]).fetchall()
         for row in rows:
             try:
-                out.append(StrategyPredictionEvaluation.from_dict(
-                    harness.store.loads(row["value"]),harness.store))
+                raw = harness.store.loads(row["value"])
+                created = raw.get("created_at")
+                if isinstance(created, (int, float)) and created > time.time():
+                    continue
+                out.append(StrategyPredictionEvaluation.from_dict(raw,harness.store))
             except Exception:
                 continue
     return out
@@ -4326,6 +4329,7 @@ def build_calibration_summary(harness, *,
     corrected: List[Dict[str, Any]] = []
     from or_harness.world_model.cost_signal import conditional_cost_statistics, COST_OBSERVATION_VERSION
     g_samples = []
+    withheld_statistics = set()
     from or_harness.world_model.execution_policy import configured_policy, policy_key
     active_policy_key = policy_key(configured_policy())
     for stored_evaluation in evaluations:
@@ -4351,6 +4355,7 @@ def build_calibration_summary(harness, *,
         is_corrected, correction = _live_validity_correction(
             harness, stored_evaluation)
         if is_corrected:
+            withheld_statistics.add(evaluation.evaluation_id)
             exclusions["validity_corrected"] = exclusions.get(
                 "validity_corrected", 0) + 1
             corrected.append({"evaluation_id":
@@ -4358,6 +4363,7 @@ def build_calibration_summary(harness, *,
                               **correction})
             continue
         if evaluation.state == "pending":
+            withheld_statistics.add(evaluation.evaluation_id)
             exclusions["pending"] = exclusions.get("pending", 0) + 1
             continue
         prediction = harness.strategy_predictions.get(evaluation.prediction_id)
@@ -4701,13 +4707,19 @@ def build_calibration_summary(harness, *,
     occurrence = live["occurrence"]
     from or_harness.world_model.r_signal import technical_r_statistics
 
-    from or_harness.world_model.conditional_history import from_evaluations
-    conditional_history = from_evaluations(harness,
-        [s for s in g_samples if policy_key(s[1]) == active_policy_key],
-        window=window, as_of=time.time(), window_limit=policy.window)
+    # Publication reuses these already live-derived pairs. The durable
+    # distributions have a separate lifecycle from this recent window.
+    derived["statistical_samples"] = g_samples
+    derived["withheld_statistics"] = withheld_statistics
 
     return {
         "calibration_version": CALIBRATION_SUMMARY_VERSION,
+        "temporal_scope": "recent_closed_episode_window",
+        "detail_coverage": {"registry_evaluation_ids": len({eid for r in window for eid in r["evaluation_ids"]}),
+            "loaded_evaluations": len(evaluations),
+            "loaded_distinct_episodes": len({(e.task_id, e.episode_id or "") for e in evaluations}),
+            "missing_evaluation_payloads": len({eid for r in window for eid in r["evaluation_ids"]} - {e.evaluation_id for e in evaluations}),
+            "recovery": "orx conditional-history --backfill"},
         "event_vocabulary_version": EVENT_VOCABULARY_VERSION,
         "observation_rule_version": OBSERVATION_RULE_VERSION,
         "protocol": "wm-so/1",
@@ -4726,7 +4738,6 @@ def build_calibration_summary(harness, *,
         "conditional_g": conditional_g_statistics([s for s in g_samples if policy_key(s[1]) == active_policy_key], min_samples),
         "execution_policy": configured_policy(),
         "conditional_cost": conditional_cost_statistics([s for s in g_samples if policy_key(s[1]) == active_policy_key], min_samples),
-        "conditional_history": conditional_history,
         "technical_r": technical_r_statistics(live["_records"], g_samples, min_samples=min_samples, harness=harness),
         "occurrence": occurrence,
         # DETERMINISTIC rule reminders: the measured statistics turned into
@@ -4924,6 +4935,15 @@ def republish_calibration(harness, *,
     (a close-out, a late task check, an exclusion, an archive pass, an
     explicit rebuild) produces the same object by the same rules.
     """
+    # Serial settlement plus one atomic recent/long-term publication. Nested
+    # helper transactions are savepoints, so readers never see half a revision.
+    with harness.store.transaction():
+        return _republish_calibration_locked(harness, policy=policy,
+            min_calibration_samples=min_calibration_samples)
+
+
+def _republish_calibration_locked(harness, *, policy=None,
+                                   min_calibration_samples=DEFAULT_MIN_CALIBRATION_SAMPLES):
     policy = policy or CalibrationPolicy.from_env()
     window = calibration_window(harness, policy)
     # DERIVE ONCE for the whole publish: the window's evaluations are read
@@ -4939,8 +4959,10 @@ def republish_calibration(harness, *,
         harness, min_samples=min_calibration_samples, policy=policy,
         derived=derived)
     summary["published_at"] = time.time()
-    if summary.get("conditional_history"):
-        summary["conditional_history"]["published_at"] = summary["published_at"]
+    from or_harness.world_model.observation_points import update_from_publication
+    distributions = update_from_publication(harness, derived.get("statistical_samples") or [],
+        window=window, withdrawn=derived.get("withheld_statistics") or (),
+        newly_closed=harness.store.closeout_registry(published=False, not_after=time.time()))
     publish_calibration_summary(harness, summary, window)
     # The paired feedback is DERIVED here (the single publish point) and
     # stored, so a prediction read serves it in O(1) instead of re-deriving
@@ -4948,6 +4970,9 @@ def republish_calibration(harness, *,
     pairs = build_paired_feedback(harness, policy=policy, derived=derived)
     pairs["published_at"] = summary["published_at"]
     publish_paired_feedback(harness, pairs)
+    summary["distribution_publication"] = {"point_revision": distributions.get("point_revision"),
+        "summary_revision": distributions.get("summary_revision"), "published_at": distributions.get("published_at"),
+        "last_update": distributions.get("last_update")}
     return summary
 
 
@@ -4975,10 +5000,8 @@ def window_contains(harness, task_id: str, episode_id: Optional[str],
                     policy: Optional[CalibrationPolicy] = None) -> bool:
     """Whether one closed episode is currently IN the calibration window.
 
-    Used by the re-publication triggers (a late check, an exclusion) to
-    decide whether a change can affect the published summary at all: a
-    correction on an episode that has already left the window cannot change
-    the statistics, so no rebuild is needed.
+    Correction triggers use this to choose recent publication or a targeted
+    long-term point update. Leaving this window does not freeze a point.
     """
     policy = policy or CalibrationPolicy.from_env()
     # A pure READ: the legacy-store migration is not this call's job. A
@@ -4996,18 +5019,15 @@ def republish_if_in_window(harness, task_id: str,
                            episode_id: Optional[str], *,
                            policy: Optional[CalibrationPolicy] = None
                            ) -> Optional[Dict[str, Any]]:
-    """Republish the summary IF the affected episode is in the window.
+    """Update recent calibration or the affected long-term points.
 
-    The trigger every correction channel calls after writing a fact that
-    could change a calibration sample (a late task check, an exclusion, a
-    restore). It is deliberately cheap when it does nothing: locating the
-    window is one indexed query, and an episode outside it returns None
-    without rebuilding. Without this hook a stale label would keep being
-    served to later predictions, which is exactly what the window is
-    supposed to prevent.
+    Outside-window corrections leave recent material unchanged and return
+    None for compatibility, while refreshing that episode's durable facts.
     """
     policy = policy or CalibrationPolicy.from_env()
     if not window_contains(harness, task_id, episode_id, policy):
+        from or_harness.world_model.observation_points import refresh_episode
+        refresh_episode(harness, task_id, episode_id)
         return None
     return republish_calibration(harness, policy=policy)
 
@@ -5036,7 +5056,7 @@ def _evaluation_execution_ids(evaluation) -> List[str]:
     return ids
 
 
-def _live_evaluation(harness, stored: StrategyPredictionEvaluation
+def _live_evaluation(harness, stored: StrategyPredictionEvaluation, *, prediction=None
                      ) -> Tuple[StrategyPredictionEvaluation,
                                 Optional[Dict[str, Any]]]:
     """Re-derive ONE evaluation from the CURRENT facts.
@@ -5059,7 +5079,7 @@ def _live_evaluation(harness, stored: StrategyPredictionEvaluation
     A correction is reported with the FIELD that changed, so a reader can
     see exactly what the late fact moved.
     """
-    prediction = harness.strategy_predictions.get(stored.prediction_id)
+    prediction = prediction or harness.strategy_predictions.get(stored.prediction_id)
     if prediction is None:
         # The prediction itself is gone (archived, or from a build that
         # stored no prediction): the stored evaluation stands as history.
@@ -5369,6 +5389,7 @@ def calibration_summary_for_context(harness, *,
     # as its own base rate. Detailed historical groups remain separately keyed.
     from or_harness.world_model.execution_policy import configured_policy, policy_key
     summary = copy.deepcopy(summary)
+    summary.pop("conditional_history", None)  # Phase 1's recent-window source is not cumulative history.
     active = policy_key(configured_policy())
     if "conditional_g" in summary:
         summary["conditional_g"] = [g for g in summary["conditional_g"]
@@ -7086,6 +7107,7 @@ def _append_archive_records(harness, records: Sequence[Dict[str, Any]],
     target = files[-1] if files else directory / "calibration-0001.jsonl"
     index = len(files) if files else 1
     written = 0
+    locations = {}
     written_to = target.name
     for record in records:
         line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
@@ -7099,10 +7121,12 @@ def _append_archive_records(harness, records: Sequence[Dict[str, Any]],
             index += 1
             target = directory / f"calibration-{index:04d}.jsonl"
         with open(target, "a", encoding="utf-8") as handle:
+            offset = handle.tell()
             handle.write(line)
+        locations[record["archive_id"]] = {"file": target.name, "offset": offset, "length": len(line.encode("utf-8"))}
         written += 1
         written_to = target.name
-    return {"file": written_to, "written": written,
+    return {"file": written_to, "written": written, "locations": locations,
             "files": [p.name for p in _archive_files(harness)]}
 
 
@@ -7136,6 +7160,11 @@ def archive_calibration_detail(harness, *,
     decided by the registry's ``closed_at`` ordering, not by whether a
     payload happens to be online.
     """
+    with harness.store.locked():
+        return _archive_calibration_detail_locked(harness, policy=policy, dry_run=dry_run)
+
+
+def _archive_calibration_detail_locked(harness, *, policy=None, dry_run=False):
     policy = policy or CalibrationPolicy.from_env()
     store = harness.store
     # A dry run is a PREVIEW: it must not perform the legacy-store
@@ -7171,6 +7200,15 @@ def archive_calibration_detail(harness, *,
     candidates = [r for r in store.closeout_registry(archived=False)
                   if (str(r["task_id"]), str(r["episode_id"] or ""))
                   not in window_ids]
+
+    statistical_capture = None
+    held_for_statistics = []
+    if not dry_run and candidates:
+        from or_harness.world_model.observation_points import capture_before_retention
+        statistical_capture = capture_before_retention(harness, candidates)
+        unsafe = set(statistical_capture.pop("unrecoverable_evaluation_ids"))
+        held_for_statistics = [r for r in candidates if unsafe.intersection(r["evaluation_ids"])]
+        candidates = [r for r in candidates if not unsafe.intersection(r["evaluation_ids"])]
 
     to_write: List[Dict[str, Any]] = []
     to_clean: List[Dict[str, Any]] = []
@@ -7209,6 +7247,9 @@ def archive_calibration_detail(harness, *,
         "window_episodes": len(window),
         "candidate_episodes": len(candidates),
         "held_for_late_check": held_for_late_check,
+        "held_for_statistics": [{"task_id": r["task_id"], "episode_id": r["episode_id"],
+            "reason": "numeric_fact_capture_incomplete; run conditional-history --backfill"} for r in held_for_statistics],
+        "statistical_capture": statistical_capture,
         "n_records": len(to_write),
         "n_records_already_archived": len(to_clean),
         "dry_run": bool(dry_run),
@@ -7222,6 +7263,15 @@ def archive_calibration_detail(harness, *,
 
     write_info = _append_archive_records(harness, to_write, policy) \
         if to_write else {"file": None, "written": 0}
+    from or_harness.world_model.observation_points import bind_archive_locations, _archive_catalogue
+    locations = write_info.pop("locations", {})
+    if to_clean:
+        recovered, _ = _archive_catalogue(harness)
+        wanted = {r["archive_id"] for r in to_clean}
+        locations.update({kind + "|" + identity: row["location"] for kind, rows in recovered.items()
+                          for identity, row in rows.items() if kind + "|" + identity in wanted})
+    with store.transaction():
+        bind_archive_locations(harness, locations)
     # Only NOW remove the online payloads — after they are safely on disk.
     # The cleanup set is `to_write` (just confirmed on disk) UNION `to_clean`
     # (already on disk from an earlier, interrupted pass): a retry must be
@@ -7655,6 +7705,18 @@ def enforce_evidence_window(harness, *,
 
     # Apply: delete whole episodes, then clean ONLY what nothing references
     # any more (vectors; task-text versions no recorded/staged fact uses).
+    from or_harness.world_model.observation_points import capture_before_retention
+    captured = capture_before_retention(harness, evicted) if evicted else {"unrecoverable_evaluation_ids": []}
+    unsafe = set(captured.pop("unrecoverable_evaluation_ids"))
+    held_statistics = []
+    safe_evicted = []
+    for entry in evicted:
+        registry = harness.store.get_closeout_registry(entry["task_id"], entry["episode_id"]) or {}
+        (held_statistics if unsafe.intersection(registry.get("evaluation_ids") or []) else safe_evicted).append(entry)
+    evicted = safe_evicted
+    result.update(n_evicted=len(evicted), evicted=evicted[:50], statistical_capture=captured,
+        held_for_statistics=held_statistics[:50], n_held_for_statistics=len(held_statistics),
+        retained_episodes=total_retained_after + len(held_statistics))
     removed_ids: List[str] = []
     removed_rows = 0
     for entry in evicted + evicted_unclosed:

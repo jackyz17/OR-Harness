@@ -12,6 +12,7 @@ from unittest.mock import patch
 from helpers import HarnessTestCase
 from or_harness.api import ORHarness
 from or_harness.world_model import conditional_history as ch
+from or_harness.world_model import observation_points as points
 from or_harness.world_model import request_budget as budget
 from or_harness.world_model.contracts import (
     CandidateRef, FAITHFUL_G_CONVENTION, COST_SYSTEM_WINDOW_VERSION,
@@ -309,7 +310,8 @@ class TestNormalDelivery(HarnessTestCase):
         self.assertEqual(global_profile(frozen.history_retrieval["conditional_history"])["support"]["G"]["n_observations"], 20)
         pending, prediction = self._store_sample(h, 20, pending=True)
         republish_calibration(h)
-        self.assertEqual(global_profile(calibration_summary_for_context(h)["conditional_history"])["support"]["G"]["n_observations"], 20)
+        self.assertNotIn("conditional_history", calibration_summary_for_context(h))
+        self.assertEqual(global_profile(points.published_for_context(h, as_of=time.time(), model_identity="fixture@1"))["support"]["G"]["n_observations"], 20)
         pending.state = "evaluated"
         _put_evaluation(h.store, pending)
         # A stored but not yet published result is unavailable to another task.
@@ -331,28 +333,34 @@ class TestNormalDelivery(HarnessTestCase):
         self.assertNotIn("rolling-t20", serialized)
         self.assertNotIn("rolling-ex20", serialized)
 
-    def test_fifty_episode_window_and_summary_size_remain_bounded_through_one_thousand(self):
+    def test_recent_250_window_and_cumulative_provider_size_through_one_thousand(self):
         from or_harness.world_model.episode_closeout import republish_calibration
         h = ORHarness(self.home, induction_mode="frozen")
         self.addCleanup(h.close)
         previous, sizes, observations = 0, [], []
-        for total in (50, 100, 200, 500, 1000):
+        for total in (50, 100, 200, 400, 600, 800, 1000):
             with h.store.transaction():
                 for i in range(previous, total):
                     self._store_sample(h, i)
             previous = total
             summary = republish_calibration(h)
-            block = summary["conditional_history"]
-            self.assertEqual(summary["n_window_episodes"], 50)
+            block = points.published_for_context(h, as_of=time.time(), model_identity="fixture@1")
+            self.assertEqual(summary["n_window_episodes"], min(total, 250))
             p = global_profile(block)
-            self.assertEqual(p["support"]["G"]["n_observations"], 50)
-            self.assertEqual(p["support"]["G"]["n_distinct_episodes"], 50)
-            sizes.append(len(json.dumps(block)))
+            self.assertEqual(p["support"]["G"]["n_observations"], total)
+            self.assertEqual(p["support"]["G"]["n_distinct_episodes"], total)
+            selected = ch.select_profiles(block, profile={"family": "allocation", "problem_class": "lp"}, solver="highs")
+            sizes.append(len(json.dumps(selected)))
             observations.append(copy.deepcopy(p["outcome_distribution"]))
-        self.assertLess(max(sizes) - min(sizes), 128)
-        self.assertTrue(all(v == observations[0] for v in observations))
-        before = copy.deepcopy(global_profile(summary["conditional_history"]))
-        after = global_profile(republish_calibration(h)["conditional_history"])
+        self.assertLess(max(sizes), min(sizes) * 1.1)
+        for values in observations:
+            self.assertEqual(values["G"]["rate"], .5)
+            self.assertEqual(values["C.output_tokens"]["mean"], 2550.)
+            self.assertEqual(values["C.output_tokens"]["p50"], 2550.)
+            self.assertEqual(values["C.retries"]["zero_rate"], .5)
+        before = copy.deepcopy(global_profile(block))
+        republish_calibration(h)
+        after = global_profile(points.published_for_context(h, as_of=time.time(), model_identity="fixture@1"))
         self.assertEqual(before, after)
         self.assertEqual(h.bank.count(), 0)
 
@@ -476,13 +484,17 @@ class TestNormalDelivery(HarnessTestCase):
         h = ORHarness(self.home)
         self.addCleanup(h.close)
         h.strategy_predictions.model_identity = {"provider_model": "fixture", "provider_version": "1"}
-        b = aggregate()
+        samples = [evaluation_prediction(i) for i in range(20)]
+        with h.store.transaction():
+            points.update_from_publication(h, samples,
+                window=[{"task_id": e.task_id, "episode_id": e.episode_id, "closed_at": 90.} for e, _ in samples])
+        b = points.published_for_context(h, as_of=time.time(), model_identity="fixture@1")
         with patch.object(ch, "build_conditional_history", side_effect=AssertionError("must use published summary")):
-            history = build_history_retrieval(h, task={"task_id": "t"}, profile={}, cutoff=1000.,
-                paired_feedback=publication(), strategy_calibration={"published_at": 900., "conditional_history": b})
+            history = build_history_retrieval(h, task={"task_id": "t"}, profile={}, cutoff=time.time(),
+                paired_feedback=publication())
         self.assertEqual(history["conditional_history"]["profiles"], b["profiles"])
 
-    def test_legacy_fallback_uses_full_publication_not_twelve_selected_pairs(self):
+    def test_recent_legacy_publication_is_not_a_silent_cumulative_fallback(self):
         from or_harness.world_model.history_retrieval import build_history_retrieval
         h = ORHarness(self.home)
         self.addCleanup(h.close)
@@ -490,7 +502,8 @@ class TestNormalDelivery(HarnessTestCase):
         block = publication()
         block["pairs"] = block["pairs"][:1]
         history = build_history_retrieval(h, task={"task_id": "t"}, profile={}, cutoff=1000., paired_feedback=block)
-        self.assertEqual(global_profile(history["conditional_history"])["support"]["G"]["n_observations"], 20)
+        self.assertEqual(history["conditional_history"]["profiles"], [])
+        self.assertIn("not_initialized", history["conditional_history"]["diagnostics"]["unavailable"])
         block["published_at"] = 1100.
         future = build_history_retrieval(h, task={"task_id": "t"}, profile={}, cutoff=1000., paired_feedback=block)
         self.assertEqual(future["conditional_history"]["profiles"], [])

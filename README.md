@@ -119,8 +119,12 @@ The full request has one trimming authority. Exact template counting runs on
 bounded batches of removals and again on the final body. Shared facts count once;
 their bodies are released only when the last reference is removed. Legacy local
 character settings remain diagnostic references, not local ceilings or fixed
-G/C/R allocations. Paired Feedback still allows 12 selected rows and calibration
-still uses 50 closed episodes; publication and stored facts stay complete.
+G/C/R allocations. Paired Feedback still allows 12 selected rows. Calibration
+defaults to 250 closed episodes (`OR_CALIBRATION_WINDOW` overrides it); durable
+WM distributions keep eligible numeric facts beyond that recent window.
+Use `orx conditional-history --backfill --dry-run` to preview history recovery,
+then `--backfill` once on an isolated bank copy. See the
+[Phase 1.1 initialization and validation report](docs/wm_observation_points_phase11_20261211.md).
 
 `request_size.material_delivery` distinguishes selection, budget removal and
 unsendable requests, including complete strategic-rule delivery. Set

@@ -1,0 +1,4192 @@
+{
+  "date": "2026-12-11 Asia/Shanghai",
+  "baseline": "fdc4e7fe502b5b6d89186f85afda2ab2c38429b6",
+  "groups": {
+    "A": "baseline window50",
+    "B": "baseline window250",
+    "C": "Phase1.1 window250"
+  },
+  "scope": "offline isolated fixtures; seven sequential repetitions per runtime group; real Build77 copy; not Build81 or service acceptance",
+  "timing_note": "all timings_ms are wall milliseconds; nested stages must not be summed; initialization measured once; process RSS is lifetime including fixture preparation",
+  "sql_note": "Python SELECT calls/returned rows/UTF-8 text cells, not physical disk/page reads",
+  "material_count_note": "candidate-scoped delivery counts summed across candidates; shared blocks once per request, not globally unique physical cases",
+  "environment": {
+    "python": "3.12.9 | packaged by conda-forge | (main, Mar  4 2025, 22:48:41) [GCC 13.3.0]",
+    "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+    "repetitions": 7
+  },
+  "sources_sha256": {
+    "A": {
+      "api": "0c29a5eeae137e704b9067a4da9027816d0a42bfc11178a0e7e42d8bf19b5925",
+      "core.storage": "aea3a082075c5f26b0206d34893e84e7306e5d351f39da060a2caf4203c1e7da",
+      "world_model.episode_closeout": "4b5746cc3971729f952e455f045c1adc435e56e55eb3678d798a21964a17183a",
+      "world_model.conditional_history": "eac8cecee99087a070112b9fecc7af332c1112857b8027a561dfbcb0fb3901f5",
+      "world_model.context": "2db31f4fa04a88c1ff6df7d589e7cadd3b3a60d5b65fe97d8d5edbe7a620a258",
+      "world_model.request_budget": "d614d21b9e8ca75ed6f8ca8312ab975098d0d43eb548db936d58e7a938b9da69"
+    },
+    "B": {
+      "api": "0c29a5eeae137e704b9067a4da9027816d0a42bfc11178a0e7e42d8bf19b5925",
+      "core.storage": "aea3a082075c5f26b0206d34893e84e7306e5d351f39da060a2caf4203c1e7da",
+      "world_model.episode_closeout": "4b5746cc3971729f952e455f045c1adc435e56e55eb3678d798a21964a17183a",
+      "world_model.conditional_history": "eac8cecee99087a070112b9fecc7af332c1112857b8027a561dfbcb0fb3901f5",
+      "world_model.context": "2db31f4fa04a88c1ff6df7d589e7cadd3b3a60d5b65fe97d8d5edbe7a620a258",
+      "world_model.request_budget": "d614d21b9e8ca75ed6f8ca8312ab975098d0d43eb548db936d58e7a938b9da69"
+    },
+    "C": {
+      "api": "69ea9b67a5e169579373888f1ff8b6a36b9da6141de9d485a23bc73ccfc7b0dc",
+      "core.storage": "06c6ad0da1c374a4b7fbefd733b9d46759ae17142f8e9bf1608beb1eeefd465b",
+      "world_model.episode_closeout": "e39b241b29d099c17863575e10e4cecaeb30d83d64adf7751684ecdfc2a1ed99",
+      "world_model.conditional_history": "2cd486ec02b7993f982971960b646852e3ef9da0662f3ff86b946fc5680b12bf",
+      "world_model.observation_points": "117b28a3a7c270cc199fa5d1014554b534f1c17c7ab8484608ce7f29da6f2e30",
+      "world_model.context": "2db31f4fa04a88c1ff6df7d589e7cadd3b3a60d5b65fe97d8d5edbe7a620a258",
+      "world_model.request_budget": "23ff9f1dfa32aa1f8b13ebbfb966f6c05f83fd622f20106cdf247b24d096ca0f"
+    }
+  },
+  "verifier_sha256": "783e59a24ec9f97e46dc366df2171dc329b2cb6ade6b88765dd7fa34c1680e90",
+  "frozen_inputs": {
+    "runtime_samples.json": "ebe423c491ef4fb6ebf16f7024400f82dce2b5994ef6d08652e70d300a6789f0",
+    "samples.json": "4ebe5b5bc72d3e36359383d87c7a09717a5393d1f1e91145d3c8954918a4c17f"
+  },
+  "tests": {
+    "focused_run": {
+      "count": 153,
+      "failures": [],
+      "errors": [],
+      "skipped": [],
+      "ids": [
+        "tests.harness.test_observation_points.DurableCase.test_300_cumulative_250_recent_and_earlier_family_survives",
+        "tests.harness.test_observation_points.DurableCase.test_all_new_unpublished_closures_survive_a_batch_larger_than_recent_window",
+        "tests.harness.test_observation_points.DurableCase.test_backfill_deduplicates_candidate_evaluation_revisions",
+        "tests.harness.test_observation_points.DurableCase.test_backfill_restores_only_latest_250_and_is_idempotent",
+        "tests.harness.test_observation_points.DurableCase.test_censored_dimension_is_retained_as_incomplete_but_not_a_distribution_value",
+        "tests.harness.test_observation_points.DurableCase.test_cli_preview_status_backfill_and_summary_rebuild",
+        "tests.harness.test_observation_points.DurableCase.test_default_250_and_environment_override_are_distinct_from_published_window",
+        "tests.harness.test_observation_points.DurableCase.test_explicit_backfill_and_incremental_publication_agree",
+        "tests.harness.test_observation_points.DurableCase.test_final_three_candidate_native_schema_body_reads_summary_only",
+        "tests.harness.test_observation_points.DurableCase.test_frozen_scale_weights_persist_without_changing_decision_score",
+        "tests.harness.test_observation_points.DurableCase.test_future_and_pending_feedback_do_not_enter_either_published_population",
+        "tests.harness.test_observation_points.DurableCase.test_future_closeout_is_not_published_or_used_to_restore_recent_window",
+        "tests.harness.test_observation_points.DurableCase.test_initial_copy_and_its_future_updates_are_isolated_without_memory_index_writes",
+        "tests.harness.test_observation_points.DurableCase.test_long_history_still_publishes_when_recent_window_is_zero",
+        "tests.harness.test_observation_points.DurableCase.test_missing_and_unknown_time_are_reported_without_invented_forecasts",
+        "tests.harness.test_observation_points.DurableCase.test_normal_retention_preserves_points_and_archive_source_locations",
+        "tests.harness.test_observation_points.DurableCase.test_one_candidate_many_execution_ids_is_still_one_point",
+        "tests.harness.test_observation_points.DurableCase.test_other_models_contribute_compatible_outcomes_but_not_forecast_errors",
+        "tests.harness.test_observation_points.DurableCase.test_partial_C_and_unknown_R_can_become_observed_without_duplicate_points",
+        "tests.harness.test_observation_points.DurableCase.test_points_contain_numeric_qualification_and_no_case_prose",
+        "tests.harness.test_observation_points.DurableCase.test_preview_of_pre_11_database_does_not_add_schema_or_write_facts",
+        "tests.harness.test_observation_points.DurableCase.test_reader_cannot_see_updated_points_with_an_old_summary",
+        "tests.harness.test_observation_points.DurableCase.test_report_distinguishes_stored_eligible_points_from_current_policy_population",
+        "tests.harness.test_observation_points.DurableCase.test_summary_and_points_rollback_together_and_republish_recovers",
+        "tests.harness.test_observation_points.DurableCase.test_trimmed_profile_axes_match_what_is_actually_delivered",
+        "tests.harness.test_observation_points.DurableCase.test_two_process_publications_do_not_lose_or_duplicate_feedback",
+        "tests.harness.test_observation_points.DurableCase.test_unchanged_publication_and_restart_do_not_recompute_long_history",
+        "tests.harness.test_observation_points.DurableCase.test_uninitialized_never_substitutes_recent_pairs",
+        "tests.harness.test_observation_points.TestNativeCOnly.test_real_closeout_persists_C_only_and_next_plan_receives_long_summary",
+        "tests.harness.test_observation_points.TestNativeRevisions.test_actual_late_check_outside_recent_window_updates_G_and_withdraw_restore",
+        "tests.harness.test_observation_points.TestNativeRevisions.test_archive_and_expiry_cannot_resurrect_an_older_G_value_on_backfill",
+        "tests.harness.test_observation_points.TestNativeRevisions.test_fact_revision_and_pending_marker_survive_publication_failure",
+        "tests.harness.test_observation_points.TestNativeRevisions.test_native_evidence_window_eviction_keeps_settled_statistical_facts",
+        "tests.harness.test_conditional_history.TestDistributions.test_censored_and_legacy_windows_are_not_complete_current_cost",
+        "tests.harness.test_conditional_history.TestDistributions.test_duplicate_candidate_many_executes_and_same_episode_are_not_independent",
+        "tests.harness.test_conditional_history.TestDistributions.test_episode_identity_includes_task_for_existing_global_statistics_too",
+        "tests.harness.test_conditional_history.TestDistributions.test_exact_G_C_R_outcomes_predictions_and_residuals",
+        "tests.harness.test_conditional_history.TestDistributions.test_exact_population_sharing_is_not_inferred_from_equal_means",
+        "tests.harness.test_conditional_history.TestDistributions.test_invalid_cutoff_and_full_calibration_population_never_silently_enter_a_request",
+        "tests.harness.test_conditional_history.TestDistributions.test_invalid_predictions_keep_real_facts_but_have_no_matched_forecasts",
+        "tests.harness.test_conditional_history.TestDistributions.test_known_future_execution_end_is_rejected_despite_earlier_publication",
+        "tests.harness.test_conditional_history.TestDistributions.test_matched_population_differs_from_all_outcomes_without_pairing_unknowns",
+        "tests.harness.test_conditional_history.TestDistributions.test_metric_support_is_independent_and_sparse_matched_uses_global",
+        "tests.harness.test_conditional_history.TestDistributions.test_old_log_direction_is_not_reused_and_unknown_risk_is_not_zero",
+        "tests.harness.test_conditional_history.TestDistributions.test_pending_future_unexecuted_unknown_and_identity_mismatch",
+        "tests.harness.test_conditional_history.TestDistributions.test_probability_bounds_and_unscored_risk_do_not_create_matched_predictions",
+        "tests.harness.test_conditional_history.TestDistributions.test_provider_support_grouping_preserves_every_metric_count_and_eligibility",
+        "tests.harness.test_conditional_history.TestDistributions.test_task_backoff_solver_axis_and_unknown_conditions",
+        "tests.harness.test_conditional_history.TestDistributions.test_unknown_episode_is_distinct_from_the_legal_no_episode_value",
+        "tests.harness.test_conditional_history.TestDistributions.test_zero_costs_and_retries_never_become_log_pairs",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_context_cutoff_refuses_future_or_unproven_summaries",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_evaluation_identity_and_available_time_are_checked_before_aggregation",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_history_reads_published_summary_without_aggregating_or_reading_a_bank",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_normalization_uses_one_indexed_read_of_original_decisions_and_never_changes_U",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_publication_cache_model_filter_and_frozen_normalized_C",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_recent_250_window_and_cumulative_provider_size_through_one_thousand",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_recent_legacy_publication_is_not_a_silent_cumulative_fallback",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_settled_cross_task_feedback_updates_without_changing_frozen_inputs_or_other_copies",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_single_two_three_candidates_actual_body_shares_profiles_without_mutation",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_summary_budget_does_not_displace_a_feasible_full_knowledge_rule",
+        "tests.harness.test_conditional_history.TestNormalDelivery.test_trimming_the_summary_keeps_existing_G_statistics_and_C_anchor_currency",
+        "tests.harness.test_r22_publish_performance.TestBudgetLedgerReadsPerTask.test_attribution_and_unattributed_still_correct",
+        "tests.harness.test_r22_publish_performance.TestBudgetLedgerReadsPerTask.test_no_unfiltered_action_scan_in_consumption",
+        "tests.harness.test_r22_publish_performance.TestBudgetLedgerReadsPerTask.test_work_does_not_grow_with_out_of_window_history",
+        "tests.harness.test_r22_publish_performance.TestOptimizationPreservesResults.test_noise_does_not_change_the_summary",
+        "tests.harness.test_r22_publish_performance.TestOptimizationPreservesResults.test_summary_is_stable_across_a_republish",
+        "tests.harness.test_r22_publish_performance.TestPublishDerivesOnce.test_independent_builders_still_work",
+        "tests.harness.test_r22_publish_performance.TestPublishDerivesOnce.test_live_derivation_runs_once_per_evaluation",
+        "tests.harness.test_r22_publish_performance.TestTaskEndBoundary.test_none_episode_is_not_a_wildcard",
+        "tests.harness.test_r22_publish_performance.TestTaskEndBoundary.test_shared_episode_label_does_not_cross_tasks",
+        "tests.harness.test_r24_archive_scan.TestArchiveSemanticsUnchanged.test_evidence_window_reuses_the_index",
+        "tests.harness.test_r24_archive_scan.TestArchiveSemanticsUnchanged.test_held_set_and_archived_detail",
+        "tests.harness.test_r24_archive_scan.TestArchiveSemanticsUnchanged.test_idempotent_and_late_check_reprocessing",
+        "tests.harness.test_r24_archive_scan.TestExecutionActionIndex.test_index_matches_by_execution_for_new_records",
+        "tests.harness.test_r24_archive_scan.TestExecutionActionIndex.test_link_established_after_the_action_ended_is_seen",
+        "tests.harness.test_r24_archive_scan.TestExecutionActionIndex.test_missing_link_is_absent",
+        "tests.harness.test_r24_archive_scan.TestExecutionActionIndex.test_newest_action_wins_for_one_execution",
+        "tests.harness.test_r24_archive_scan.TestExecutionActionIndex.test_other_tasks_are_not_in_the_index",
+        "tests.harness.test_r24_archive_scan.TestNoUnfilteredScan.test_archive_check_never_calls_by_execution",
+        "tests.harness.test_r24_archive_scan.TestNoUnfilteredScan.test_reads_do_not_grow_with_unrelated_history",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_actual_body_used_and_schema_accounted_separately",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_bad_configured_tokenizer_never_silently_becomes_an_estimate",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_configured_chat_tokenizer_has_priority_over_string_estimate",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_fallback_measures_chat_envelope_not_only_context",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_local_tokenizer_loading_never_downloads_or_runs_custom_code",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_schema_allowance_is_not_reported_as_observed_usage",
+        "tests.harness.test_wm_material_budget.TestFullChatMeasurement.test_unreadable_configured_tokenizer_is_an_explicit_configuration_error",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_api_records_inventory_scope_without_using_retrieval_as_inventory",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_empty_scoped_or_legacy_inventory_does_not_establish_global_absence",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_execution_layer_fault_does_not_become_a_strategic_layer_fault",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_hplus_pressure_removes_one_atomic_example_and_reports_counts",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_hplus_selection_has_only_structural_cap_not_local_character_clipping",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_knowledge_absence_miss_and_retrieval_fault_have_distinct_wm_visible_states",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_knowledge_only_trimming_is_visible_when_execution_hits_remain",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_missing_semantic_run_is_unknown_rather_than_absent_knowledge",
+        "tests.harness.test_wm_material_budget.TestHplusAndKnowledgeMaterials.test_sufficient_single_and_joint_budgets_keep_all_selected_hplus_examples",
+        "tests.harness.test_wm_material_budget.TestRProjection.test_audit_only_removed_facts_repairs_and_formal_diagnostic_preserved",
+        "tests.harness.test_wm_material_budget.TestRProjection.test_constants_only_factored_when_every_case_explicitly_agrees",
+        "tests.harness.test_wm_material_budget.TestRProjection.test_unequal_timeout_facts_are_not_merged",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_configured_input_and_invalid_configuration",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_core_overrun_refused_without_altering_task_or_candidate",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_cost_delivery_counts_use_shared_pool_and_comparable_population",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_count_mismatch_is_explicit_and_no_false_hits_survive",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_default_is_105k_effective_input_and_output_is_independent",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_joint_shared_references_and_candidate_identity_survive",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_no_history_degradation_and_trimming_are_separate_states",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_no_local_ceilings_when_input_fits",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_noncore_dictionary_is_a_delivered_block_not_zero_hits",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_pair_metadata_tracks_only_budget_removal_not_display_caps",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_published_pair_counts_separate_filter_display_and_budget_removal",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_retrieval_trim_keeps_counts_and_channel_refs_in_sync",
+        "tests.harness.test_wm_material_budget.TestUnifiedMaterialBudget.test_slight_overflow_removes_one_row_not_a_block",
+        "tests.harness.test_paired_feedback_material.TestCompletePublication.test_model_filter_and_scope_keep_source_counts_and_original_directory",
+        "tests.harness.test_paired_feedback_material.TestCompletePublication.test_old_budget_lost_relevant_case_but_selection_now_delivers_it",
+        "tests.harness.test_paired_feedback_material.TestCompletePublication.test_retired_configuration_warns_and_never_caps_publication",
+        "tests.harness.test_paired_feedback_material.TestCompletePublicationContext.test_only_selection_is_frozen_and_shared_with_no_read_time_rebuild",
+        "tests.harness.test_paired_feedback_material.TestMaterialFrozenLifecycle.test_records_observations_frozen_inputs_and_call_count_are_preserved",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_budget_reduction_omits_cases_instead_of_cutting_core_content",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_comparisons_use_original_facts_and_cannot_reference_unpublished_pairs",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_final_request_uses_existing_block_and_80k_limits_without_core_clipping",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_full_methods_causes_conditions_and_unknown_fields_stay_inline",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_model_filter_preserves_original_directory_and_relevance_order",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_no_repeated_compaction_loss_or_new_method_judgement",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_only_declared_audit_fields_are_removed_from_cost_conditions",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_shared_risk_versions_retain_current_rule_and_unknown_labels",
+        "tests.harness.test_paired_feedback_material.TestPublicationMaterial.test_unknown_bounds_conflicting_values_and_missing_actual_are_not_inferred",
+        "tests.harness.test_joint_json_schema.TestSchemaConfiguration.test_json_object_preserves_missing_and_invalid_hplus_diagnostics",
+        "tests.harness.test_joint_json_schema.TestSchemaConfiguration.test_mode_is_read_once_and_other_protocol_keeps_json_object",
+        "tests.harness.test_joint_json_schema.TestSchemaConfiguration.test_opt_out_and_invalid_or_conflicting_settings_fail_explicitly",
+        "tests.harness.test_joint_json_schema.TestSchemaConfiguration.test_unset_and_explicit_object_keep_array_wire_and_original_generation_settings",
+        "tests.harness.test_joint_json_schema.TestSchemaConfiguration.test_unsupported_provider_does_not_receive_schema_or_wire_marker",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_duplicate_keys_at_every_level_even_with_identical_values",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_incomplete_length_is_truncated_but_complete_legal_length_is_accepted",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_missing_baseline_remains_a_parser_failure_not_an_invented_value",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_missing_extra_candidate_unknown_field_wrong_digest_and_wrong_wire",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_network_or_timeout_failure_does_not_retry_or_fall_back",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_one_missing_or_invalid_hplus_fails_the_entire_joint_response",
+        "tests.harness.test_joint_json_schema.TestSchemaFailures.test_wrong_field_types_and_illegal_numbers_are_not_accepted",
+        "tests.harness.test_joint_json_schema.TestSchemaRequests.test_array_and_keyed_responses_produce_equal_signals_scores_and_selection",
+        "tests.harness.test_joint_json_schema.TestSchemaRequests.test_binary_hplus_with_missing_or_unknown_gcr_for_each_candidate_count",
+        "tests.harness.test_joint_json_schema.TestSchemaRequests.test_dynamic_one_two_three_and_five_candidates_and_single_call_accounting",
+        "tests.harness.test_joint_json_schema.TestSchemaRequests.test_format_only_prompt_change_and_message_budget_match_actual_http",
+        "tests.harness.test_joint_json_schema.TestSchemaRequests.test_frozen_history_and_candidates_are_unchanged_by_mode",
+        "tests.harness.test_joint_json_schema.TestSchemaRequests.test_hard_budget_refuses_before_http_and_does_not_consume_attempt",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_actual_keys_and_digests_are_preserved_in_request_order",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_all_r_events_and_diagnostic_events_keep_their_existing_vocabulary",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_all_supported_conventions_baselines_optional_fields_and_uncertainty_object",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_complete_three_candidate_example_matches_the_actual_generator",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_complex_r_event_duplication_is_still_checked_by_original_parser",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_full_hplus_binary_decisions_and_nullable_unknown_signals",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_generated_vocabulary_and_standard_validator_agree_on_bad_types_and_bounds",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_hplus_requirements_agree_with_independent_validator",
+        "tests.harness.test_joint_json_schema.TestSchemaSignalContract.test_strict_json_rejects_nested_duplicates_and_non_json_constants"
+      ]
+    },
+    "expanded_comparison": {
+      "baseline_count": 275,
+      "current_count": 335,
+      "no_new_failure_ids_in_legacy_tests": true,
+      "baseline": {
+        "failures": [
+          {
+            "test": "tests.harness.test_r22_publish_performance.TestOptimizationPreservesResults.test_noise_does_not_change_the_summary",
+            "last_line": "Diff is 110319 characters long. Set self.maxDiff to None to see it. : unrelated actions must not change the calibration"
+          },
+          {
+            "test": "tests.harness.test_r22_publish_performance.TestOptimizationPreservesResults.test_summary_is_stable_across_a_republish",
+            "last_line": "Diff is 110321 characters long. Set self.maxDiff to None to see it."
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_different_unit_is_a_different_group",
+            "last_line": "AssertionError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}', 'strategy_outcome|(unknown)|normalized_objective_gap|percent|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}'}"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestEvaluationEligibility.test_cost_compared_only_where_both_sides_measured",
+            "last_line": "AssertionError: 'solver_runtime_s' not found in {}"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestPreFixesHold.test_planning_loop_stops_mid_decision_on_budget",
+            "last_line": "+ fallback"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestUnobservedIsNotALabel.test_confirmed_within_budget_is_a_framework_observation",
+            "last_line": "+ ok"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestWindowScopeAggregation.test_failed_retry_is_included_in_window_cost",
+            "last_line": "'ex_2f148f465fa9'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestWindowScopeAggregation.test_window_cost_sums_all_attempts",
+            "last_line": "AssertionError: None != 0.02"
+          },
+          {
+            "test": "tests.harness.test_evidence_window.TestKnowledgeSurvives.test_verified_knowledge_is_recalled_and_revisable_after_eviction",
+            "last_line": "AssertionError: '1' not found in set()"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestGroupingAndFiltering.test_legacy_evaluation_without_identity_goes_to_unknown",
+            "last_line": "AssertionError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}': {'n_samples': 1, 'cost_observation_rule_version': 'wm-c-window/3', 'n_distinct_episodes': 1, 'correlated_predictions': 0, 'mean_benefit_abs_error': 0.2, 'mean_benefit_signed_error': 0.2, 'benefit_evidence': {'evidence': 'insufficient_evidence', 'n_distinct_episodes': 1, 'min_distinct_episodes': 5, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}, 'mean_cost_log_error': {}, 'mean_cost_log_ratio': {}, 'cost_evidence': {}, 'mean_cost_abs_error': {}, 'mean_cost_signed_error': {}, 'cost_absolute_evidence': {}, 'interval_coverage': None, 'n_interval_samples': 0, 'mean_interval_width': None, 'interval_by_kind': {}, 'interval_evidence': None, 'mean_brier_by_event': {'timeout@wm-events/4': 0.0625}, 'n_brier_samples_by_event': {'timeout@wm-events/4': 1}, 'brier_evidence_by_event': {'timeout@wm-events/4': {'evidence': 'insufficient_evidence', 'n_distinct_episodes': 1, 'min_distinct_episodes': 5, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}}, 'mean_predicted_probability': {'timeout@wm-events/4': 0.25}, 'scored_occurrence_rate': {'timeout@wm-events/4': 0.0}, 'risk_coverage': {'budget_exhausted': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'environment_failure': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'implementation_failure': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'solver_reported_infeasible': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'task_check_failed': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'timeout': {'n_asked': 1, 'n_probabilized': 1, 'n_labelled': 1, 'n_unknown': 0, 'coverage_rate': 1.0}}, 'reliability': None, 'basis': 'insufficient_evidence', 'note': '1 distinct episode(s) < 5: no reliability figure is claimed (correlated predictions of the same truth do not count as independent samples)'}}"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestGroupingAndFiltering.test_model_identity_is_part_of_the_group_key",
+            "last_line": "AssertionError: 'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}': {'basis': 'insufficient_evidence', 'benefit_evidence': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}, 'brier_evidence_by_event': {'timeout@wm-events/4': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}}, 'correlated_predictions': 0, 'cost_absolute_evidence': {}, 'cost_evidence': {}, 'cost_observation_rule_version': 'wm-c-window/3', 'interval_by_kind': {}, 'interval_coverage': None, 'interval_evidence': None, 'mean_benefit_abs_error': 0.2, 'mean_benefit_signed_error': 0.2, 'mean_brier_by_event': {'timeout@wm-events/4': 0.0625}, 'mean_cost_abs_error': {}, 'mean_cost_log_error': {}, 'mean_cost_log_ratio': {}, 'mean_cost_signed_error': {}, 'mean_interval_width': None, 'mean_predicted_probability': {'timeout@wm-events/4': 0.25}, 'n_brier_samples_by_event': {'timeout@wm-events/4': 1}, 'n_distinct_episodes': 1, 'n_interval_samples': 0, 'n_samples': 1, 'note': '1 distinct episode(s) < 5: no reliability figure is claimed (correlated predictions of the same truth do not count as independent samples)', 'reliability': None, 'risk_coverage': {'budget_exhausted': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'environment_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'implementation_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'solver_reported_infeasible': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'task_check_failed': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'timeout': {'coverage_rate': 1.0, 'n_asked': 1, 'n_labelled': 1, 'n_probabilized': 1, 'n_unknown': 0}}, 'scored_occurrence_rate': {'timeout@wm-events/4': 0.0}}}"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestModelIdentityFiltering.test_own_groups_survive_the_filter",
+            "last_line": "AssertionError: 'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}': {'basis': 'insufficient_evidence', 'benefit_evidence': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}, 'brier_evidence_by_event': {'timeout@wm-events/4': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}}, 'correlated_predictions': 0, 'cost_absolute_evidence': {}, 'cost_evidence': {}, 'cost_observation_rule_version': 'wm-c-window/3', 'interval_by_kind': {}, 'interval_coverage': None, 'interval_evidence': None, 'mean_benefit_abs_error': 0.2, 'mean_benefit_signed_error': 0.2, 'mean_brier_by_event': {'timeout@wm-events/4': 0.0625}, 'mean_cost_abs_error': {}, 'mean_cost_log_error': {}, 'mean_cost_log_ratio': {}, 'mean_cost_signed_error': {}, 'mean_interval_width': None, 'mean_predicted_probability': {'timeout@wm-events/4': 0.25}, 'n_brier_samples_by_event': {'timeout@wm-events/4': 1}, 'n_distinct_episodes': 1, 'n_interval_samples': 0, 'n_samples': 1, 'note': '1 distinct episode(s) < 5: no reliability figure is claimed (correlated predictions of the same truth do not count as independent samples)', 'reliability': None, 'risk_coverage': {'budget_exhausted': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'environment_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'implementation_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'solver_reported_infeasible': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'task_check_failed': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'timeout': {'coverage_rate': 1.0, 'n_asked': 1, 'n_labelled': 1, 'n_probabilized': 1, 'n_unknown': 0}}, 'scored_occurrence_rate': {'timeout@wm-events/4': 0.0}}}"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_window_terminal_unknown_does_not_reuse_an_earlier_pass",
+            "last_line": "AssertionError: 1.0 is not None"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_omitting_entire_benefit_still_observes_execution",
+            "last_line": "AssertionError: 0 != 1"
+          }
+        ],
+        "errors": [
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationChannel.test_min_samples_threshold_is_effective_and_recorded",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationChannel.test_second_episode_reads_published_summary",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_brier_reported_per_event_name",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_correlated_predictions_do_not_cross_the_threshold",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_paired_feedback_display_order_does_not_change_calibration",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_repeated_predictions_of_one_task_episode_stay_correlated",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_same_episode_name_across_tasks_is_distinct_episodes",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestWindowScopeAggregation.test_declared_round_window_excludes_other_rounds",
+            "last_line": "TypeError: unsupported operand type(s) for -: 'NoneType' and 'float'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestConditionalGFeedback.test_counts_deduplicate_and_unknowns_do_not_enter_score_denominators",
+            "last_line": "ValueError: candidate implementation window has ended; obtain a new plan-next selection"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestConditionalGFeedback.test_different_prediction_anchors_do_not_duplicate_one_execution",
+            "last_line": "ValueError: candidate implementation window has ended; obtain a new plan-next selection"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestCountingUnits.test_probability_and_rate_share_the_scored_denominator",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestCountingUnits.test_repeated_predictions_are_one_observation_unit",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestCountingUnits.test_unpredicted_events_enter_the_occurrence_rate",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestDirectedStatistics.test_interval_width_is_reported",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestDirectedStatistics.test_signed_error_distinguishes_over_and_under_prediction",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestWindowAndPublication.test_window_bounds_the_calibration",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='crash')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='partial_check')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='no_audit')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='cause_unknown')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_same_task_different_methods_reach_provider_with_sources",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_checker_version_and_tolerance_are_part_of_rule_identity",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_missing_actual_limit_keeps_labelled_cases_unpaired",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_three_tokens_do_not_split_identical_executed_conditions",
+            "last_line": "ValueError: candidate implementation window has ended; obtain a new plan-next selection"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestPairedFeedbackReachesTheProvider.test_pair_carries_the_actual_method_when_reported",
+            "last_line": "IndexError: list index out of range"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestPairedFeedbackReachesTheProvider.test_pair_carries_the_measured_cost_not_only_the_ratio",
+            "last_line": "KeyError: 'cost_observed_unpredicted'"
+          },
+          {
+            "test": "tests.harness.test_g_feedback_chain.TestGFeedbackChain.test_final_check_precedes_record_and_closeout_and_original_g_needs_no_recovery (episode='normal-unknown')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_g_feedback_chain.TestGFeedbackChain.test_positive_and_candidate_failure_reach_both_feedback_channels (label=0)",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          }
+        ]
+      },
+      "current_legacy": {
+        "failures": [
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_different_unit_is_a_different_group",
+            "last_line": "AssertionError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|(unknown)|normalized_objective_gap|percent|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}', 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}'}"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestEvaluationEligibility.test_cost_compared_only_where_both_sides_measured",
+            "last_line": "AssertionError: 'solver_runtime_s' not found in {}"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestPreFixesHold.test_planning_loop_stops_mid_decision_on_budget",
+            "last_line": "+ fallback"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestUnobservedIsNotALabel.test_confirmed_within_budget_is_a_framework_observation",
+            "last_line": "+ ok"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestWindowScopeAggregation.test_failed_retry_is_included_in_window_cost",
+            "last_line": "'ex_d6325b8f9672'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestWindowScopeAggregation.test_window_cost_sums_all_attempts",
+            "last_line": "AssertionError: None != 0.02"
+          },
+          {
+            "test": "tests.harness.test_evidence_window.TestKnowledgeSurvives.test_verified_knowledge_is_recalled_and_revisable_after_eviction",
+            "last_line": "AssertionError: '1' not found in set()"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestGroupingAndFiltering.test_legacy_evaluation_without_identity_goes_to_unknown",
+            "last_line": "AssertionError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}': {'n_samples': 1, 'cost_observation_rule_version': 'wm-c-window/3', 'n_distinct_episodes': 1, 'correlated_predictions': 0, 'mean_benefit_abs_error': 0.2, 'mean_benefit_signed_error': 0.2, 'benefit_evidence': {'evidence': 'insufficient_evidence', 'n_distinct_episodes': 1, 'min_distinct_episodes': 5, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}, 'mean_cost_log_error': {}, 'mean_cost_log_ratio': {}, 'cost_evidence': {}, 'mean_cost_abs_error': {}, 'mean_cost_signed_error': {}, 'cost_absolute_evidence': {}, 'interval_coverage': None, 'n_interval_samples': 0, 'mean_interval_width': None, 'interval_by_kind': {}, 'interval_evidence': None, 'mean_brier_by_event': {'timeout@wm-events/4': 0.0625}, 'n_brier_samples_by_event': {'timeout@wm-events/4': 1}, 'brier_evidence_by_event': {'timeout@wm-events/4': {'evidence': 'insufficient_evidence', 'n_distinct_episodes': 1, 'min_distinct_episodes': 5, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}}, 'mean_predicted_probability': {'timeout@wm-events/4': 0.25}, 'scored_occurrence_rate': {'timeout@wm-events/4': 0.0}, 'risk_coverage': {'budget_exhausted': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'environment_failure': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'implementation_failure': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'solver_reported_infeasible': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'task_check_failed': {'n_asked': 1, 'n_probabilized': 0, 'n_labelled': 0, 'n_unknown': 1, 'coverage_rate': 0.0}, 'timeout': {'n_asked': 1, 'n_probabilized': 1, 'n_labelled': 1, 'n_unknown': 0, 'coverage_rate': 1.0}}, 'reliability': None, 'basis': 'insufficient_evidence', 'note': '1 distinct episode(s) < 5: no reliability figure is claimed (correlated predictions of the same truth do not count as independent samples)'}}"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestGroupingAndFiltering.test_model_identity_is_part_of_the_group_key",
+            "last_line": "AssertionError: 'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}': {'basis': 'insufficient_evidence', 'benefit_evidence': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}, 'brier_evidence_by_event': {'timeout@wm-events/4': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}}, 'correlated_predictions': 0, 'cost_absolute_evidence': {}, 'cost_evidence': {}, 'cost_observation_rule_version': 'wm-c-window/3', 'interval_by_kind': {}, 'interval_coverage': None, 'interval_evidence': None, 'mean_benefit_abs_error': 0.2, 'mean_benefit_signed_error': 0.2, 'mean_brier_by_event': {'timeout@wm-events/4': 0.0625}, 'mean_cost_abs_error': {}, 'mean_cost_log_error': {}, 'mean_cost_log_ratio': {}, 'mean_cost_signed_error': {}, 'mean_interval_width': None, 'mean_predicted_probability': {'timeout@wm-events/4': 0.25}, 'n_brier_samples_by_event': {'timeout@wm-events/4': 1}, 'n_distinct_episodes': 1, 'n_interval_samples': 0, 'n_samples': 1, 'note': '1 distinct episode(s) < 5: no reliability figure is claimed (correlated predictions of the same truth do not count as independent samples)', 'reliability': None, 'risk_coverage': {'budget_exhausted': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'environment_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'implementation_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'solver_reported_infeasible': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'task_check_failed': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'timeout': {'coverage_rate': 1.0, 'n_asked': 1, 'n_labelled': 1, 'n_probabilized': 1, 'n_unknown': 0}}, 'scored_occurrence_rate': {'timeout@wm-events/4': 0.0}}}"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestModelIdentityFiltering.test_own_groups_survive_the_filter",
+            "last_line": "AssertionError: 'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1' not found in {'strategy_outcome|model-a@v1|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1|execution:{\"max_execution_retries\":0,\"max_formal_executions\":1,\"version\":\"wm-u-decision/1\"}': {'basis': 'insufficient_evidence', 'benefit_evidence': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}, 'brier_evidence_by_event': {'timeout@wm-events/4': {'evidence': 'insufficient_evidence', 'min_distinct_episodes': 5, 'n_distinct_episodes': 1, 'reason': '1 distinct episode(s) < 5: no figure is claimed for this statistic (correlated predictions of one truth are not independent samples)'}}, 'correlated_predictions': 0, 'cost_absolute_evidence': {}, 'cost_evidence': {}, 'cost_observation_rule_version': 'wm-c-window/3', 'interval_by_kind': {}, 'interval_coverage': None, 'interval_evidence': None, 'mean_benefit_abs_error': 0.2, 'mean_benefit_signed_error': 0.2, 'mean_brier_by_event': {'timeout@wm-events/4': 0.0625}, 'mean_cost_abs_error': {}, 'mean_cost_log_error': {}, 'mean_cost_log_ratio': {}, 'mean_cost_signed_error': {}, 'mean_interval_width': None, 'mean_predicted_probability': {'timeout@wm-events/4': 0.25}, 'n_brier_samples_by_event': {'timeout@wm-events/4': 1}, 'n_distinct_episodes': 1, 'n_interval_samples': 0, 'n_samples': 1, 'note': '1 distinct episode(s) < 5: no reliability figure is claimed (correlated predictions of the same truth do not count as independent samples)', 'reliability': None, 'risk_coverage': {'budget_exhausted': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'environment_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'implementation_failure': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'solver_reported_infeasible': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'task_check_failed': {'coverage_rate': 0.0, 'n_asked': 1, 'n_labelled': 0, 'n_probabilized': 0, 'n_unknown': 1}, 'timeout': {'coverage_rate': 1.0, 'n_asked': 1, 'n_labelled': 1, 'n_probabilized': 1, 'n_unknown': 0}}, 'scored_occurrence_rate': {'timeout@wm-events/4': 0.0}}}"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_window_terminal_unknown_does_not_reuse_an_earlier_pass",
+            "last_line": "AssertionError: 1.0 is not None"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_omitting_entire_benefit_still_observes_execution",
+            "last_line": "AssertionError: 0 != 1"
+          }
+        ],
+        "errors": [
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationChannel.test_min_samples_threshold_is_effective_and_recorded",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationChannel.test_second_episode_reads_published_summary",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_brier_reported_per_event_name",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_correlated_predictions_do_not_cross_the_threshold",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_paired_feedback_display_order_does_not_change_calibration",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_repeated_predictions_of_one_task_episode_stay_correlated",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestCalibrationGrouping.test_same_episode_name_across_tasks_is_distinct_episodes",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_episode_closeout.TestWindowScopeAggregation.test_declared_round_window_excludes_other_rounds",
+            "last_line": "TypeError: unsupported operand type(s) for -: 'NoneType' and 'float'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestConditionalGFeedback.test_counts_deduplicate_and_unknowns_do_not_enter_score_denominators",
+            "last_line": "ValueError: candidate implementation window has ended; obtain a new plan-next selection"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestConditionalGFeedback.test_different_prediction_anchors_do_not_duplicate_one_execution",
+            "last_line": "ValueError: candidate implementation window has ended; obtain a new plan-next selection"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestCountingUnits.test_probability_and_rate_share_the_scored_denominator",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestCountingUnits.test_repeated_predictions_are_one_observation_unit",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestCountingUnits.test_unpredicted_events_enter_the_occurrence_rate",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestDirectedStatistics.test_interval_width_is_reported",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestDirectedStatistics.test_signed_error_distinguishes_over_and_under_prediction",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_calibration_v2.TestWindowAndPublication.test_window_bounds_the_calibration",
+            "last_line": "KeyError: 'strategy_outcome|(unknown)|normalized_objective_gap|1-gap|attempt|wm-obs/4|R:wm-r-implementation-window/2:wm-r-max-event/2|retries:wm-retry-corrective-rounds/1'"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='crash')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='partial_check')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='no_audit')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_real_execute_check_close_table (ep='cause_unknown')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestFaithfulGObservations.test_same_task_different_methods_reach_provider_with_sources",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_checker_version_and_tolerance_are_part_of_rule_identity",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_missing_actual_limit_keeps_labelled_cases_unpaired",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestGReviewReproductions.test_three_tokens_do_not_split_identical_executed_conditions",
+            "last_line": "ValueError: candidate implementation window has ended; obtain a new plan-next selection"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestPairedFeedbackReachesTheProvider.test_pair_carries_the_actual_method_when_reported",
+            "last_line": "IndexError: list index out of range"
+          },
+          {
+            "test": "tests.harness.test_wm_calibration_loop.TestPairedFeedbackReachesTheProvider.test_pair_carries_the_measured_cost_not_only_the_ratio",
+            "last_line": "KeyError: 'cost_observed_unpredicted'"
+          },
+          {
+            "test": "tests.harness.test_g_feedback_chain.TestGFeedbackChain.test_final_check_precedes_record_and_closeout_and_original_g_needs_no_recovery (episode='normal-unknown')",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          },
+          {
+            "test": "tests.harness.test_g_feedback_chain.TestGFeedbackChain.test_positive_and_candidate_failure_reach_both_feedback_channels (label=0)",
+            "last_line": "ValueError: task candidate Attempt limit exhausted (3 selected candidates)"
+          }
+        ]
+      },
+      "note": "one new test assertion used mean instead of binary rate and was corrected; final focused run above is the final result"
+    }
+  },
+  "runtime": [
+    {
+      "group": "A",
+      "points": 50,
+      "window": 50,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "ec0a6e1e0062b0ade7441f313ce1e237abf46054ecfe542b58271874c856cb99",
+      "initialization_ms": 102.548,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 111.071985,
+          "p90": 117.43302,
+          "p95": 118.689459
+        },
+        "native_closeout": {
+          "p50": 250.547263,
+          "p90": 324.50007,
+          "p95": 330.95373
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.442,
+          "p90": 5.832,
+          "p95": 5.913
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 128.965594,
+          "p90": 171.9413,
+          "p95": 200.024458
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.391,
+          "p90": 0.445,
+          "p95": 0.4525
+        },
+        "material_assembly": {
+          "p50": 30.457,
+          "p90": 32.2836,
+          "p95": 32.8578
+        },
+        "request_budget": {
+          "p50": 16.408,
+          "p90": 16.7196,
+          "p95": 16.7208
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 538985.0,
+            "p90": 538985.0,
+            "p95": 538985.0
+          },
+          "read_s": {
+            "p50": 0.010811,
+            "p90": 0.01294,
+            "p95": 0.014306
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 916.0,
+            "p90": 1108.0,
+            "p95": 1132.0
+          },
+          "rows": {
+            "p50": 1307.0,
+            "p90": 1614.2,
+            "p95": 1652.6
+          },
+          "text_bytes": {
+            "p50": 2406540.0,
+            "p90": 3342839.0,
+            "p95": 3459971.0
+          },
+          "read_s": {
+            "p50": 0.023023,
+            "p90": 0.029433,
+            "p95": 0.030102
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1293189.0,
+            "p90": 1329747.2,
+            "p95": 1334326.1
+          },
+          "read_s": {
+            "p50": 0.00722,
+            "p90": 0.008084,
+            "p95": 0.008517
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 1019904,
+        "free_page_bytes": 0,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 272490
+      },
+      "storage_after": {
+        "database_page_bytes": 1900544,
+        "free_page_bytes": 212992,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 282457
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 46325760
+    },
+    {
+      "group": "B",
+      "points": 50,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "ec0a6e1e0062b0ade7441f313ce1e237abf46054ecfe542b58271874c856cb99",
+      "initialization_ms": 111.641,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 117.671206,
+          "p90": 124.363498,
+          "p95": 126.252892
+        },
+        "native_closeout": {
+          "p50": 265.680336,
+          "p90": 336.202791,
+          "p95": 347.624453
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.852,
+          "p90": 6.0568,
+          "p95": 6.0889
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 129.824973,
+          "p90": 168.938406,
+          "p95": 193.664798
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.385,
+          "p90": 0.4156,
+          "p95": 0.4273
+        },
+        "material_assembly": {
+          "p50": 28.278,
+          "p90": 32.0922,
+          "p95": 32.5566
+        },
+        "request_budget": {
+          "p50": 15.462,
+          "p90": 16.4814,
+          "p95": 16.6002
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 538985.0,
+            "p90": 538985.0,
+            "p95": 538985.0
+          },
+          "read_s": {
+            "p50": 0.011016,
+            "p90": 0.013729,
+            "p95": 0.014964
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 956.0,
+            "p90": 1172.0,
+            "p95": 1199.0
+          },
+          "rows": {
+            "p50": 1343.0,
+            "p90": 1671.8,
+            "p95": 1712.9
+          },
+          "text_bytes": {
+            "p50": 2448929.0,
+            "p90": 3410670.2,
+            "p95": 3531100.1
+          },
+          "read_s": {
+            "p50": 0.023819,
+            "p90": 0.030147,
+            "p95": 0.030933
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1314779.0,
+            "p90": 1369304.0,
+            "p95": 1376336.0
+          },
+          "read_s": {
+            "p50": 0.007144,
+            "p90": 0.007791,
+            "p95": 0.008024
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 1019904,
+        "free_page_bytes": 0,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 272439
+      },
+      "storage_after": {
+        "database_page_bytes": 1937408,
+        "free_page_bytes": 217088,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 320275
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 47177728
+    },
+    {
+      "group": "C",
+      "points": 50,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "ec0a6e1e0062b0ade7441f313ce1e237abf46054ecfe542b58271874c856cb99",
+      "initialization_ms": 167.114,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 113.048669,
+          "p90": 118.566288,
+          "p95": 119.546524
+        },
+        "native_closeout": {
+          "p50": 276.849464,
+          "p90": 354.815173,
+          "p95": 361.28651
+        },
+        "point_update_pass": {
+          "p50": 4.258,
+          "p90": 4.43,
+          "p95": 4.472
+        },
+        "exact_aggregation": {
+          "p50": 5.847,
+          "p90": 6.225,
+          "p95": 6.3435
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 10.43,
+          "p90": 13.0388,
+          "p95": 14.5289
+        },
+        "plan_preprocessing": {
+          "p50": 130.592965,
+          "p90": 165.014305,
+          "p95": 187.14667
+        },
+        "summary_read": {
+          "p50": 2.435,
+          "p90": 2.983,
+          "p95": 3.0955
+        },
+        "condition_match": {
+          "p50": 0.416,
+          "p90": 0.4254,
+          "p95": 0.4287
+        },
+        "material_assembly": {
+          "p50": 29.41,
+          "p90": 33.2168,
+          "p95": 33.8039
+        },
+        "request_budget": {
+          "p50": 16.15,
+          "p90": 17.2774,
+          "p95": 17.4712
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 558.0,
+            "p90": 558.0,
+            "p95": 558.0
+          },
+          "rows": {
+            "p50": 401.0,
+            "p90": 401.0,
+            "p95": 401.0
+          },
+          "text_bytes": {
+            "p50": 730775.0,
+            "p90": 730775.0,
+            "p95": 730775.0
+          },
+          "read_s": {
+            "p50": 0.00919,
+            "p90": 0.011513,
+            "p95": 0.013135
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 1013.0,
+            "p90": 1231.4,
+            "p95": 1258.7
+          },
+          "rows": {
+            "p50": 1452.0,
+            "p90": 1785.6,
+            "p95": 1827.3
+          },
+          "text_bytes": {
+            "p50": 2791815.0,
+            "p90": 3764774.4,
+            "p95": 3886574.7
+          },
+          "read_s": {
+            "p50": 0.021502,
+            "p90": 0.026923,
+            "p95": 0.027625
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 292.0,
+            "p90": 296.8,
+            "p95": 297.4
+          },
+          "rows": {
+            "p50": 200.0,
+            "p90": 204.8,
+            "p95": 205.4
+          },
+          "text_bytes": {
+            "p50": 1339808.0,
+            "p90": 1394373.4,
+            "p95": 1401293.2
+          },
+          "read_s": {
+            "p50": 0.00703,
+            "p90": 0.007434,
+            "p95": 0.007617
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 1277952,
+        "free_page_bytes": 0,
+        "point_table_and_index_page_bytes": 233472,
+        "point_bytes": 134087,
+        "points": 50,
+        "summary_bytes": 54403,
+        "online_predictions": 50,
+        "paired_bytes": 272490
+      },
+      "storage_after": {
+        "database_page_bytes": 2228224,
+        "free_page_bytes": 217088,
+        "point_table_and_index_page_bytes": 262144,
+        "point_bytes": 148537,
+        "points": 57,
+        "summary_bytes": 54528,
+        "online_predictions": 57,
+        "paired_bytes": 320339
+      },
+      "mean_point_payload_bytes": 2681.74,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "process_lifetime_peak_rss_bytes": 47603712
+    },
+    {
+      "group": "A",
+      "points": 250,
+      "window": 50,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "b0ede8905f1c9f69f7f42ce61b1bdcd3816a4934fdb96800dc669b1f08f1b8e2",
+      "initialization_ms": 102.551,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 111.58529,
+          "p90": 119.099321,
+          "p95": 119.605995
+        },
+        "native_closeout": {
+          "p50": 271.745395,
+          "p90": 331.302342,
+          "p95": 340.842155
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.645,
+          "p90": 6.1136,
+          "p95": 6.2528
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 129.37359,
+          "p90": 169.546064,
+          "p95": 194.12207
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.385,
+          "p90": 0.4454,
+          "p95": 0.4517
+        },
+        "material_assembly": {
+          "p50": 30.768,
+          "p90": 32.5012,
+          "p95": 33.0331
+        },
+        "request_budget": {
+          "p50": 16.401,
+          "p90": 17.4128,
+          "p95": 17.5289
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 540185.0,
+            "p90": 540185.0,
+            "p95": 540185.0
+          },
+          "read_s": {
+            "p50": 0.010637,
+            "p90": 0.01093,
+            "p95": 0.011028
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 916.0,
+            "p90": 1108.0,
+            "p95": 1132.0
+          },
+          "rows": {
+            "p50": 2107.0,
+            "p90": 2414.2,
+            "p95": 2452.6
+          },
+          "text_bytes": {
+            "p50": 2438213.0,
+            "p90": 3376192.2,
+            "p95": 3493592.1
+          },
+          "read_s": {
+            "p50": 0.025538,
+            "p90": 0.030764,
+            "p95": 0.031421
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1295851.0,
+            "p90": 1332472.4,
+            "p95": 1337095.7
+          },
+          "read_s": {
+            "p50": 0.007093,
+            "p90": 0.007871,
+            "p95": 0.008138
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 2351104,
+        "free_page_bytes": 1310720,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 273570
+      },
+      "storage_after": {
+        "database_page_bytes": 2351104,
+        "free_page_bytes": 638976,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 283290
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 50262016
+    },
+    {
+      "group": "B",
+      "points": 250,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "b0ede8905f1c9f69f7f42ce61b1bdcd3816a4934fdb96800dc669b1f08f1b8e2",
+      "initialization_ms": 488.703,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 547.688373,
+          "p90": 551.847751,
+          "p95": 552.33084
+        },
+        "native_closeout": {
+          "p50": 728.251733,
+          "p90": 778.7281,
+          "p95": 790.562069
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 23.878,
+          "p90": 29.7182,
+          "p95": 31.6796
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 273.865344,
+          "p90": 306.707183,
+          "p95": 330.433899
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.394,
+          "p90": 0.405,
+          "p95": 0.4065
+        },
+        "material_assembly": {
+          "p50": 30.073,
+          "p90": 33.4082,
+          "p95": 33.5441
+        },
+        "request_budget": {
+          "p50": 15.985,
+          "p90": 16.9534,
+          "p95": 17.1232
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2506.0,
+            "p90": 2506.0,
+            "p95": 2506.0
+          },
+          "rows": {
+            "p50": 1750.0,
+            "p90": 1750.0,
+            "p95": 1750.0
+          },
+          "text_bytes": {
+            "p50": 2698749.0,
+            "p90": 2698749.0,
+            "p95": 2698749.0
+          },
+          "read_s": {
+            "p50": 0.052205,
+            "p90": 0.061306,
+            "p95": 0.062155
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 2916.0,
+            "p90": 3108.0,
+            "p95": 3132.0
+          },
+          "rows": {
+            "p50": 4107.0,
+            "p90": 4414.2,
+            "p95": 4452.6
+          },
+          "text_bytes": {
+            "p50": 4616863.0,
+            "p90": 5554718.0,
+            "p95": 5671811.0
+          },
+          "read_s": {
+            "p50": 0.072606,
+            "p90": 0.07416,
+            "p95": 0.074644
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 2797086.0,
+            "p90": 2833575.2,
+            "p95": 2837918.6
+          },
+          "read_s": {
+            "p50": 0.008939,
+            "p90": 0.009401,
+            "p95": 0.00946
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 3932160,
+        "free_page_bytes": 0,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 250,
+        "paired_bytes": 1355394
+      },
+      "storage_after": {
+        "database_page_bytes": 5091328,
+        "free_page_bytes": 487424,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 257,
+        "paired_bytes": 1373166
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 64450560
+    },
+    {
+      "group": "C",
+      "points": 250,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "b0ede8905f1c9f69f7f42ce61b1bdcd3816a4934fdb96800dc669b1f08f1b8e2",
+      "initialization_ms": 804.741,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 563.884604,
+          "p90": 568.705609,
+          "p95": 569.635068
+        },
+        "native_closeout": {
+          "p50": 756.930839,
+          "p90": 817.624365,
+          "p95": 825.063534
+        },
+        "point_update_pass": {
+          "p50": 20.084,
+          "p90": 20.33,
+          "p95": 20.3315
+        },
+        "exact_aggregation": {
+          "p50": 24.715,
+          "p90": 37.9136,
+          "p95": 38.9183
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 47.123,
+          "p90": 49.7408,
+          "p95": 50.6039
+        },
+        "plan_preprocessing": {
+          "p50": 276.461226,
+          "p90": 324.429687,
+          "p95": 344.540806
+        },
+        "summary_read": {
+          "p50": 2.503,
+          "p90": 2.6752,
+          "p95": 2.6911
+        },
+        "condition_match": {
+          "p50": 0.422,
+          "p90": 0.48,
+          "p95": 0.48
+        },
+        "material_assembly": {
+          "p50": 32.316,
+          "p90": 33.6976,
+          "p95": 34.2088
+        },
+        "request_budget": {
+          "p50": 16.951,
+          "p90": 17.4662,
+          "p95": 17.4956
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2758.0,
+            "p90": 2758.0,
+            "p95": 2758.0
+          },
+          "rows": {
+            "p50": 2001.0,
+            "p90": 2001.0,
+            "p95": 2001.0
+          },
+          "text_bytes": {
+            "p50": 3471869.0,
+            "p90": 3471869.0,
+            "p95": 3471869.0
+          },
+          "read_s": {
+            "p50": 0.048256,
+            "p90": 0.049026,
+            "p95": 0.04905
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 3169.0,
+            "p90": 3361.0,
+            "p95": 3385.0
+          },
+          "rows": {
+            "p50": 4612.0,
+            "p90": 4921.6,
+            "p95": 4960.3
+          },
+          "text_bytes": {
+            "p50": 6066544.0,
+            "p90": 7008784.0,
+            "p95": 7126760.5
+          },
+          "read_s": {
+            "p50": 0.065171,
+            "p90": 0.074021,
+            "p95": 0.07693
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 292.0,
+            "p90": 296.8,
+            "p95": 297.4
+          },
+          "rows": {
+            "p50": 200.0,
+            "p90": 204.8,
+            "p95": 205.4
+          },
+          "text_bytes": {
+            "p50": 2820373.0,
+            "p90": 2856927.0,
+            "p95": 2861683.5
+          },
+          "read_s": {
+            "p50": 0.009312,
+            "p90": 0.013467,
+            "p95": 0.016275
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 5054464,
+        "free_page_bytes": 0,
+        "point_table_and_index_page_bytes": 1101824,
+        "point_bytes": 671241,
+        "points": 250,
+        "summary_bytes": 54741,
+        "online_predictions": 250,
+        "paired_bytes": 1355394
+      },
+      "storage_after": {
+        "database_page_bytes": 6242304,
+        "free_page_bytes": 479232,
+        "point_table_and_index_page_bytes": 1130496,
+        "point_bytes": 685685,
+        "points": 257,
+        "summary_bytes": 54871,
+        "online_predictions": 257,
+        "paired_bytes": 1373166
+      },
+      "mean_point_payload_bytes": 2684.964,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "process_lifetime_peak_rss_bytes": 70680576
+    },
+    {
+      "group": "A",
+      "points": 500,
+      "window": 50,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "f341891a82818e616fd7d87564172352b934e0620295da608438b010807247c5",
+      "initialization_ms": 123.264,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 111.354334,
+          "p90": 117.044068,
+          "p95": 120.522095
+        },
+        "native_closeout": {
+          "p50": 268.442059,
+          "p90": 333.65459,
+          "p95": 342.471463
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.532,
+          "p90": 5.8486,
+          "p95": 5.9653
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 129.133986,
+          "p90": 170.996888,
+          "p95": 190.499795
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.39,
+          "p90": 0.4494,
+          "p95": 0.4512
+        },
+        "material_assembly": {
+          "p50": 30.393,
+          "p90": 32.8982,
+          "p95": 33.1466
+        },
+        "request_budget": {
+          "p50": 16.347,
+          "p90": 17.315,
+          "p95": 17.5775
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 540197.0,
+            "p90": 540197.0,
+            "p95": 540197.0
+          },
+          "read_s": {
+            "p50": 0.01077,
+            "p90": 0.011032,
+            "p95": 0.011091
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 916.0,
+            "p90": 1108.0,
+            "p95": 1132.0
+          },
+          "rows": {
+            "p50": 3107.0,
+            "p90": 3414.2,
+            "p95": 3452.6
+          },
+          "text_bytes": {
+            "p50": 2472740.0,
+            "p90": 3410266.0,
+            "p95": 3527678.5
+          },
+          "read_s": {
+            "p50": 0.027592,
+            "p90": 0.03382,
+            "p95": 0.034639
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1296225.0,
+            "p90": 1332297.4,
+            "p95": 1336964.2
+          },
+          "read_s": {
+            "p50": 0.007164,
+            "p90": 0.00747,
+            "p95": 0.007595
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 4440064,
+        "free_page_bytes": 3375104,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 273525
+      },
+      "storage_after": {
+        "database_page_bytes": 4440064,
+        "free_page_bytes": 2703360,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 283250
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 54595584
+    },
+    {
+      "group": "B",
+      "points": 500,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "f341891a82818e616fd7d87564172352b934e0620295da608438b010807247c5",
+      "initialization_ms": 496.089,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 556.241112,
+          "p90": 565.923019,
+          "p95": 569.954111
+        },
+        "native_closeout": {
+          "p50": 720.781682,
+          "p90": 787.997955,
+          "p95": 790.030454
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 23.724,
+          "p90": 37.4206,
+          "p95": 37.4653
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 280.199975,
+          "p90": 322.137656,
+          "p95": 347.730744
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.407,
+          "p90": 0.4922,
+          "p95": 0.5306
+        },
+        "material_assembly": {
+          "p50": 31.186,
+          "p90": 35.3394,
+          "p95": 36.4182
+        },
+        "request_budget": {
+          "p50": 16.213,
+          "p90": 16.6334,
+          "p95": 16.7342
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2506.0,
+            "p90": 2506.0,
+            "p95": 2506.0
+          },
+          "rows": {
+            "p50": 1750.0,
+            "p90": 1750.0,
+            "p95": 1750.0
+          },
+          "text_bytes": {
+            "p50": 2700961.0,
+            "p90": 2700961.0,
+            "p95": 2700961.0
+          },
+          "read_s": {
+            "p50": 0.054123,
+            "p90": 0.06046,
+            "p95": 0.063569
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 2916.0,
+            "p90": 3108.0,
+            "p95": 3132.0
+          },
+          "rows": {
+            "p50": 5107.0,
+            "p90": 5414.2,
+            "p95": 5452.6
+          },
+          "text_bytes": {
+            "p50": 4654946.0,
+            "p90": 5593196.4,
+            "p95": 5710651.2
+          },
+          "read_s": {
+            "p50": 0.073074,
+            "p90": 0.078931,
+            "p95": 0.079063
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 2800854.0,
+            "p90": 2837328.8,
+            "p95": 2841946.4
+          },
+          "read_s": {
+            "p50": 0.008141,
+            "p90": 0.008425,
+            "p95": 0.008552
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 4440064,
+        "free_page_bytes": 483328,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 250,
+        "paired_bytes": 1357380
+      },
+      "storage_after": {
+        "database_page_bytes": 5124096,
+        "free_page_bytes": 487424,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 257,
+        "paired_bytes": 1374655
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 68669440
+    },
+    {
+      "group": "C",
+      "points": 500,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "f341891a82818e616fd7d87564172352b934e0620295da608438b010807247c5",
+      "initialization_ms": 1138.887,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 568.263724,
+          "p90": 583.864463,
+          "p95": 587.571377
+        },
+        "native_closeout": {
+          "p50": 797.583502,
+          "p90": 877.344955,
+          "p95": 884.271194
+        },
+        "point_update_pass": {
+          "p50": 20.535,
+          "p90": 26.3706,
+          "p95": 30.2418
+        },
+        "exact_aggregation": {
+          "p50": 48.287,
+          "p90": 54.9366,
+          "p95": 59.4003
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 67.937,
+          "p90": 84.6338,
+          "p95": 85.0514
+        },
+        "plan_preprocessing": {
+          "p50": 276.452905,
+          "p90": 322.228658,
+          "p95": 348.983044
+        },
+        "summary_read": {
+          "p50": 2.467,
+          "p90": 2.6692,
+          "p95": 2.8126
+        },
+        "condition_match": {
+          "p50": 0.414,
+          "p90": 0.4652,
+          "p95": 0.4661
+        },
+        "material_assembly": {
+          "p50": 31.959,
+          "p90": 34.1322,
+          "p95": 35.0211
+        },
+        "request_budget": {
+          "p50": 16.899,
+          "p90": 17.493,
+          "p95": 17.502
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2758.0,
+            "p90": 2758.0,
+            "p95": 2758.0
+          },
+          "rows": {
+            "p50": 2001.0,
+            "p90": 2001.0,
+            "p95": 2001.0
+          },
+          "text_bytes": {
+            "p50": 3475186.0,
+            "p90": 3475186.0,
+            "p95": 3475186.0
+          },
+          "read_s": {
+            "p50": 0.048849,
+            "p90": 0.054127,
+            "p95": 0.057417
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 3169.0,
+            "p90": 3361.0,
+            "p95": 3385.0
+          },
+          "rows": {
+            "p50": 5862.0,
+            "p90": 6171.6,
+            "p95": 6210.3
+          },
+          "text_bytes": {
+            "p50": 6777527.0,
+            "p90": 7720164.8,
+            "p95": 7838084.9
+          },
+          "read_s": {
+            "p50": 0.073389,
+            "p90": 0.084398,
+            "p95": 0.087651
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 292.0,
+            "p90": 296.8,
+            "p95": 297.4
+          },
+          "rows": {
+            "p50": 200.0,
+            "p90": 204.8,
+            "p95": 205.4
+          },
+          "text_bytes": {
+            "p50": 2824762.0,
+            "p90": 2861336.6,
+            "p95": 2865893.3
+          },
+          "read_s": {
+            "p50": 0.008226,
+            "p90": 0.008528,
+            "p95": 0.008603
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 6152192,
+        "free_page_bytes": 0,
+        "point_table_and_index_page_bytes": 2170880,
+        "point_bytes": 1342935,
+        "points": 500,
+        "summary_bytes": 55073,
+        "online_predictions": 250,
+        "paired_bytes": 1357378
+      },
+      "storage_after": {
+        "database_page_bytes": 7340032,
+        "free_page_bytes": 483328,
+        "point_table_and_index_page_bytes": 2199552,
+        "point_bytes": 1357382,
+        "points": 507,
+        "summary_bytes": 55195,
+        "online_predictions": 257,
+        "paired_bytes": 1374896
+      },
+      "mean_point_payload_bytes": 2685.87,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "process_lifetime_peak_rss_bytes": 88604672
+    },
+    {
+      "group": "A",
+      "points": 1000,
+      "window": 50,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "da90a45f7f649f8734dc64dbefd2daf7b905c05474cba65e6d429d87217600d6",
+      "initialization_ms": 102.737,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 112.438263,
+          "p90": 121.978538,
+          "p95": 124.333187
+        },
+        "native_closeout": {
+          "p50": 406.19967,
+          "p90": 494.290861,
+          "p95": 504.199759
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.671,
+          "p90": 5.9736,
+          "p95": 5.9793
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 128.008943,
+          "p90": 173.139481,
+          "p95": 196.27147
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.386,
+          "p90": 0.4168,
+          "p95": 0.4339
+        },
+        "material_assembly": {
+          "p50": 30.239,
+          "p90": 33.2526,
+          "p95": 34.5303
+        },
+        "request_budget": {
+          "p50": 16.078,
+          "p90": 17.319,
+          "p95": 17.7135
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 540197.0,
+            "p90": 540197.0,
+            "p95": 540197.0
+          },
+          "read_s": {
+            "p50": 0.01184,
+            "p90": 0.012356,
+            "p95": 0.012363
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 4741.0,
+            "p90": 4942.6,
+            "p95": 4967.8
+          },
+          "rows": {
+            "p50": 8173.0,
+            "p90": 8489.8,
+            "p95": 8529.4
+          },
+          "text_bytes": {
+            "p50": 2645767.0,
+            "p90": 3584526.0,
+            "p95": 3702040.5
+          },
+          "read_s": {
+            "p50": 0.104367,
+            "p90": 0.113042,
+            "p95": 0.113982
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1296182.0,
+            "p90": 1332412.4,
+            "p95": 1337037.2
+          },
+          "read_s": {
+            "p50": 0.006979,
+            "p90": 0.008108,
+            "p95": 0.008433
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 8638464,
+        "free_page_bytes": 7524352,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 273575
+      },
+      "storage_after": {
+        "database_page_bytes": 8638464,
+        "free_page_bytes": 6852608,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 283297
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 65114112
+    },
+    {
+      "group": "B",
+      "points": 1000,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "da90a45f7f649f8734dc64dbefd2daf7b905c05474cba65e6d429d87217600d6",
+      "initialization_ms": 502.9,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 563.445229,
+          "p90": 567.028768,
+          "p95": 567.84003
+        },
+        "native_closeout": {
+          "p50": 830.647925,
+          "p90": 929.545869,
+          "p95": 936.575341
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 24.658,
+          "p90": 32.982,
+          "p95": 39.0195
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 284.658397,
+          "p90": 330.862675,
+          "p95": 355.496013
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.406,
+          "p90": 0.4494,
+          "p95": 0.4527
+        },
+        "material_assembly": {
+          "p50": 30.636,
+          "p90": 34.9228,
+          "p95": 35.2009
+        },
+        "request_budget": {
+          "p50": 15.923,
+          "p90": 17.355,
+          "p95": 17.412
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2506.0,
+            "p90": 2506.0,
+            "p95": 2506.0
+          },
+          "rows": {
+            "p50": 1750.0,
+            "p90": 1750.0,
+            "p95": 1750.0
+          },
+          "text_bytes": {
+            "p50": 2700961.0,
+            "p90": 2700961.0,
+            "p95": 2700961.0
+          },
+          "read_s": {
+            "p50": 0.054625,
+            "p90": 0.055426,
+            "p95": 0.055585
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 5941.0,
+            "p90": 6142.6,
+            "p95": 6167.8
+          },
+          "rows": {
+            "p50": 10373.0,
+            "p90": 10689.8,
+            "p95": 10729.4
+          },
+          "text_bytes": {
+            "p50": 4834875.0,
+            "p90": 5774248.0,
+            "p95": 5891822.5
+          },
+          "read_s": {
+            "p50": 0.146069,
+            "p90": 0.163142,
+            "p95": 0.164916
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 2800921.0,
+            "p90": 2837222.2,
+            "p95": 2841760.6
+          },
+          "read_s": {
+            "p50": 0.008077,
+            "p90": 0.008549,
+            "p95": 0.008779
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 8638464,
+        "free_page_bytes": 4632576,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 250,
+        "paired_bytes": 1357380
+      },
+      "storage_after": {
+        "database_page_bytes": 8638464,
+        "free_page_bytes": 3952640,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 257,
+        "paired_bytes": 1374905
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 78229504
+    },
+    {
+      "group": "C",
+      "points": 1000,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "da90a45f7f649f8734dc64dbefd2daf7b905c05474cba65e6d429d87217600d6",
+      "initialization_ms": 1745.902,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 569.903245,
+          "p90": 579.841223,
+          "p95": 582.367658
+        },
+        "native_closeout": {
+          "p50": 1013.506996,
+          "p90": 1083.10019,
+          "p95": 1095.924838
+        },
+        "point_update_pass": {
+          "p50": 20.126,
+          "p90": 21.0058,
+          "p95": 21.1834
+        },
+        "exact_aggregation": {
+          "p50": 93.987,
+          "p90": 107.1896,
+          "p95": 116.2313
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 156.476,
+          "p90": 163.6846,
+          "p95": 168.5353
+        },
+        "plan_preprocessing": {
+          "p50": 281.493525,
+          "p90": 323.147379,
+          "p95": 337.674664
+        },
+        "summary_read": {
+          "p50": 2.48,
+          "p90": 2.7866,
+          "p95": 2.8193
+        },
+        "condition_match": {
+          "p50": 0.416,
+          "p90": 0.4434,
+          "p95": 0.4512
+        },
+        "material_assembly": {
+          "p50": 29.342,
+          "p90": 34.4852,
+          "p95": 34.5476
+        },
+        "request_budget": {
+          "p50": 15.709,
+          "p90": 17.624,
+          "p95": 17.7635
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2758.0,
+            "p90": 2758.0,
+            "p95": 2758.0
+          },
+          "rows": {
+            "p50": 2001.0,
+            "p90": 2001.0,
+            "p95": 2001.0
+          },
+          "text_bytes": {
+            "p50": 3474924.0,
+            "p90": 3474924.0,
+            "p95": 3474924.0
+          },
+          "read_s": {
+            "p50": 0.047721,
+            "p90": 0.056314,
+            "p95": 0.060576
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 6194.0,
+            "p90": 6395.6,
+            "p95": 6420.8
+          },
+          "rows": {
+            "p50": 11628.0,
+            "p90": 11947.2,
+            "p95": 11987.1
+          },
+          "text_bytes": {
+            "p50": 8298214.0,
+            "p90": 9241855.0,
+            "p95": 9359936.5
+          },
+          "read_s": {
+            "p50": 0.141024,
+            "p90": 0.159092,
+            "p95": 0.162322
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 292.0,
+            "p90": 296.8,
+            "p95": 297.4
+          },
+          "rows": {
+            "p50": 200.0,
+            "p90": 204.8,
+            "p95": 205.4
+          },
+          "text_bytes": {
+            "p50": 2825165.0,
+            "p90": 2861551.8,
+            "p95": 2866161.9
+          },
+          "read_s": {
+            "p50": 0.008144,
+            "p90": 0.008538,
+            "p95": 0.00862
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 8658944,
+        "free_page_bytes": 307200,
+        "point_table_and_index_page_bytes": 4321280,
+        "point_bytes": 2684410,
+        "points": 1000,
+        "summary_bytes": 55179,
+        "online_predictions": 250,
+        "paired_bytes": 1357380
+      },
+      "storage_after": {
+        "database_page_bytes": 9543680,
+        "free_page_bytes": 479232,
+        "point_table_and_index_page_bytes": 4354048,
+        "point_bytes": 2698862,
+        "points": 1007,
+        "summary_bytes": 55300,
+        "online_predictions": 257,
+        "paired_bytes": 1374904
+      },
+      "mean_point_payload_bytes": 2684.41,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "process_lifetime_peak_rss_bytes": 126205952
+    },
+    {
+      "group": "A",
+      "points": 5000,
+      "window": 50,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "11557a9924b9ba8c1bb1036d0f8e05c443e1839d99ac7a6a36aab421b27b4add",
+      "initialization_ms": 108.166,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 116.070561,
+          "p90": 117.317769,
+          "p95": 117.680565
+        },
+        "native_closeout": {
+          "p50": 1108.851918,
+          "p90": 1173.843321,
+          "p95": 1178.270402
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.566,
+          "p90": 6.0428,
+          "p95": 6.0659
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 126.924218,
+          "p90": 165.897329,
+          "p95": 189.497721
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.393,
+          "p90": 0.4162,
+          "p95": 0.4291
+        },
+        "material_assembly": {
+          "p50": 29.157,
+          "p90": 32.6332,
+          "p95": 33.0991
+        },
+        "request_budget": {
+          "p50": 16.268,
+          "p90": 17.0114,
+          "p95": 17.1437
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 541197.0,
+            "p90": 541197.0,
+            "p95": 541197.0
+          },
+          "read_s": {
+            "p50": 0.015933,
+            "p90": 0.016312,
+            "p95": 0.016443
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 20741.0,
+            "p90": 20942.6,
+            "p95": 20967.8
+          },
+          "rows": {
+            "p50": 36173.0,
+            "p90": 36489.8,
+            "p95": 36529.4
+          },
+          "text_bytes": {
+            "p50": 3658185.0,
+            "p90": 4598666.8,
+            "p95": 4716331.9
+          },
+          "read_s": {
+            "p50": 0.490114,
+            "p90": 0.497234,
+            "p95": 0.497762
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1298674.0,
+            "p90": 1334982.6,
+            "p95": 1339534.8
+          },
+          "read_s": {
+            "p50": 0.007176,
+            "p90": 0.007313,
+            "p95": 0.00733
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 42188800,
+        "free_page_bytes": 40693760,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 274424
+      },
+      "storage_after": {
+        "database_page_bytes": 42188800,
+        "free_page_bytes": 40026112,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 284025
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 172298240
+    },
+    {
+      "group": "B",
+      "points": 5000,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "11557a9924b9ba8c1bb1036d0f8e05c443e1839d99ac7a6a36aab421b27b4add",
+      "initialization_ms": 490.772,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 557.420249,
+          "p90": 657.631964,
+          "p95": 671.711655
+        },
+        "native_closeout": {
+          "p50": 1624.543881,
+          "p90": 1689.671314,
+          "p95": 1697.167294
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 24.006,
+          "p90": 24.2864,
+          "p95": 24.3317
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 273.911295,
+          "p90": 388.790367,
+          "p95": 417.429654
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.402,
+          "p90": 0.4042,
+          "p95": 0.4051
+        },
+        "material_assembly": {
+          "p50": 29.081,
+          "p90": 33.2538,
+          "p95": 33.9729
+        },
+        "request_budget": {
+          "p50": 15.598,
+          "p90": 16.808,
+          "p95": 17.1425
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2506.0,
+            "p90": 2506.0,
+            "p95": 2506.0
+          },
+          "rows": {
+            "p50": 1750.0,
+            "p90": 1750.0,
+            "p95": 1750.0
+          },
+          "text_bytes": {
+            "p50": 2705961.0,
+            "p90": 2705961.0,
+            "p95": 2705961.0
+          },
+          "read_s": {
+            "p50": 0.066644,
+            "p90": 0.153148,
+            "p95": 0.154423
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 21941.0,
+            "p90": 22142.6,
+            "p95": 22167.8
+          },
+          "rows": {
+            "p50": 38373.0,
+            "p90": 38689.8,
+            "p95": 38729.4
+          },
+          "text_bytes": {
+            "p50": 5852607.0,
+            "p90": 6793437.0,
+            "p95": 6911142.0
+          },
+          "read_s": {
+            "p50": 0.468551,
+            "p90": 0.522414,
+            "p95": 0.538476
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 2809874.0,
+            "p90": 2846387.0,
+            "p95": 2850941.0
+          },
+          "read_s": {
+            "p50": 0.008032,
+            "p90": 0.008572,
+            "p95": 0.008592
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 42188800,
+        "free_page_bytes": 37801984,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 250,
+        "paired_bytes": 1361628
+      },
+      "storage_after": {
+        "database_page_bytes": 42188800,
+        "free_page_bytes": 37122048,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 257,
+        "paired_bytes": 1379272
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 172298240
+    },
+    {
+      "group": "C",
+      "points": 5000,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "11557a9924b9ba8c1bb1036d0f8e05c443e1839d99ac7a6a36aab421b27b4add",
+      "initialization_ms": 6845.843,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 571.719677,
+          "p90": 639.768891,
+          "p95": 641.033545
+        },
+        "native_closeout": {
+          "p50": 2399.822268,
+          "p90": 2466.015017,
+          "p95": 2499.419286
+        },
+        "point_update_pass": {
+          "p50": 20.422,
+          "p90": 20.986,
+          "p95": 21.166
+        },
+        "exact_aggregation": {
+          "p50": 525.968,
+          "p90": 648.6082,
+          "p95": 651.9316
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 832.023,
+          "p90": 867.0932,
+          "p95": 877.1021
+        },
+        "plan_preprocessing": {
+          "p50": 335.307898,
+          "p90": 357.156401,
+          "p95": 357.342114
+        },
+        "summary_read": {
+          "p50": 2.461,
+          "p90": 2.605,
+          "p95": 2.6515
+        },
+        "condition_match": {
+          "p50": 0.421,
+          "p90": 0.4322,
+          "p95": 0.4376
+        },
+        "material_assembly": {
+          "p50": 30.342,
+          "p90": 34.043,
+          "p95": 34.457
+        },
+        "request_budget": {
+          "p50": 16.115,
+          "p90": 17.5154,
+          "p95": 17.6027
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2758.0,
+            "p90": 2758.0,
+            "p95": 2758.0
+          },
+          "rows": {
+            "p50": 2001.0,
+            "p90": 2001.0,
+            "p95": 2001.0
+          },
+          "text_bytes": {
+            "p50": 3482505.0,
+            "p90": 3482505.0,
+            "p95": 3482505.0
+          },
+          "read_s": {
+            "p50": 0.049977,
+            "p90": 0.083929,
+            "p95": 0.10894
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 22194.0,
+            "p90": 22395.6,
+            "p95": 22420.8
+          },
+          "rows": {
+            "p50": 43628.0,
+            "p90": 43947.2,
+            "p95": 43987.1
+          },
+          "text_bytes": {
+            "p50": 20088788.0,
+            "p90": 21033563.2,
+            "p95": 21151849.6
+          },
+          "read_s": {
+            "p50": 0.502082,
+            "p90": 0.579882,
+            "p95": 0.582561
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 292.0,
+            "p90": 296.8,
+            "p95": 297.4
+          },
+          "rows": {
+            "p50": 200.0,
+            "p90": 204.8,
+            "p95": 205.4
+          },
+          "text_bytes": {
+            "p50": 2835812.0,
+            "p90": 2871729.6,
+            "p95": 2876355.3
+          },
+          "read_s": {
+            "p50": 0.008221,
+            "p90": 0.008487,
+            "p95": 0.00852
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 42209280,
+        "free_page_bytes": 16240640,
+        "point_table_and_index_page_bytes": 21557248,
+        "point_bytes": 13453490,
+        "points": 5000,
+        "summary_bytes": 55700,
+        "online_predictions": 250,
+        "paired_bytes": 1361879
+      },
+      "storage_after": {
+        "database_page_bytes": 42209280,
+        "free_page_bytes": 15532032,
+        "point_table_and_index_page_bytes": 21590016,
+        "point_bytes": 13467939,
+        "points": 5007,
+        "summary_bytes": 55824,
+        "online_predictions": 257,
+        "paired_bytes": 1379028
+      },
+      "mean_point_payload_bytes": 2690.698,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "process_lifetime_peak_rss_bytes": 471535616
+    },
+    {
+      "group": "A",
+      "points": 10000,
+      "window": 50,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "bb78406bf9a9eacef3e1bd9dcfb0267a7907d9e750b6dfd7048bb3d5fa740144",
+      "initialization_ms": 114.656,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 121.211874,
+          "p90": 124.252948,
+          "p95": 125.500898
+        },
+        "native_closeout": {
+          "p50": 2014.73215,
+          "p90": 2148.244023,
+          "p95": 2160.122798
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 5.749,
+          "p90": 5.818,
+          "p95": 5.8255
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 129.587064,
+          "p90": 169.088833,
+          "p95": 192.379154
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.404,
+          "p90": 0.4432,
+          "p95": 0.4441
+        },
+        "material_assembly": {
+          "p50": 31.229,
+          "p90": 32.703,
+          "p95": 33.12
+        },
+        "request_budget": {
+          "p50": 16.463,
+          "p90": 17.3468,
+          "p95": 17.4899
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 506.0,
+            "p90": 506.0,
+            "p95": 506.0
+          },
+          "rows": {
+            "p50": 350.0,
+            "p90": 350.0,
+            "p95": 350.0
+          },
+          "text_bytes": {
+            "p50": 541197.0,
+            "p90": 541197.0,
+            "p95": 541197.0
+          },
+          "read_s": {
+            "p50": 0.021507,
+            "p90": 0.022096,
+            "p95": 0.022166
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 40741.0,
+            "p90": 40942.6,
+            "p95": 40967.8
+          },
+          "rows": {
+            "p50": 71173.0,
+            "p90": 71489.8,
+            "p95": 71529.4
+          },
+          "text_bytes": {
+            "p50": 4918188.0,
+            "p90": 5858541.6,
+            "p95": 5976133.8
+          },
+          "read_s": {
+            "p50": 0.824877,
+            "p90": 0.995159,
+            "p95": 0.995663
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 1298786.0,
+            "p90": 1334851.8,
+            "p95": 1339337.4
+          },
+          "read_s": {
+            "p50": 0.007387,
+            "p90": 0.007872,
+            "p95": 0.007976
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 84148224,
+        "free_page_bytes": 82178048,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 50,
+        "paired_bytes": 274476
+      },
+      "storage_after": {
+        "database_page_bytes": 84148224,
+        "free_page_bytes": 81514496,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 57,
+        "paired_bytes": 284012
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 310792192
+    },
+    {
+      "group": "B",
+      "points": 10000,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "bb78406bf9a9eacef3e1bd9dcfb0267a7907d9e750b6dfd7048bb3d5fa740144",
+      "initialization_ms": 498.695,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 564.748881,
+          "p90": 647.955586,
+          "p95": 696.424199
+        },
+        "native_closeout": {
+          "p50": 2478.807757,
+          "p90": 2630.887735,
+          "p95": 2647.667384
+        },
+        "point_update_pass": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "exact_aggregation": {
+          "p50": 24.77,
+          "p90": 25.9084,
+          "p95": 26.1877
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "plan_preprocessing": {
+          "p50": 296.045492,
+          "p90": 449.727693,
+          "p95": 455.989106
+        },
+        "summary_read": {
+          "p50": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "condition_match": {
+          "p50": 0.404,
+          "p90": 0.444,
+          "p95": 0.4455
+        },
+        "material_assembly": {
+          "p50": 29.244,
+          "p90": 35.104,
+          "p95": 35.398
+        },
+        "request_budget": {
+          "p50": 15.823,
+          "p90": 17.6384,
+          "p95": 17.8307
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2506.0,
+            "p90": 2506.0,
+            "p95": 2506.0
+          },
+          "rows": {
+            "p50": 1750.0,
+            "p90": 1750.0,
+            "p95": 1750.0
+          },
+          "text_bytes": {
+            "p50": 2705961.0,
+            "p90": 2705961.0,
+            "p95": 2705961.0
+          },
+          "read_s": {
+            "p50": 0.077354,
+            "p90": 0.078913,
+            "p95": 0.079374
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 41941.0,
+            "p90": 42142.6,
+            "p95": 42167.8
+          },
+          "rows": {
+            "p50": 73373.0,
+            "p90": 73689.8,
+            "p95": 73729.4
+          },
+          "text_bytes": {
+            "p50": 7113023.0,
+            "p90": 8053690.2,
+            "p95": 8171405.1
+          },
+          "read_s": {
+            "p50": 1.051313,
+            "p90": 1.092755,
+            "p95": 1.095685
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 291.0,
+            "p90": 295.8,
+            "p95": 296.4
+          },
+          "rows": {
+            "p50": 199.0,
+            "p90": 203.8,
+            "p95": 204.4
+          },
+          "text_bytes": {
+            "p50": 2810019.0,
+            "p90": 2846221.0,
+            "p95": 2850793.0
+          },
+          "read_s": {
+            "p50": 0.008422,
+            "p90": 0.00867,
+            "p95": 0.008707
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 84148224,
+        "free_page_bytes": 79286272,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 250,
+        "paired_bytes": 1361880
+      },
+      "storage_after": {
+        "database_page_bytes": 84148224,
+        "free_page_bytes": 78610432,
+        "point_table_and_index_page_bytes": 0,
+        "point_bytes": 0,
+        "points": 0,
+        "summary_bytes": 0,
+        "online_predictions": 257,
+        "paired_bytes": 1379258
+      },
+      "mean_point_payload_bytes": null,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "process_lifetime_peak_rss_bytes": 310956032
+    },
+    {
+      "group": "C",
+      "points": 10000,
+      "window": 250,
+      "fixture_sha256": "369e3fac01a11fc8fa2dbe181f47dcb6e3025b1fee341c5407874fcf06efa759",
+      "expanded_history_sha256": "bb78406bf9a9eacef3e1bd9dcfb0267a7907d9e750b6dfd7048bb3d5fa740144",
+      "initialization_ms": 13454.442,
+      "timings_ms": {
+        "unchanged_publication": {
+          "p50": 551.207138,
+          "p90": 561.343078,
+          "p95": 566.242134
+        },
+        "native_closeout": {
+          "p50": 4152.825071,
+          "p90": 4255.072108,
+          "p95": 4277.332424
+        },
+        "point_update_pass": {
+          "p50": 20.262,
+          "p90": 20.5718,
+          "p95": 20.6759
+        },
+        "exact_aggregation": {
+          "p50": 1083.728,
+          "p90": 1332.0028,
+          "p95": 1336.7569
+        },
+        "distribution_publication_including_aggregation": {
+          "p50": 1716.349,
+          "p90": 1750.2604,
+          "p95": 1756.9957
+        },
+        "plan_preprocessing": {
+          "p50": 275.091288,
+          "p90": 493.890038,
+          "p95": 516.536669
+        },
+        "summary_read": {
+          "p50": 2.511,
+          "p90": 2.6614,
+          "p95": 2.7352
+        },
+        "condition_match": {
+          "p50": 0.444,
+          "p90": 0.477,
+          "p95": 0.4785
+        },
+        "material_assembly": {
+          "p50": 30.683,
+          "p90": 35.159,
+          "p95": 36.1145
+        },
+        "request_budget": {
+          "p50": 16.709,
+          "p90": 17.9364,
+          "p95": 18.2502
+        }
+      },
+      "sql": {
+        "publication": {
+          "select_calls": {
+            "p50": 2758.0,
+            "p90": 2758.0,
+            "p95": 2758.0
+          },
+          "rows": {
+            "p50": 2001.0,
+            "p90": 2001.0,
+            "p95": 2001.0
+          },
+          "text_bytes": {
+            "p50": 3482707.0,
+            "p90": 3482707.0,
+            "p95": 3482707.0
+          },
+          "read_s": {
+            "p50": 0.047756,
+            "p90": 0.048265,
+            "p95": 0.048322
+          }
+        },
+        "closeout": {
+          "select_calls": {
+            "p50": 42194.0,
+            "p90": 42395.6,
+            "p95": 42420.8
+          },
+          "rows": {
+            "p50": 83628.0,
+            "p90": 83947.2,
+            "p95": 83987.1
+          },
+          "text_bytes": {
+            "p50": 34807403.0,
+            "p90": 35752470.2,
+            "p95": 35870648.6
+          },
+          "read_s": {
+            "p50": 0.948327,
+            "p90": 1.04786,
+            "p95": 1.094086
+          }
+        },
+        "plan_next": {
+          "select_calls": {
+            "p50": 292.0,
+            "p90": 296.8,
+            "p95": 297.4
+          },
+          "rows": {
+            "p50": 200.0,
+            "p90": 204.8,
+            "p95": 205.4
+          },
+          "text_bytes": {
+            "p50": 2835640.0,
+            "p90": 2871832.6,
+            "p95": 2876269.3
+          },
+          "read_s": {
+            "p50": 0.008199,
+            "p90": 0.008416,
+            "p95": 0.008473
+          }
+        }
+      },
+      "storage_before": {
+        "database_page_bytes": 84168704,
+        "free_page_bytes": 36179968,
+        "point_table_and_index_page_bytes": 43102208,
+        "point_bytes": 26912430,
+        "points": 10000,
+        "summary_bytes": 55812,
+        "online_predictions": 250,
+        "paired_bytes": 1361880
+      },
+      "storage_after": {
+        "database_page_bytes": 84168704,
+        "free_page_bytes": 35471360,
+        "point_table_and_index_page_bytes": 43134976,
+        "point_bytes": 26926880,
+        "points": 10007,
+        "summary_bytes": 55934,
+        "online_predictions": 257,
+        "paired_bytes": 1379280
+      },
+      "mean_point_payload_bytes": 2691.243,
+      "long_term_executions": 0,
+      "point_changes_per_close": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "process_lifetime_peak_rss_bytes": 905084928
+    }
+  ],
+  "material": {
+    "A": {
+      "samples_sha256": "fbd2a834d2df8b40fadbd10d2840aabc1707c33401df4b26aa0f830d09672b6d",
+      "n_samples": 36,
+      "subsets": {
+        "all": {
+          "n_samples": 36,
+          "sendable": 35,
+          "full_request_tokens": {
+            "p50": 102176.0,
+            "p90": 104459.0,
+            "p95": 104880.0
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 4.0,
+            "p90": 47.0,
+            "p95": 77.0
+          },
+          "assembly_ms": {
+            "p50": 140.353336,
+            "p90": 183.469996,
+            "p95": 187.445799
+          },
+          "budget_ms": {
+            "p50": 93.549463,
+            "p90": 297.130974,
+            "p95": 469.25948
+          },
+          "selected": {
+            "g_candidate_evidence": 710,
+            "cost_evidence": 710,
+            "implementation_r_evidence": 710,
+            "prediction_execution_pairs": 852,
+            "hplus_feedback": 35,
+            "strategic_knowledge": 105,
+            "conditional_history": 108
+          },
+          "delivered": {
+            "g_candidate_evidence": 560,
+            "cost_evidence": 550,
+            "implementation_r_evidence": 558,
+            "prediction_execution_pairs": 657,
+            "hplus_feedback": 34,
+            "strategic_knowledge": 92,
+            "conditional_history": 67
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1600.0,
+            "p90": 3402.0,
+            "p95": 3403.25
+          },
+          "max_conditional_marginal_tokens": 3404
+        },
+        "ample": {
+          "n_samples": 12,
+          "sendable": 12,
+          "full_request_tokens": {
+            "p50": 59891.0,
+            "p90": 72963.3,
+            "p95": 73034.05
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 0.0,
+            "p90": 0.0,
+            "p95": 0.0
+          },
+          "assembly_ms": {
+            "p50": 132.609026,
+            "p90": 186.448714,
+            "p95": 188.192689
+          },
+          "budget_ms": {
+            "p50": 26.57438,
+            "p90": 33.444798,
+            "p95": 34.792911
+          },
+          "selected": {
+            "g_candidate_evidence": 230,
+            "cost_evidence": 230,
+            "implementation_r_evidence": 230,
+            "prediction_execution_pairs": 276,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 33,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 230,
+            "cost_evidence": 230,
+            "implementation_r_evidence": 230,
+            "prediction_execution_pairs": 276,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 33,
+            "conditional_history": 36
+          },
+          "conditional_marginal_tokens": {
+            "p50": 3398.0,
+            "p90": 3403.9,
+            "p95": 3404.0
+          },
+          "max_conditional_marginal_tokens": 3404
+        },
+        "pressure": {
+          "n_samples": 12,
+          "sendable": 12,
+          "full_request_tokens": {
+            "p50": 104106.5,
+            "p90": 104842.8,
+            "p95": 104892.8
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 4.0,
+            "p90": 25.0,
+            "p95": 25.45
+          },
+          "assembly_ms": {
+            "p50": 137.422562,
+            "p90": 172.592101,
+            "p95": 177.072241
+          },
+          "budget_ms": {
+            "p50": 96.908476,
+            "p90": 231.696177,
+            "p95": 274.503487
+          },
+          "selected": {
+            "g_candidate_evidence": 240,
+            "cost_evidence": 240,
+            "implementation_r_evidence": 240,
+            "prediction_execution_pairs": 288,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 36,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 224,
+            "cost_evidence": 216,
+            "implementation_r_evidence": 218,
+            "prediction_execution_pairs": 256,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 33,
+            "conditional_history": 20
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1599.0,
+            "p90": 3400.3,
+            "p95": 3401.9
+          },
+          "max_conditional_marginal_tokens": 3403
+        },
+        "extreme": {
+          "n_samples": 12,
+          "sendable": 11,
+          "full_request_tokens": {
+            "p50": 102897.0,
+            "p90": 103396.8,
+            "p95": 194157.9
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 47.0,
+            "p90": 77.0,
+            "p95": 77.0
+          },
+          "assembly_ms": {
+            "p50": 142.872904,
+            "p90": 177.09054,
+            "p95": 209.413247
+          },
+          "budget_ms": {
+            "p50": 262.515191,
+            "p90": 472.838649,
+            "p95": 473.991079
+          },
+          "selected": {
+            "g_candidate_evidence": 240,
+            "cost_evidence": 240,
+            "implementation_r_evidence": 240,
+            "prediction_execution_pairs": 288,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 36,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 106,
+            "cost_evidence": 104,
+            "implementation_r_evidence": 110,
+            "prediction_execution_pairs": 125,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 26,
+            "conditional_history": 11
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1598.0,
+            "p90": 1600.0,
+            "p95": 2410.45
+          },
+          "max_conditional_marginal_tokens": 3401
+        }
+      }
+    },
+    "B": {
+      "samples_sha256": "fbd2a834d2df8b40fadbd10d2840aabc1707c33401df4b26aa0f830d09672b6d",
+      "n_samples": 36,
+      "subsets": {
+        "all": {
+          "n_samples": 36,
+          "sendable": 35,
+          "full_request_tokens": {
+            "p50": 102194.0,
+            "p90": 104476.0,
+            "p95": 104897.0
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 4.0,
+            "p90": 47.0,
+            "p95": 77.0
+          },
+          "assembly_ms": {
+            "p50": 284.784284,
+            "p90": 329.630326,
+            "p95": 336.310444
+          },
+          "budget_ms": {
+            "p50": 95.445446,
+            "p90": 329.560702,
+            "p95": 478.229449
+          },
+          "selected": {
+            "g_candidate_evidence": 710,
+            "cost_evidence": 710,
+            "implementation_r_evidence": 710,
+            "prediction_execution_pairs": 852,
+            "hplus_feedback": 35,
+            "strategic_knowledge": 105,
+            "conditional_history": 108
+          },
+          "delivered": {
+            "g_candidate_evidence": 560,
+            "cost_evidence": 550,
+            "implementation_r_evidence": 558,
+            "prediction_execution_pairs": 657,
+            "hplus_feedback": 34,
+            "strategic_knowledge": 92,
+            "conditional_history": 67
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1610.0,
+            "p90": 3416.5,
+            "p95": 3417.25
+          },
+          "max_conditional_marginal_tokens": 3418
+        },
+        "ample": {
+          "n_samples": 12,
+          "sendable": 12,
+          "full_request_tokens": {
+            "p50": 59951.5,
+            "p90": 73055.5,
+            "p95": 73101.2
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 0.0,
+            "p90": 0.0,
+            "p95": 0.0
+          },
+          "assembly_ms": {
+            "p50": 290.548545,
+            "p90": 326.381184,
+            "p95": 330.664861
+          },
+          "budget_ms": {
+            "p50": 27.442499,
+            "p90": 35.588879,
+            "p95": 36.892091
+          },
+          "selected": {
+            "g_candidate_evidence": 230,
+            "cost_evidence": 230,
+            "implementation_r_evidence": 230,
+            "prediction_execution_pairs": 276,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 33,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 230,
+            "cost_evidence": 230,
+            "implementation_r_evidence": 230,
+            "prediction_execution_pairs": 276,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 33,
+            "conditional_history": 36
+          },
+          "conditional_marginal_tokens": {
+            "p50": 3415.0,
+            "p90": 3417.0,
+            "p95": 3417.45
+          },
+          "max_conditional_marginal_tokens": 3418
+        },
+        "pressure": {
+          "n_samples": 12,
+          "sendable": 12,
+          "full_request_tokens": {
+            "p50": 104124.0,
+            "p90": 104859.8,
+            "p95": 104909.8
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 4.0,
+            "p90": 25.0,
+            "p95": 25.45
+          },
+          "assembly_ms": {
+            "p50": 282.924516,
+            "p90": 305.245835,
+            "p95": 310.91289
+          },
+          "budget_ms": {
+            "p50": 101.603927,
+            "p90": 267.407445,
+            "p95": 308.944985
+          },
+          "selected": {
+            "g_candidate_evidence": 240,
+            "cost_evidence": 240,
+            "implementation_r_evidence": 240,
+            "prediction_execution_pairs": 288,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 36,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 224,
+            "cost_evidence": 216,
+            "implementation_r_evidence": 218,
+            "prediction_execution_pairs": 256,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 33,
+            "conditional_history": 20
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1609.0,
+            "p90": 3415.8,
+            "p95": 3416.9
+          },
+          "max_conditional_marginal_tokens": 3418
+        },
+        "extreme": {
+          "n_samples": 12,
+          "sendable": 11,
+          "full_request_tokens": {
+            "p50": 102914.0,
+            "p90": 103414.8,
+            "p95": 194177.7
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 47.0,
+            "p90": 77.0,
+            "p95": 77.0
+          },
+          "assembly_ms": {
+            "p50": 303.725142,
+            "p90": 338.866604,
+            "p95": 370.238614
+          },
+          "budget_ms": {
+            "p50": 267.946875,
+            "p90": 478.624965,
+            "p95": 506.991673
+          },
+          "selected": {
+            "g_candidate_evidence": 240,
+            "cost_evidence": 240,
+            "implementation_r_evidence": 240,
+            "prediction_execution_pairs": 288,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 36,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 106,
+            "cost_evidence": 104,
+            "implementation_r_evidence": 110,
+            "prediction_execution_pairs": 125,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 26,
+            "conditional_history": 11
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1608.0,
+            "p90": 1610.0,
+            "p95": 2422.7
+          },
+          "max_conditional_marginal_tokens": 3416
+        }
+      }
+    },
+    "C": {
+      "samples_sha256": "fbd2a834d2df8b40fadbd10d2840aabc1707c33401df4b26aa0f830d09672b6d",
+      "n_samples": 36,
+      "subsets": {
+        "all": {
+          "n_samples": 36,
+          "sendable": 35,
+          "full_request_tokens": {
+            "p50": 102545.5,
+            "p90": 104529.5,
+            "p95": 104722.75
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 4.0,
+            "p90": 47.0,
+            "p95": 77.0
+          },
+          "assembly_ms": {
+            "p50": 289.551051,
+            "p90": 336.390129,
+            "p95": 340.827021
+          },
+          "budget_ms": {
+            "p50": 202.117423,
+            "p90": 1121.59224,
+            "p95": 1924.113075
+          },
+          "selected": {
+            "g_candidate_evidence": 710,
+            "cost_evidence": 710,
+            "implementation_r_evidence": 710,
+            "prediction_execution_pairs": 852,
+            "hplus_feedback": 35,
+            "strategic_knowledge": 105,
+            "conditional_history": 108
+          },
+          "delivered": {
+            "g_candidate_evidence": 555,
+            "cost_evidence": 550,
+            "implementation_r_evidence": 558,
+            "prediction_execution_pairs": 657,
+            "hplus_feedback": 34,
+            "strategic_knowledge": 92,
+            "conditional_history": 67
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1921.0,
+            "p90": 3747.0,
+            "p95": 3748.0
+          },
+          "max_conditional_marginal_tokens": 3748
+        },
+        "ample": {
+          "n_samples": 12,
+          "sendable": 12,
+          "full_request_tokens": {
+            "p50": 60318.5,
+            "p90": 73421.0,
+            "p95": 73466.2
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 0.0,
+            "p90": 0.0,
+            "p95": 0.0
+          },
+          "assembly_ms": {
+            "p50": 299.539991,
+            "p90": 319.729466,
+            "p95": 327.07237
+          },
+          "budget_ms": {
+            "p50": 26.944553,
+            "p90": 35.378067,
+            "p95": 35.587497
+          },
+          "selected": {
+            "g_candidate_evidence": 230,
+            "cost_evidence": 230,
+            "implementation_r_evidence": 230,
+            "prediction_execution_pairs": 276,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 33,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 230,
+            "cost_evidence": 230,
+            "implementation_r_evidence": 230,
+            "prediction_execution_pairs": 276,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 33,
+            "conditional_history": 36
+          },
+          "conditional_marginal_tokens": {
+            "p50": 3743.0,
+            "p90": 3748.0,
+            "p95": 3748.0
+          },
+          "max_conditional_marginal_tokens": 3748
+        },
+        "pressure": {
+          "n_samples": 12,
+          "sendable": 12,
+          "full_request_tokens": {
+            "p50": 104050.0,
+            "p90": 104625.8,
+            "p95": 104794.55
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 4.0,
+            "p90": 26.9,
+            "p95": 27.0
+          },
+          "assembly_ms": {
+            "p50": 289.188748,
+            "p90": 334.8059,
+            "p95": 337.367299
+          },
+          "budget_ms": {
+            "p50": 206.530339,
+            "p90": 773.378517,
+            "p95": 866.714635
+          },
+          "selected": {
+            "g_candidate_evidence": 240,
+            "cost_evidence": 240,
+            "implementation_r_evidence": 240,
+            "prediction_execution_pairs": 288,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 36,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 219,
+            "cost_evidence": 216,
+            "implementation_r_evidence": 218,
+            "prediction_execution_pairs": 256,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 33,
+            "conditional_history": 20
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1921.0,
+            "p90": 3745.4,
+            "p95": 3746.9
+          },
+          "max_conditional_marginal_tokens": 3748
+        },
+        "extreme": {
+          "n_samples": 12,
+          "sendable": 11,
+          "full_request_tokens": {
+            "p50": 103265.0,
+            "p90": 103764.0,
+            "p95": 194535.7
+          },
+          "tokens_basis": "labeled_conservative_estimate; not observed server usage",
+          "trims": {
+            "p50": 47.0,
+            "p90": 77.0,
+            "p95": 77.0
+          },
+          "assembly_ms": {
+            "p50": 270.72397,
+            "p90": 344.262773,
+            "p95": 360.930598
+          },
+          "budget_ms": {
+            "p50": 1063.845878,
+            "p90": 1934.990019,
+            "p95": 1951.828426
+          },
+          "selected": {
+            "g_candidate_evidence": 240,
+            "cost_evidence": 240,
+            "implementation_r_evidence": 240,
+            "prediction_execution_pairs": 288,
+            "hplus_feedback": 12,
+            "strategic_knowledge": 36,
+            "conditional_history": 36
+          },
+          "delivered": {
+            "g_candidate_evidence": 106,
+            "cost_evidence": 104,
+            "implementation_r_evidence": 110,
+            "prediction_execution_pairs": 125,
+            "hplus_feedback": 11,
+            "strategic_knowledge": 26,
+            "conditional_history": 11
+          },
+          "conditional_marginal_tokens": {
+            "p50": 1920.0,
+            "p90": 1920.9,
+            "p95": 2742.25
+          },
+          "max_conditional_marginal_tokens": 3746
+        }
+      }
+    }
+  },
+  "real_build77": {
+    "scope": "Build77 online snapshot, no calibration archives in the supplied tar; not Build81 acceptance",
+    "source_tar_sha256": "f3fe0aef68a63e4e7c11fb3fcb17ff27b6dfe26e1b2a590555791e10caf24c0d",
+    "unmodified_source_db_sha256": "44eb7621bf545ce416dd78a04a5b8d2fe5b1e4ec055e1294181d24b1985e7f4e",
+    "source_tar_unchanged": true,
+    "source_db_unchanged": true,
+    "index_files_unchanged": true,
+    "hplus_jobs_and_mode_unchanged": true,
+    "freeze_precondition": "explicit frozen mode rejected because the snapshot has pending required induction receipts; formal copy kept its existing mode without completing or bypassing receipts",
+    "preview_s": 10.34892007097369,
+    "backfill_s": 23.602184237039182,
+    "repeat_changed_points": 0,
+    "counts_before": {
+      "executions": 113,
+      "strategic_entries": 20,
+      "contract_predictions": 247,
+      "episode_closeouts": 66
+    },
+    "counts_after": {
+      "executions": 113,
+      "strategic_entries": 20,
+      "contract_predictions": 247,
+      "episode_closeouts": 66
+    },
+    "initialized_database_bytes": 40640512,
+    "backfill": {
+      "version": "wm-distribution-state/1",
+      "dry_run": false,
+      "as_of": 1796970128.2827237,
+      "source_counts": {
+        "conflicting_archive_identities": 0,
+        "online_evaluations": 82,
+        "online_predictions": 247,
+        "unique_evaluations": 82,
+        "unique_predictions": 247,
+        "historical_episodes": 66
+      },
+      "n_extracted_points": 77,
+      "n_eligible_points": 77,
+      "n_current_policy_points": 77,
+      "n_execution_policy_incompatible": 0,
+      "n_contract_incompatible": 0,
+      "n_withdrawn": 0,
+      "metric_counts": {
+        "G": 62,
+        "matched:G": 62,
+        "C.remaining_latency_s": 77,
+        "matched:C.remaining_latency_s": 77,
+        "C.tool_calls": 77,
+        "matched:C.tool_calls": 77,
+        "C.retries": 65,
+        "matched:C.retries": 65,
+        "R.implementation_failure": 62,
+        "matched:R.implementation_failure": 62,
+        "R.timeout": 63,
+        "matched:R.timeout": 63,
+        "R.environment_failure": 67,
+        "matched:R.environment_failure": 67,
+        "C.output_tokens": 61,
+        "matched:C.output_tokens": 61
+      },
+      "missing": {
+        "registry_evaluation_payload_missing": 0
+      },
+      "rejected": {
+        "no_real_candidate_binding": 2,
+        "pending_or_unproven_settlement_chronology": 3,
+        "ambiguous_candidate_revision": 0
+      },
+      "partially_recovered": {},
+      "condition_coverage": {
+        "family": {
+          "nlp4lp": 14,
+          "industryor": 22,
+          "nl4opt": 23,
+          "mamo_complexLP": 18
+        },
+        "problem_class": {
+          "milp": 51,
+          "pure_lp": 12,
+          "scheduling": 6,
+          "network": 4,
+          "(unknown)": 4
+        },
+        "solver": {
+          "highs": 54,
+          "ortools": 18,
+          "copt": 4,
+          "ortools.glop": 1
+        }
+      },
+      "proposed_point_payload_bytes": 234256,
+      "recent_recovery": {
+        "configured_window": 250,
+        "n_closed_episodes": 66,
+        "evaluation_payloads_to_restore": 0,
+        "prediction_payloads_to_restore": 0,
+        "missing_evaluations": 0,
+        "missing_or_time_unproven_predictions": 0,
+        "published_window_episodes": 66,
+        "published_evaluations": 82
+      },
+      "changed_points": 77,
+      "elapsed_s": 23.562511964002624
+    },
+    "final_status": {
+      "version": "wm-distribution-state/1",
+      "state": "published",
+      "point_revision": 1,
+      "summary_revision": 1,
+      "n_points": 77,
+      "n_active_points": 77,
+      "point_payload_bytes": 236027,
+      "n_published_points": 77,
+      "coverage": {
+        "archive_errors": 0,
+        "backfill_required": false,
+        "initialization_as_of": 1796970151.847581,
+        "missing_records": 0,
+        "partially_recovered": 0,
+        "qualification_rejections": 5,
+        "source_episodes": 66,
+        "state": "partial"
+      },
+      "pending_episodes": [],
+      "published_at": 1796970151.8973608,
+      "last_update": null,
+      "calibration_window": {
+        "framework_default": 250,
+        "environment": "250",
+        "effective": 250,
+        "published": 250,
+        "n_published_episodes": 66,
+        "detail_coverage": {
+          "loaded_distinct_episodes": 66,
+          "loaded_evaluations": 82,
+          "missing_evaluation_payloads": 0,
+          "recovery": "orx conditional-history --backfill",
+          "registry_evaluation_ids": 82
+        }
+      }
+    }
+  }
+}
