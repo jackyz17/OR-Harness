@@ -64,7 +64,7 @@ PROTECTED_REQUEST_KEYS = (
 
 SIGNAL_BLOCKS = ("g_candidate_evidence", "cost_evidence", "implementation_r_evidence")
 _MATCH_FIELDS = {"similarity", "relevance", "grade", "relevance_weight",
-                 "unknown_conditions", "differences"}
+                 "unknown_conditions", "differences", "execution_policy_compatible", "policy_reference"}
 
 
 def _joint_contexts(request):
@@ -128,7 +128,7 @@ def deduplicate_joint_material(request):
         _prune_joint_material(request)
         return  # request-only interning is idempotent, never resets live refs
     groups = {}
-    before = _size(request)
+    before = _size(strip_request_diagnostics(request))
     for _, context in _material_contexts(request):
         for signal in SIGNAL_BLOCKS:
             block = context.get(signal)
@@ -165,7 +165,7 @@ def deduplicate_joint_material(request):
     _share_pair_fields(request, table)
     request.setdefault("request_diagnostics", {})["joint_material"] = {
         "candidate_count": len(request.get("candidates") or []) or 1, "shared_fact_bodies": len(table),
-        "before_dedup_chars": before, "after_dedup_chars": _size(request),
+        "before_dedup_chars": before, "after_dedup_chars": _size(strip_request_diagnostics(request)),
         "selected": _joint_delivery(request) if request.get("candidates") else {},
         "reference_scope": "this request only; signal and complete fact content define equality"}
 
@@ -1460,6 +1460,45 @@ def _delivery_report(request, before, stages, *, provider=None, sendable=True):
     return result
 
 
+def _cost_delivery(request, material, sendable):
+    """Audit candidate-specific C applicability after reference and budget handling."""
+    from itertools import combinations
+    from or_harness.adapters.solver import canonical_solver_interface
+
+    selection = (request.get("request_diagnostics") or {}).get("cost_history") or {}
+    table = request.get("shared_history") or {}
+    views = dict(_material_contexts(request))
+    report, ids = {}, {}
+    for cid, audit in selection.items():
+        source = cid if "cost_evidence" in views[cid] else "shared"
+        block = views[source].get("cost_evidence") or {}
+        rows = [_read_fact(row, table) for row in block.get("cases") or []] if sendable else []
+        delivered = {row.get("evaluation_id") or row.get("execution_id") for row in rows}
+        ids[cid] = delivered - {None}
+        solver = canonical_solver_interface((block.get("current_conditions") or {}).get("solver"))
+        stats = material.get(source + ":cost_evidence") or {}
+        report[cid] = {
+            **{key: value for key, value in audit.items() if key not in ("selected_ids", "display_omitted")},
+            "strict_included": sum(row.get("grade") == "strict" for row in rows),
+            "broader_included": sum(row.get("grade") == "broader_reference" for row in rows),
+            "same_interface_included": sum((row.get("work", {}).get("interfaces") or []) == [solver] for row in rows),
+            "material_omission": {
+                "state": stats.get("state"),
+                "display_limit": audit["display_omitted"],
+                "budget_trimmed": [eid for eid in audit["selected_ids"] if eid not in delivered] if sendable else [],
+                "withheld_when_unsendable": audit["selected_ids"] if not sendable else [],
+                "trim_reasons": stats.get("trim_reasons") or [],
+                "missing": block.get("missing") or [],
+            },
+        }
+    overlap = []
+    for a, b in combinations(ids, 2):
+        both, either = ids[a] & ids[b], ids[a] | ids[b]
+        overlap.append({"candidates": [a, b], "shared_cases": len(both), "unique_cases": len(either),
+                        "jaccard": round(len(both) / len(either), 6) if either else None})
+    return {"candidates": report, "candidate_case_overlap": overlap}
+
+
 def _protected_request(request):
     # Exclude material before copying; the former order deep-copied every
     # case only to discard it when measuring the protected core.
@@ -1584,6 +1623,8 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
                                       for row in request["candidates"]},
             retained_shared_fact_bodies=len(request.get("shared_history") or {}),
             gcr_soft_reference_chars=gcr_evidence_budget_chars(), attempt_changes=changes)
+    material = _delivery_report(request, selected, stages, provider=provider, sendable=not over)
+    cost_delivery = _cost_delivery(request, material, not over)
     return {
         **current, "token_basis": current["basis"],
         "context_fragment_chars": _size(request.get("prediction_context") or {}),
@@ -1591,7 +1632,8 @@ def _enforce_full_request_budget(request, system_prompt, *, provider=None,
         "within_bound": not over, "sendable": not over,
         "before": {"tokens": before["tokens"], "chars": before["chars"]},
         "core": core_sizes, "joint_material": joint_audit, "attempt_changes": changes,
-        "material_delivery": _delivery_report(request, selected, stages, provider=provider, sendable=not over),
+        "material_delivery": material,
+        **({"cost_history": cost_delivery} if cost_delivery["candidates"] else {}),
         "strategic_knowledge_floor": knowledge_floor,
         "intermediate_accounting": "bounded_prefix_batches_with_final_full_counter" if tokenized
             else "cached_character_estimate_with_final_complete_check",

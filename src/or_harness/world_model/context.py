@@ -2020,7 +2020,7 @@ class PredictionContext:
         return self.retrieval.evidence_classes()
 
     def provider_view(self, *, g_candidate=None, g_convention=None,
-                      apply_budgets: bool = True) -> Dict[str, Any]:
+                      apply_budgets: bool = True, cost_diagnostics=None) -> Dict[str, Any]:
         """The fragment of this context a provider is actually given.
 
         Kept as its own method so the test that asserts "the new joint
@@ -2178,7 +2178,7 @@ class PredictionContext:
                 scope=getattr(g_candidate, "scope", None),
                 task_id=self.task_id)
             view["cost_evidence"] = select_c_history_evidence(
-                history, context=self, candidate=g_candidate)
+                history, context=self, candidate=g_candidate, diagnostics=cost_diagnostics)
             view["implementation_r_evidence"] = select_r_history_evidence(
                 history, context=self, candidate=g_candidate)
             from or_harness.world_model.conditional_history import (

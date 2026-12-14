@@ -21,18 +21,30 @@ def configured_policy():
             "max_execution_retries": int(raw), "max_formal_executions": int(raw) + 1}
 
 
+def legacy_policy():
+    return {"version": LEGACY_CONTRACT, "max_formal_executions": 1,
+            "max_execution_retries": 0}
+
+
+def context_policy(context, history=None):
+    """Read frozen policy metadata, treating pre-policy inputs as legacy."""
+    constraints = getattr(context, "execution_constraints", None) or {}
+    if history is None:
+        history = getattr(context, "history_retrieval", None) or {}
+    policy = (constraints.get("candidate_execution_policy")
+              or (history.get("config") or {}).get("execution_policy"))
+    return copy.deepcopy(policy) if policy else legacy_policy()
+
+
 def prediction_policy(prediction):
     policy = (prediction.trace.model_info or {}).get("execution_policy") or {}
-    return copy.deepcopy(policy) if policy.get("version") == CONTRACT else {
-        "version": LEGACY_CONTRACT, "max_formal_executions": 1,
-        "max_execution_retries": 0}
+    return copy.deepcopy(policy) if policy.get("version") == CONTRACT else legacy_policy()
 
 
 def policy_key(value=None):
     if hasattr(value, "trace"):
         value = prediction_policy(value)
-    return json.dumps(value or {"version": LEGACY_CONTRACT, "max_formal_executions": 1,
-                               "max_execution_retries": 0}, sort_keys=True, separators=(",", ":"))
+    return json.dumps(value or legacy_policy(), sort_keys=True, separators=(",", ":"))
 
 
 def selected_attempts(harness, task_id):

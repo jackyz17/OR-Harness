@@ -16,6 +16,7 @@ from unittest.mock import patch
 from helpers import HarnessTestCase
 from test_build73_joint import content
 from or_harness.api import ORHarness
+from or_harness.world_model.conditions import digest
 from or_harness.world_model.contracts import CandidateRef, FAITHFUL_G_CONVENTION
 from or_harness.world_model.provider import HttpChatProvider, _take_final_answer
 from or_harness.world_model.joint_schema import (
@@ -27,7 +28,7 @@ from or_harness.world_model.strategy_prediction import (
     build_joint_strategy_outcome_request, system_prompt_for_request,
     parse_strategy_outcome_payload,
 )
-from or_harness.world_model.request_budget import measure_request
+from or_harness.world_model.request_budget import measure_request, strip_request_diagnostics
 from or_harness.world_model.execution_policy import selected_attempts
 
 try:
@@ -185,6 +186,55 @@ class TestSchemaConfiguration(SchemaCase):
 
 
 class TestSchemaRequests(SchemaCase):
+    def test_counterfactual_limits_reach_the_complete_single_and_joint_requests(self):
+        def supply_independent_signals(payload):
+            if "predictions" not in payload:
+                payload.update(content(FAITHFUL_G_CONVENTION))
+
+        self.provider.mutate = supply_independent_signals
+        for mode, response_format, count in (
+            ("independent", "json_object", 1),
+            ("joint", "json_object", 2),
+            ("joint", "json_schema", 3),
+        ):
+            with self.subTest(mode=mode, response_format=response_format), patch.dict(
+                os.environ, {"OR_HARNESS_WM_PREDICTION_MODE": mode}
+            ), patch.object(self.provider, "response_format_mode", response_format):
+                self.task["task_id"] = f"counterfactual-{mode}-{response_format}"
+                calls = len(self.provider.bodies)
+                result, predictions = self.plan(count)
+                self.assertEqual(result["model_calls_made"], 1)
+                self.assertEqual(len(self.provider.bodies), calls + 1)
+                self.assertEqual(len(predictions), count)
+                self.assertTrue(all(p.status == "valid" for p in predictions))
+
+                body = self.provider.bodies[-1]
+                system, user = body["messages"]
+                wire = json.loads(user["content"])
+                self.assertEqual(wire, strip_request_diagnostics(
+                    self.provider.prepare_request(self.provider.requests[-1])))
+                prompt = system["content"]
+                self.assertEqual(prompt, system_prompt_for_request(wire))
+                self.assertEqual(prompt.count("COUNTERFACTUAL REASONING"), 1)
+                self.assertLess(prompt.index("COUNTERFACTUAL REASONING"), prompt.index("OUTPUT RULES"))
+                for boundary in (
+                    "goal in reasoning and output is to forecast",
+                    "local derivations, sanity checks or search-space bounds",
+                    "Leave full optimization, systematic enumeration",
+                    "Stop solving-related analysis once it is unlikely to materially change G/C/R",
+                    "even if thinking budget remains",
+                    "Finalize with residual uncertainty expressed through the existing contract",
+                    "Output forecasts only. Exclude concrete solutions",
+                ):
+                    self.assertIn(boundary, prompt)
+                self.assertEqual("Analyze shared task structure and premises once" in prompt, mode == "joint")
+                self.assertEqual(body["response_format"]["type"], response_format)
+                self.assertEqual(body["thinking_token_budget"], 2048)
+                self.assertEqual(body["max_tokens"], 12288)
+                for prediction in predictions:
+                    self.assertEqual(prediction.trace.model_info["prompt_version"],
+                                     f"{wire['prediction_protocol']}:{digest(prompt)}")
+
     def test_dynamic_one_two_three_and_five_candidates_and_single_call_accounting(self):
         for n in (1, 2, 3, 5):
             with self.subTest(n=n):

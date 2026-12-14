@@ -695,6 +695,7 @@ class ORHarness:
             historical: Optional[bool] = None,
             persist: bool = True,
             wall_clock: Optional[Dict[str, Any]] = None,
+            execution_policy: Optional[Dict[str, Any]] = None,
             deadline: Optional[float] = None) -> PredictionContext:
         """Build the FROZEN prediction input context for one decision.
 
@@ -1044,7 +1045,8 @@ class ORHarness:
             constraints["host_wall_clock"] = wall_clock_condition(wall_clock)
         if not historical:
             from or_harness.world_model.execution_policy import configured_policy
-            constraints["candidate_execution_policy"] = configured_policy()
+            constraints["candidate_execution_policy"] = (
+                copy.deepcopy(execution_policy) if execution_policy is not None else configured_policy())
         version_block = capability_version(
             harness_config={
                 "alpha": self.alpha, "beta": self.beta,
@@ -1102,6 +1104,7 @@ class ORHarness:
                 # full calibration window; detailed pairs remain display-bounded.
                 paired_feedback=paired_feedback_block,
                 strategy_calibration=strategy_calibration,
+                execution_policy=constraints["candidate_execution_policy"],
                 query_vectors=query_vectors, deadline=deadline)
             check_deadline(deadline)
             # Detailed pair selection omits the internal observation projection.
@@ -3065,7 +3068,7 @@ class ORHarness:
         plan_context = self.build_prediction_context(
             task, episode_id, snapshot=root, historical=False,
             candidates=specs, top=limits.max_root_candidates, wall_clock=wall_clock,
-            deadline=preprocessing_deadline)
+            execution_policy=policy, deadline=preprocessing_deadline)
         from or_harness.deadline import check_context_deadline
         check_context_deadline(self.store, plan_context, preprocessing_deadline)
         predictions: List[Any] = []

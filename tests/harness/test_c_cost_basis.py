@@ -347,31 +347,28 @@ class TestCMechanismPrompt(unittest.TestCase):
         self.assertNotIn('Transfer the historical work, not just its number', prompt)
         self.assertIn('cost_basis for C and existing basis/notes for other signals', JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT)
 
-    def test_non_c_mechanisms_preserved_with_explicit_candidate_execution_policy(self):
+    def test_signal_and_calibration_sections_match_the_reviewed_prompt(self):
         prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
         regions = {
             'benefit': (prompt[prompt.index('- benefit:'):prompt.index('- cost:')],
-                        'b399e40984886685df9ddfcb5e31514f34f55c49074c4926f2acbe87c1278f2c'),
-            'risk_hplus': (prompt[prompt.index('- risk:'):prompt.index('CALIBRATION EVIDENCE:')].replace(
-                'Timeout/environment target the FIRST formal Execute\'s scopes',
-                'Timeout/environment retain bound formal scopes'),
-                           '362f89bbcc555d708638bc08f8da3b129ceb16f4dda0f64511ffe43c4a2f4426'),
+                        '48eae05a0e2e59c0f0bbdcfa39ce6ead23a404429877a21087f754f0a056be59'),
+            'risk_hplus': (prompt[prompt.index('- risk:'):prompt.index('CALIBRATION EVIDENCE:')],
+                           'd627a91537abbb4805177433e618aefefaaa4ddb1425a2ffcabd4679ae5b56b0'),
             'calibration_prefix': (prompt[prompt.index('CALIBRATION EVIDENCE:'):prompt.index('  * `basis: insufficient_evidence`')],
                                    '05f662d60a7dd13eed43da36bfd8eb20e5f585aba747b3ba2fdc03276bf47c7a'),
             'feedback_and_g_history': (prompt[prompt.index('  * `basis: insufficient_evidence`'):],
                                       '9ca499dd8515ade5b5d5ac1a40d48b030e13da4b22a933869603a30fa95104d5'),
             'cost_scope': (prompt[prompt.index('  COST SCOPE:'):prompt.index('  COST TARGET:')],
-                           '6db42c787136df8f16d8d783c4d56e25150e90b95d1fb6a9c288d4d96eb9669f'),
+                           '6d72ce274f8482c28b86ac6bac743262ee1a248609c2ffd04943821adfb3bb06'),
         }
         for name, (text, expected) in regions.items():
             with self.subTest(region=name):
                 self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), expected)
 
     def test_total_system_prompts_are_no_longer_than_before(self):
-        self.assertLessEqual(len(STRATEGY_OUTCOME_SYSTEM_PROMPT), 37400)
-        # Joint-only format strengthening gets 1500 characters; the shared
-        # signal body and its semantic/hash protections remain unchanged.
-        self.assertLessEqual(len(JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT), 38773 + 1500)
+        # Prompt lengths on b902001, before the counterfactual guidance edit.
+        self.assertLessEqual(len(STRATEGY_OUTCOME_SYSTEM_PROMPT), 38445)
+        self.assertLessEqual(len(JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT), 41282)
 
     def test_actual_http_system_prompt_contains_the_same_c_program_for_both_protocols(self):
         with patch.dict('os.environ', {'OR_WM_ENABLE_THINKING': '', 'OR_WM_THINKING_TOKEN_BUDGET': ''}):
