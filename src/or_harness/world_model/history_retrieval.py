@@ -585,19 +585,7 @@ def _pair_cost_carrier_id(pair: Dict[str, Any]) -> Optional[str]:
     return execution_ids[0] if execution_ids else None
 
 
-def _attach_evaluation_facts(pool: List[Dict[str, Any]],
-                             pairs: Sequence[Dict[str, Any]]) -> Dict[str, int]:
-    """Join recalled executions to their CLOSED-evaluation pair facts.
-
-    New-policy discoveries resolve any member to one Evaluation; selectors
-    deduplicate that window and retain each discovery's technical facts.
-    Archived G/R observations are attached only to the bound execution. The C
-    window reference is attached to ONE canonical carrier execution, so a
-    multi-execution window is never counted as several cost samples. A row
-    that is not the bound execution may still carry the cost fact (its
-    ``evaluation`` block names the bound execution), and the selectors use
-    that explicit attribution rather than array position.
-    """
+def _evaluation_pair_index(pairs):
     by_execution: Dict[str, Dict[str, Any]] = {}
 
     def _offer(execution_id: Optional[str], pair: Dict[str, Any]) -> None:
@@ -617,6 +605,24 @@ def _attach_evaluation_facts(pool: List[Dict[str, Any]],
         carrier = _pair_cost_carrier_id(pair)
         if carrier and carrier != _pair_bound_execution_id(pair):
             _offer(carrier, pair)
+    return by_execution
+
+
+def _attach_evaluation_facts(pool: List[Dict[str, Any]],
+                             pairs: Sequence[Dict[str, Any]], *, by_execution=None) -> Dict[str, int]:
+    """Join recalled executions to their CLOSED-evaluation pair facts.
+
+    New-policy discoveries resolve any member to one Evaluation; selectors
+    deduplicate that window and retain each discovery's technical facts.
+    Archived G/R observations are attached only to the bound execution. The C
+    window reference is attached to ONE canonical carrier execution, so a
+    multi-execution window is never counted as several cost samples. A row
+    that is not the bound execution may still carry the cost fact (its
+    ``evaluation`` block names the bound execution), and the selectors use
+    that explicit attribution rather than array position.
+    """
+    if by_execution is None:
+        by_execution = _evaluation_pair_index(pairs)
     attached = 0
     bound_rows = 0
     cost_rows = 0
@@ -1307,6 +1313,69 @@ def _passes_admission(view_scores: Dict[str, float],
     return False
 
 
+def _observed_interfaces(conditions):
+    from or_harness.adapters.solver import canonical_solver_interface
+
+    return {interface for row in conditions if isinstance(row, dict)
+            if (interface := canonical_solver_interface(row.get("solver"))) not in (None, "unknown")}
+
+
+def _cover_cost_interfaces(rows, pool, by_execution, candidates, config, active_policy):
+    """Preserve a usable witness for an admitted interface if the pool missed it."""
+    from or_harness.adapters.solver import canonical_solver_interface
+    from or_harness.world_model.execution_policy import policy_key
+
+    targets = dict.fromkeys(interface for candidate in candidates
+                            if (interface := canonical_solver_interface(getattr(candidate, "solver", None))))
+    if not targets:
+        return pool, None, {}
+    witnesses = {interface: {} for interface in targets}
+    eligible = {}
+    for row in rows:
+        pair = by_execution.get(str(row["execution_id"]))
+        if not pair or not pair.get("evaluation_id"):
+            continue
+        eid = str(pair["evaluation_id"])
+        if eid not in eligible:
+            conditions = (pair.get("cost_observed_fact") or {}).get("conditions") or {}
+            observed = conditions.get("actual_solving_conditions") or [
+                (pair.get("execution_conditions") or {}).get("comparison_key") or {}]
+            interfaces = _observed_interfaces(observed)
+            eligible[eid] = next(iter(interfaces)) if (
+                len(interfaces) == 1 and not interfaces.isdisjoint(targets)
+                and conditions.get("window_coverage") == "complete"
+                and policy_key(_published_execution_policy(pair)) == active_policy
+                and _cost_values_from_pair(pair)) else None
+        interface = eligible[eid]
+        if interface in witnesses:
+            witnesses[interface][str(row["execution_id"])] = eid
+    pool_ids = {str(row["execution_id"]) for row in pool}
+    preferred_ids = []
+    missing = False
+    for rows_by_interface in witnesses.values():
+        if not rows_by_interface:
+            continue
+        witness = next((ref for ref in rows_by_interface if ref in pool_ids), None)
+        missing |= witness is None
+        preferred_ids.append(witness or next(iter(rows_by_interface)))
+    diversify = None
+    if missing:
+        picked = set(preferred_ids)
+        row_by_id = {str(row["execution_id"]): row for row in rows}
+        pool, diversify = _diversify(
+            [*(row_by_id[ref] for ref in preferred_ids),
+             *(row for row in rows if str(row["execution_id"]) not in picked)],
+            pool_size=config["pool_size"], max_task_attempts=config["max_task_attempts"])
+        pool_ids = {str(row["execution_id"]) for row in pool}
+    audit = {}
+    for interface, rows_by_interface in witnesses.items():
+        admitted = set(rows_by_interface.values())
+        retained = {eid for ref, eid in rows_by_interface.items() if ref in pool_ids}
+        audit[interface] = {"admitted": len(admitted), "pool": len(retained),
+                            "omitted_by_pool": len(admitted - retained)}
+    return pool, diversify, audit
+
+
 @timed_function("history_retrieval")
 def build_history_retrieval(
         harness, *,
@@ -1493,6 +1562,7 @@ def build_history_retrieval(
     floors = config["similarity_thresholds"]
     rows: List[Dict[str, Any]] = []
     dropped: Dict[str, int] = {}
+    below_threshold = 0
 
     def _drop(reason: str) -> None:
         dropped[reason] = dropped.get(reason, 0) + 1
@@ -1501,6 +1571,7 @@ def build_history_retrieval(
         check_deadline(deadline)
         view_scores = entry["scores"]
         if not _passes_admission(view_scores, floors):
+            below_threshold += 1
             continue
         recalled = entry["recalled"] or _recalled_from_index(
             harness, execution_id)
@@ -1519,7 +1590,12 @@ def build_history_retrieval(
     pool, diversify = _diversify(
         rows, pool_size=config["pool_size"],
         max_task_attempts=config["max_task_attempts"])
-    attached = _attach_evaluation_facts(pool, pairs)
+    pair_index = _evaluation_pair_index(pairs)
+    pool, adjusted, block["cost_interface_recall"] = _cover_cost_interfaces(
+        rows, pool, pair_index, candidates, config, active_policy)
+    if adjusted is not None:
+        diversify = adjusted
+    attached = _attach_evaluation_facts(pool, pairs, by_execution=pair_index)
     # Similarity is candidate-relative: the same recalled execution may be a
     # method view match for one candidate and only a problem-text match for
     # another. The per-view scores are frozen in the row so a per-candidate
@@ -1529,7 +1605,8 @@ def build_history_retrieval(
         "index_items": int(status.get("count") or 0),
         "scanned": int(status.get("count") or 0),
         "above_threshold": above_threshold,
-        "below_threshold": len(merged) - above_threshold,
+        "below_threshold": below_threshold,
+        "without_view_hit": max(0, len(index_digests) - len(merged)),
         "pool_size": len(pool),
         "distinct_tasks": diversify["n_distinct_tasks"],
         "same_task_extra_attempts": diversify["same_task_extra_attempts"],
@@ -1681,6 +1758,8 @@ def _cost_grade(case: Dict[str, Any], current: Dict[str, Any],
     blocking_unknowns: List[str] = []
     differences: List[str] = []
     from or_harness.world_model.execution_policy import policy_key
+    if not case.get("execution_policy"):
+        unknowns.append("historical execution_policy unrecorded (legacy comparison)")
     if policy_key(case.get("execution_policy")) != policy_key(current.get("execution_policy")):
         differences.append("execution_policy")
     case_family, current_family = case.get("family"), current.get("family")
@@ -1699,17 +1778,16 @@ def _cost_grade(case: Dict[str, Any], current: Dict[str, Any],
     actuals = [actual for actual in
                (case.get("actual_solving_conditions") or [])
                if isinstance(actual, dict)]
-    requested_solver = requested.get("solver")
-    if requested_solver:
-        known_solvers = [actual.get("solver") for actual in actuals
-                         if actual.get("solver")]
-        if not known_solvers:
-            unknowns.append("historical solver interface unrecorded")
-            blocking_unknowns.append("solver interface unrecorded")
-        elif requested_solver not in known_solvers:
-            differences.append(
-                f"solver {requested_solver} vs "
-                + "/".join(sorted(set(known_solvers))))
+    from or_harness.adapters.solver import canonical_solver_interface
+
+    requested_solver = canonical_solver_interface(requested.get("solver"))
+    known_solvers = _observed_interfaces(actuals)
+    if not requested_solver or not known_solvers:
+        unknowns.append("historical solver interface unrecorded" if requested_solver
+                        else "candidate solver interface unrecorded")
+        blocking_unknowns.append("solver interface unrecorded")
+    elif known_solvers != {requested_solver}:
+        differences.append(f"solver {requested_solver} vs " + "/".join(sorted(known_solvers)))
     requested_config = requested.get("config") or {}
     if requested_config:
         if not actuals:
@@ -1802,7 +1880,7 @@ def _g_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
 
 
 
-def _unique_window_cases(ranked, execution_policy):
+def _unique_window_cases(ranked, execution_policy, *, all_evaluations=False):
     """Rank discovery receipts first, then spend one case slot per Evaluation."""
     seen, unique = set(), []
     from or_harness.world_model.execution_policy import policy_key
@@ -1810,7 +1888,7 @@ def _unique_window_cases(ranked, execution_policy):
     for key, case in ranked:
         policy = case.get("execution_policy")
         identity = case.get("evaluation_id")
-        if (policy or {}).get("version") == "wm-u-decision/2" and identity:
+        if identity and (all_evaluations or (policy or {}).get("version") == "wm-u-decision/2"):
             if identity in seen:
                 continue
             seen.add(identity)
@@ -1949,29 +2027,33 @@ def _provider_global_cost(global_cost: Dict[str, Any]) -> Dict[str, Any]:
 def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
             grade: str, reasons: Sequence[str],
             differences: Sequence[str],
-            current: Dict[str, Any]) -> Dict[str, Any]:
+            interfaces, relevance) -> Dict[str, Any]:
     evaluation = row.get("evaluation") or {}
     cost = evaluation.get("cost") or {}
     values = {dim: cost.get("values", {}).get(dim)
               for dim in PREDICTED_COST_DIMENSIONS}
     if cost.get("retry_observation_rule_version") != RETRIES_FUTURE_VERSION:
         values["retries"] = None
-    missing = [dim for dim, value in values.items() if value is None]
+    missing = [dim for dim, value in values.items() if _number(value) is None]
     predicted = {}
     for dim, entry in (evaluation.get("cost_predicted_actual") or {}).items():
         if dim == "retries" and cost.get("retry_observation_rule_version") != RETRIES_FUTURE_VERSION:
             continue
         if entry.get("predicted") is not None:
             predicted[dim] = entry["predicted"]
+    recorded_method = evaluation.get("method_actual")
+    receipt = row.get("method") or {}
+    method = (recorded_method if isinstance(recorded_method, dict) and recorded_method
+              else receipt.get("actual") or receipt.get("planned") or {})
     case: Dict[str, Any] = {
         "execution_id": row.get("execution_id"),
         "task_id": row.get("task_id"),
         "task_excerpt": _row_task_excerpt(row),
         "grade": grade,
+        "relevance": relevance,
         "similarity": {"overall": similarity.get("overall"),
                        "work": similarity.get("method")},
-        "cost": {dim: value for dim, value in values.items()
-                 if value is not None},
+        "cost": {dim: value for dim, value in values.items() if dim not in missing},
         "missing_dimensions": missing,
         "scope": cost.get("scope"),
         "window_coverage": cost.get("window_coverage"),
@@ -1983,13 +2065,13 @@ def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
         "covers_execution_ids": list(
             evaluation.get("covers_execution_ids") or []),
         "work": {
-            "name": ((row.get("method") or {}).get("actual") or {}).get("name")
-            or ((row.get("method") or {}).get("planned") or {}).get("name"),
-            "steps": (_case_steps((row.get("method") or {}).get("actual"))
-                      or _case_steps((row.get("method") or {}).get("planned"))),
+            "name": method.get("name"),
+            "steps": _case_steps(method),
             "reusable_artifacts": bool(cost.get("reusable_artifacts")),
         },
     }
+    if interfaces:
+        case["work"]["interfaces"] = sorted(interfaces)
     if evaluation.get("evaluation_id"):
         case["evaluation_id"] = evaluation["evaluation_id"]
     if predicted:
@@ -1997,14 +2079,14 @@ def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
     if grade == "strict":
         case["relevance_weight"] = 1.0
     else:
-        if reasons:
-            case["unknown_conditions"] = list(dict.fromkeys(reasons))[:6]
         if differences:
             case["differences"] = list(dict.fromkeys(differences))[:6]
         # A comparability deduction, not an exclusion: the more known
         # differences, the weaker the reference.
         case["relevance_weight"] = round(
             max(0.3, 0.9 - 0.1 * len(set(differences))), 2)
+    if reasons:
+        case["unknown_conditions"] = list(dict.fromkeys(reasons))[:6]
     case["source_refs"] = [str(row.get("execution_id"))] + (
         [str(evaluation["evaluation_id"])]
         if evaluation.get("evaluation_id") else [])
@@ -2023,7 +2105,7 @@ def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
 def select_c_history_evidence(
         history: Optional[Dict[str, Any]], *,
         context: Any, candidate: Any,
-        limit: Optional[int] = None) -> Dict[str, Any]:
+        limit: Optional[int] = None, diagnostics=None) -> Dict[str, Any]:
     """C local cases: comparable candidate-window costs over the shared pool.
 
     The ONE hard constraint is the measurement scope: an attempt-scope or
@@ -2032,16 +2114,20 @@ def select_c_history_evidence(
     ordinary context, and similarity + family/structure/solver consistency
     decide strict vs weak reference.
     """
+    from or_harness.adapters.solver import canonical_solver_interface
+    from or_harness.world_model.execution_policy import policy_key
+
     history = history or {}
     config = history.get("config") or history_config()
     cap = int(limit or config.get("max_local_cases") or DEFAULT_MAX_LOCAL_CASES)
     current = _current_cost_conditions(context, candidate, history=history)
     pool = history.get("pool") or []
-    ranked: List[Tuple[Tuple[int, int, int, float, str],
-                       Dict[str, Any]]] = []
-    counts = {"strict": 0, "broader_reference": 0, "unavailable": 0,
-              "without_observed_values": 0}
-    seen_evaluations: set = set()
+    solver = canonical_solver_interface(current["solver_conditions"].get("solver"))
+    current_policy = policy_key(current["execution_policy"])
+    method_floor = config.get("method_similarity_threshold") or 0.0
+    ranked = []
+    unavailable = set()
+    without_values = set()
     for row in pool:
         evaluation = row.get("evaluation") or {}
         cost = evaluation.get("cost") or {}
@@ -2054,14 +2140,10 @@ def select_c_history_evidence(
                 # already carried by ONE canonical execution; it must not be
                 # a second copy of the same sample.
                 continue
-        evaluation_id = evaluation.get("evaluation_id")
-        if evaluation_id is not None:
-            if str(evaluation_id) in seen_evaluations:
-                continue
-            seen_evaluations.add(str(evaluation_id))
+        identity = str(evaluation.get("evaluation_id") or row.get("execution_id"))
         cost = {**cost, "execution_policy": policy}
         if cost.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
-            counts["without_observed_values"] += 1
+            without_values.add(identity)
             continue
         values = {dim: value for dim, value in (cost.get("values") or {}).items()
                   if dim in PREDICTED_COST_DIMENSIONS
@@ -2069,7 +2151,7 @@ def select_c_history_evidence(
         if cost.get("retry_observation_rule_version") != RETRIES_FUTURE_VERSION:
             values.pop("retries", None)
         if not values:
-            counts["without_observed_values"] += 1
+            without_values.add(identity)
             continue
         similarity = _method_scores(row, history, candidate)
         strict = (cost.get("scope") == current.get("scope")
@@ -2077,22 +2159,40 @@ def select_c_history_evidence(
                   and cost.get("family") == current.get("family"))
         grade, reasons, differences = _cost_grade(
             cost, current, strict=strict)
-        counts[grade] += 1
         if grade == "unavailable":
+            unavailable.add(identity)
             continue
-        key = (1 if grade == "strict" else 0,
-               -len(set(differences)),
-               len(values),
-               float(similarity.get("overall") or 0.0),
-               str(row.get("execution_id")))
+        interfaces = _observed_interfaces(cost.get("actual_solving_conditions") or [])
+        same_interface = interfaces == {solver}
+        policy_compatible = policy_key(policy) == current_policy
+        method = similarity.get("method")
+        same_cell = row.get("structural_match") == "same_cell"
+        transferable = (method is not None and method >= method_floor) or (same_interface and same_cell)
+        relevance = ("direct_cost_reference" if grade == "strict" else
+                     "transferable_work" if transferable else "background")
+        key = (grade == "strict", same_interface and policy_compatible,
+               -len(set(differences)), method if method is not None else -1.0,
+               same_cell, bool(cost.get("reusable_artifacts")) == bool(current["reusable_artifacts"]),
+               similarity.get("problem") or 0.0, len(values),
+               similarity["overall"], str(row.get("execution_id")))
         ranked.append((key, _c_case(row, similarity=similarity, grade=grade,
-                                    reasons=reasons,
-                                    differences=differences,
-                                    current=current)))
+                                    reasons=reasons, differences=differences,
+                                    interfaces=interfaces, relevance=relevance)))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    ranked = _unique_window_cases(ranked, current["execution_policy"])
+    ranked = _unique_window_cases(ranked, current["execution_policy"], all_evaluations=True)
     cases = [case for _key, case in ranked[:cap]]
     counts = Counter(case["grade"] for _, case in ranked)
+    if diagnostics is not None:
+        diagnostics.update(
+            strict_available=counts["strict"],
+            same_interface_available=sum((case["work"].get("interfaces") or []) == [solver] for _, case in ranked),
+            execution_policy_mismatch=sum(bool(case.get("execution_policy")) and
+                case.get("execution_policy_compatible") is False for _, case in ranked),
+            historical_policy_unrecorded=sum(not case.get("execution_policy") for _, case in ranked),
+            same_interface_recall=(history.get("cost_interface_recall") or {}).get(solver),
+            selected_ids=[case.get("evaluation_id") or case.get("execution_id") for case in cases],
+            display_omitted=[case.get("evaluation_id") or case.get("execution_id") for _, case in ranked[cap:]],
+        )
     # Keep the grades visible after the cap: a weak reference must never
     # look like the strict population.
     coverage = {
@@ -2106,8 +2206,8 @@ def select_c_history_evidence(
             "n_cases_included": sum(1 for case in cases
                                     if case["grade"] == "broader_reference"),
         },
-        "unavailable": counts["unavailable"],
-        "n_without_observed_values": counts["without_observed_values"],
+        "unavailable": len(unavailable),
+        "n_without_observed_values": len(without_values),
         "n_cases_included": len(cases),
         "n_cases_omitted": max(0, len(ranked) - len(cases)),
         "unavailable_reason": (
@@ -2142,16 +2242,10 @@ def select_c_history_evidence(
                             else "insufficient_evidence"),
         "degraded": copy.deepcopy(history.get("degraded") or []),
         "missing": list(history.get("missing") or []),
-        "applicability": ("the ONLY hard exclusion is an incomparable "
-                          "measurement window. strict = same known family and "
-                          "no known structure/solver/config difference. A "
-                          "known difference (solver, config, structure, "
-                          "family) or an unknown condition keeps the case as "
-                          "broader_reference with `differences`/"
-                          "`unknown_conditions` and a lower "
-                          "`relevance_weight` — it is not discarded. No phase "
-                          "is used. Missing dimensions are unknown, never "
-                          "zero."),
+        "applicability": ("strict supports cost-scale estimates. For broader references, "
+                          "transferable_work supports partial work comparisons and background "
+                          "supplies context only. Check differences and unknown_conditions. "
+                          "Missing dimensions are unknown."),
         "note": ("Totals already include the work in each reference case. "
                  "Compare added/saved candidate steps; count each step once. "
                  "A broader_reference is NOT a strict calibrated prior. "
@@ -2178,6 +2272,7 @@ def refresh_c_history_coverage(block: Dict[str, Any]) -> Dict[str, Any]:
             0, int(entry.get("n_cases_available") or 0)
             - entry["n_cases_included"])
     coverage["n_cases_included"] = len(cases)
+    coverage["n_cases_omitted"] = sum(coverage[grade]["n_cases_omitted"] for grade in ("strict", "broader_reference"))
     block["evidence_status"] = (
         "strict_and_broader"
         if coverage["strict"]["n_cases_included"]
@@ -2522,6 +2617,7 @@ def local_cost_anchor_aux(block):
         for case in block.get("cases") or []:
             identity = case.get("evaluation_id")
             if (not identity or identity in seen or case.get("window_coverage") != "complete"
+                    or case.get("execution_policy_compatible") is False
                     or case.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION
                     or case.get("scope") != COST_CANDIDATE_SCOPE):
                 continue
@@ -2537,7 +2633,7 @@ def local_cost_anchor_aux(block):
             "mean": round(sum(values) / len(values), 6)} for dim, values in group.items() if values}
             for grade, group in groups.items()},
         "support": "descriptive selected history only; small or correlated samples have limited support",
-        "note": "Means use distinct displayed evaluation windows, with repairs already included; transfer work mechanisms, not the mean mechanically."}
+        "note": "Means use distinct displayed policy-compatible windows with repairs already included."}
 
 
 def historical_probability_interval(entry):

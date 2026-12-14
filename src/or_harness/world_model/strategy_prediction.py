@@ -857,8 +857,9 @@ def build_strategy_outcome_request(
         }
     from or_harness.world_model.context import PredictionContext
     from or_harness.world_model.g_signal import select_conditional_g, requested_solving_conditions
+    cost_diagnostics = {}
     view = (context.provider_view(g_candidate=candidate, g_convention=fixed_convention,
-                                  apply_budgets=finalize)
+                                  apply_budgets=finalize, cost_diagnostics=cost_diagnostics)
             if isinstance(context, PredictionContext) else context.provider_view())
     if not isinstance(context, PredictionContext):
         view["strategy_outcome_calibration"] = select_conditional_g(
@@ -953,6 +954,8 @@ def build_strategy_outcome_request(
             "material in cost_basis. R intervals describe uncertainty in the same "
             "historical counts, not extra independent evidence, a single-run range or a candidate "
             "guarantee. Use mechanism-supported adjustments without fixed probability shifts.")
+    if cost_diagnostics:
+        request["request_diagnostics"] = {"cost_history": {"shared": cost_diagnostics}}
     if finalize:
         _attach_attempt_changes(request, context, [view], harness)
     return (_finalize_request_size(request, STRATEGY_OUTCOME_SYSTEM_PROMPT,
@@ -1090,6 +1093,10 @@ def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
             "item_fields": ["candidate_id", "candidate_digest"] + singles[0]["output_contract"]["allowed_fields"],
             "identity": "echo each framework candidate_id and candidate_digest exactly once",
             "prediction_fields": singles[0]["output_contract"]}})
+    cost_diagnostics = {row["candidate_id"]: audit for row, single in zip(request["candidates"], singles)
+                        if (audit := (single.get("request_diagnostics", {}).get("cost_history") or {}).get("shared"))}
+    if cost_diagnostics:
+        request["request_diagnostics"] = {"cost_history": cost_diagnostics}
     _attach_attempt_changes(request, context, views, harness)
     from or_harness.world_model.request_budget import deduplicate_joint_material
     deduplicate_joint_material(request)
