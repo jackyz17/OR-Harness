@@ -611,7 +611,7 @@ def _attach_evaluation_facts(pool: List[Dict[str, Any]],
         if not isinstance(pair, dict):
             continue
         _offer(_pair_bound_execution_id(pair), pair)
-        if (pair.get("execution_policy") or {}).get("version") == "wm-u-decision/2":
+        if (_published_execution_policy(pair) or {}).get("version") == "wm-u-decision/2":
             for execution_id in pair.get("execution_ids") or []:
                 _offer(str(execution_id), pair)
         carrier = _pair_cost_carrier_id(pair)
@@ -650,6 +650,11 @@ def _pair_rank(pair: Dict[str, Any]) -> Tuple[int, int, int, str]:
             str(pair.get("evaluation_id") or ""))
 
 
+def _published_execution_policy(pair):
+    return (pair.get("execution_policy") or
+            ((pair.get("cost_observed_fact") or {}).get("conditions") or {}).get("execution_policy"))
+
+
 def _evaluation_fact(pair: Dict[str, Any]) -> Dict[str, Any]:
     """The compact, provider-safe facts of one closed evaluation pair."""
     fact: Dict[str, Any] = {
@@ -662,7 +667,10 @@ def _evaluation_fact(pair: Dict[str, Any]) -> Dict[str, Any]:
         "covers_execution_ids": [str(execution_id) for execution_id
                                  in (pair.get("execution_ids") or [])],
     }
-    for key in ("execution_policy", "first_execution_id", "terminal_execution_id",
+    policy = _published_execution_policy(pair)
+    if policy:
+        fact["execution_policy"] = copy.deepcopy(policy)
+    for key in ("first_execution_id", "terminal_execution_id",
                 "method_actual", "execution_status"):
         if key in pair:
             fact[key] = copy.deepcopy(pair[key])
@@ -703,7 +711,7 @@ def _evaluation_fact(pair: Dict[str, Any]) -> Dict[str, Any]:
                             "config": comparison.get("config") or {}}]
         fact["cost"] = {
             "observation_rule_version": cost.get("observation_rule_version"),
-            "execution_policy": copy.deepcopy(pair.get("execution_policy")),
+            "execution_policy": copy.deepcopy(policy),
             "window": copy.deepcopy(cost.get("window") or {}),
             "values": _cost_values_from_pair(pair),
             "retry_observation_rule_version": conditions.get("retry_observation_rule_version") or
@@ -1309,6 +1317,7 @@ def build_history_retrieval(
         paired_feedback: Optional[Dict[str, Any]] = None,
         strategy_calibration: Optional[Dict[str, Any]] = None,
         pool_size: Optional[int] = None,
+        execution_policy: Optional[Dict[str, Any]] = None,
         query_vectors: Optional[Dict[str, List[float]]] = None,
         deadline: Optional[float] = None) -> Dict[str, Any]:
     """Gather ONE frozen local+global history block for this decision.
@@ -1327,8 +1336,9 @@ def build_history_retrieval(
     pairs = _pairs_of(paired_feedback, cutoff=cutoff, model_identity=getattr(
         getattr(harness, "strategy_predictions", None), "model_identity_label", None))
     from or_harness.world_model.execution_policy import configured_policy, policy_key
-    config["execution_policy"] = configured_policy()
-    compatible_pairs = [p for p in pairs if policy_key(p.get("execution_policy")) == policy_key(config["execution_policy"])]
+    config["execution_policy"] = copy.deepcopy(execution_policy) if execution_policy is not None else configured_policy()
+    active_policy = policy_key(config["execution_policy"])
+    compatible_pairs = [p for p in pairs if policy_key(_published_execution_policy(p)) == active_policy]
     # One published long-term summary lookup. Missing initialization is
     # explicit; recent pairs never masquerade as cumulative distributions.
     from or_harness.world_model.observation_points import published_for_context
@@ -1600,12 +1610,13 @@ def _scope_name(context: Any) -> str:
     return "remaining_to_candidate_end"
 
 
-def _current_cost_conditions(context: Any, candidate: Any) -> Dict[str, Any]:
+def _current_cost_conditions(context: Any, candidate: Any, *, history=None) -> Dict[str, Any]:
     """The C conditions a candidate is compared under — NO phase.
 
     The optional model artifact is a normal context fact, kept as
     ``reusable_artifacts``; it is never converted into a phase label.
     """
+    from or_harness.world_model.execution_policy import context_policy
     from or_harness.world_model.g_signal import requested_solving_conditions
     profile = getattr(getattr(context, "joint", None), "profile", None) or {}
     solving = getattr(context, "solving_context", None) or {}
@@ -1626,6 +1637,7 @@ def _current_cost_conditions(context: Any, candidate: Any) -> Dict[str, Any]:
         conditions["solver"] = solver
     return {
         "scope": _scope_name(context),
+        "execution_policy": context_policy(context, history),
         "family": profile.get("family"),
         "structure": {key: value for key, value in profile.items()
                       if key in ("problem_class", "scale_features",
@@ -1790,11 +1802,11 @@ def _g_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
 
 
 
-def _unique_window_cases(ranked):
+def _unique_window_cases(ranked, execution_policy):
     """Rank discovery receipts first, then spend one case slot per Evaluation."""
     seen, unique = set(), []
-    from or_harness.world_model.execution_policy import configured_policy, policy_key
-    active = policy_key(configured_policy())
+    from or_harness.world_model.execution_policy import policy_key
+    active = policy_key(execution_policy)
     for key, case in ranked:
         policy = case.get("execution_policy")
         identity = case.get("evaluation_id")
@@ -1879,7 +1891,7 @@ def select_g_history_evidence(
         ranked.append((key, _g_case(row, similarity=similarity,
                                     relevance=relevance)))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    ranked = _unique_window_cases(ranked)
+    ranked = _unique_window_cases(ranked, config.get("execution_policy"))
     cases = [case for _key, case in ranked[:cap]]
     observed = sum(1 for case in cases
                    if (case.get("g") or {}).get("observed") in (0, 1))
@@ -1996,8 +2008,10 @@ def _c_case(row: Dict[str, Any], *, similarity: Dict[str, Any],
     case["source_refs"] = [str(row.get("execution_id"))] + (
         [str(evaluation["evaluation_id"])]
         if evaluation.get("evaluation_id") else [])
-    if (evaluation.get("execution_policy") or {}).get("version") == "wm-u-decision/2":
-        case["execution_policy"] = copy.deepcopy(evaluation["execution_policy"])
+    policy = evaluation.get("execution_policy") or cost.get("execution_policy")
+    if policy:
+        case["execution_policy"] = copy.deepcopy(policy)
+    if (policy or {}).get("version") == "wm-u-decision/2":
         case["discovered_via_execution_id"] = row.get("execution_id")
         case["execution_id"] = evaluation.get("cost_carrier_execution_id") or row.get("execution_id")
         case["covers_execution_ids"] = list(evaluation.get("covers_execution_ids") or [])
@@ -2021,7 +2035,7 @@ def select_c_history_evidence(
     history = history or {}
     config = history.get("config") or history_config()
     cap = int(limit or config.get("max_local_cases") or DEFAULT_MAX_LOCAL_CASES)
-    current = _current_cost_conditions(context, candidate)
+    current = _current_cost_conditions(context, candidate, history=history)
     pool = history.get("pool") or []
     ranked: List[Tuple[Tuple[int, int, int, float, str],
                        Dict[str, Any]]] = []
@@ -2030,7 +2044,9 @@ def select_c_history_evidence(
     seen_evaluations: set = set()
     for row in pool:
         evaluation = row.get("evaluation") or {}
-        multiple = (evaluation.get("execution_policy") or {}).get("version") == "wm-u-decision/2"
+        cost = evaluation.get("cost") or {}
+        policy = evaluation.get("execution_policy") or cost.get("execution_policy")
+        multiple = (policy or {}).get("version") == "wm-u-decision/2"
         if "cost_carrier_execution_id" in evaluation and not multiple:
             carrier = evaluation.get("cost_carrier_execution_id")
             if not carrier or str(carrier) != str(row.get("execution_id")):
@@ -2043,7 +2059,7 @@ def select_c_history_evidence(
             if str(evaluation_id) in seen_evaluations:
                 continue
             seen_evaluations.add(str(evaluation_id))
-        cost = evaluation.get("cost") or {}
+        cost = {**cost, "execution_policy": policy}
         if cost.get("observation_rule_version") != COST_SYSTEM_WINDOW_VERSION:
             counts["without_observed_values"] += 1
             continue
@@ -2074,7 +2090,7 @@ def select_c_history_evidence(
                                     differences=differences,
                                     current=current)))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    ranked = _unique_window_cases(ranked)
+    ranked = _unique_window_cases(ranked, current["execution_policy"])
     cases = [case for _key, case in ranked[:cap]]
     counts = Counter(case["grade"] for _, case in ranked)
     # Keep the grades visible after the cap: a weak reference must never
@@ -2431,7 +2447,8 @@ def select_r_history_evidence(
                str(row.get("execution_id")))
         ranked.append((key, case))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    ranked = _unique_window_cases(ranked)
+    from or_harness.world_model.execution_policy import context_policy
+    ranked = _unique_window_cases(ranked, context_policy(context, history))
     cases = [case for _key, case in ranked[:cap]]
     global_rates = (history.get("global", {}).get("r") or {})
     from or_harness.world_model.contracts import R_OBSERVATION_VERSION

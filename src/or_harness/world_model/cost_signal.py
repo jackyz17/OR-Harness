@@ -238,6 +238,7 @@ def cost_conditions(context, candidate=None):
     converted into a phase label. Legacy records keep their stored phase
     field readable, but it does not take part in C retrieval or grading.
     """
+    from or_harness.world_model.execution_policy import context_policy
     from or_harness.world_model.g_signal import requested_solving_conditions
     solving = context.solving_context or {}
     progress = solving.get("task_progress") or {}
@@ -262,7 +263,7 @@ def cost_conditions(context, candidate=None):
         conditions["solver"] = runner["solver_interface"]
     return {
         "scope": COST_CANDIDATE_SCOPE,
-        "execution_policy": copy.deepcopy((context.execution_constraints or {}).get("candidate_execution_policy")),
+        "execution_policy": context_policy(context),
         "reusable_artifacts": ([{"value": artifact_view,
             "evidence_ref": artifact.get("evidence_ref")} ] if available else []),
         "solver_conditions": conditions,

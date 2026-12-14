@@ -1097,6 +1097,61 @@ class TestCostComparabilityDeductions(unittest.TestCase):
         self.assertEqual(block["reference_coverage"]["unavailable"], 1)
 
 
+
+class TestCostExecutionPolicy(unittest.TestCase):
+    def test_frozen_policy_controls_grade_and_compatibility(self):
+        import os
+        from unittest.mock import patch
+
+        from or_harness.world_model.cost_signal import cost_conditions
+        from or_harness.world_model.execution_policy import configured_policy, legacy_policy
+
+        with patch.dict(os.environ, {"OR_HARNESS_MAX_EXECUTION_RETRIES": "2"}):
+            frozen = configured_policy()
+        other = dict(frozen, max_execution_retries=1, max_formal_executions=2)
+        candidate = _candidate(config={"time_limit": 60})
+        for policy, solver, expected, difference in (
+            (frozen, "highs", "strict", None),
+            (other, "highs", "broader_reference", "execution_policy"),
+            (legacy_policy(), "highs", "broader_reference", "execution_policy"),
+            (None, "highs", "broader_reference", "execution_policy"),
+            (frozen, "ortools", "broader_reference", "solver highs vs ortools"),
+        ):
+            with self.subTest(policy=policy, solver=solver):
+                pair = _pair(cost_values={"tool_calls": 7})
+                pair["execution_ids"] = ["ex1"]
+                conditions = pair["cost_observed_fact"]["conditions"]
+                conditions["execution_policy"] = policy
+                conditions["actual_solving_conditions"] = [{"solver": solver, "config": candidate.config}]
+                evaluation = _evaluation_fact(pair)
+                row = _pool_row(evaluation=evaluation)
+                history = _history([row], config={"execution_policy": other})
+                context = _context()
+                context.execution_constraints["candidate_execution_policy"] = frozen
+                with patch.dict(os.environ, {"OR_HARNESS_MAX_EXECUTION_RETRIES": "invalid"}):
+                    case, = select_c_history_evidence(history, context=context, candidate=candidate)["cases"]
+                    self.assertEqual(cost_conditions(context, candidate)["execution_policy"], frozen)
+                    self.assertEqual(case["grade"], expected)
+                    self.assertEqual(case["differences"] if difference else case.get("differences", []),
+                                     [difference] if difference else [])
+                    self.assertEqual(case["execution_policy_compatible"], policy == frozen)
+
+    def test_older_context_uses_frozen_history_policy_or_legacy(self):
+        from or_harness.world_model.execution_policy import configured_policy
+
+        frozen = configured_policy()
+        evaluation = _c_evaluation(values={"tool_calls": 7})
+        row = _pool_row(evaluation=evaluation)
+        candidate = _candidate()
+        context = _context()
+        self.assertEqual(select_c_history_evidence(
+            _history([row]), context=context, candidate=candidate)["cases"][0]["grade"], "strict")
+        evaluation["execution_policy"] = frozen
+        history = _history([_pool_row(evaluation=evaluation)], config={"execution_policy": frozen})
+        case, = select_c_history_evidence(history, context=context, candidate=candidate)["cases"]
+        self.assertEqual(case["grade"], "strict")
+        self.assertTrue(case["execution_policy_compatible"])
+
 # ---------------------------------------------------------------------------
 # P0-3: the task-vector path re-applies the vector-recall validity rules
 # ---------------------------------------------------------------------------

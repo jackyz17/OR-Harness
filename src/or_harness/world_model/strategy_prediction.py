@@ -914,8 +914,8 @@ def build_strategy_outcome_request(
     # already filtered when the context was frozen, since that is decided by
     # the attached provider, not by this candidate).
     view = request["prediction_context"]
-    from or_harness.world_model.execution_policy import configured_policy
-    view.setdefault("execution_constraints", {}).setdefault("candidate_execution_policy", configured_policy())
+    from or_harness.world_model.execution_policy import context_policy
+    view.setdefault("execution_constraints", {})["candidate_execution_policy"] = context_policy(context)
     # Defend the final boundary too: callers may supply an old/custom view.
     from or_harness.world_model.conditions import (
         filter_prediction_reminders, calibration_projection,
