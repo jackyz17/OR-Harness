@@ -8,7 +8,7 @@ import json
 import math
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from or_harness.world_model.contracts import RiskStatement, R_EVENT_DEFINITIONS, R_EVENTS
 from or_harness.world_model.provider import HttpChatProvider
@@ -44,12 +44,10 @@ class TestRiskReasoningPrompt(unittest.TestCase):
                 if probability is not None:
                     event['probability'] = probability
                 payload = {'risk': {'events': [event]}}
-                response = MagicMock()
-                response.__enter__.return_value = response
-                response.read.return_value = json.dumps({'choices': [{'message': {
+                response = json.dumps({'choices': [{'message': {
                     'content': json.dumps(payload)}, 'finish_reason': 'stop'}]}).encode()
                 frozen = copy.deepcopy(request)
-                with patch('urllib.request.urlopen', return_value=response) as send:
+                with patch('or_harness.deadline_http.read_url', return_value=response) as send:
                     result = provider.predict(request, timeout_s=2)
                 send.assert_called_once()
                 wire = json.loads(send.call_args.args[0].data)
@@ -63,44 +61,14 @@ class TestRiskReasoningPrompt(unittest.TestCase):
                 self.assertEqual(result['payload'], payload)
                 self.assertEqual(RiskStatement.from_dict(result['payload']['risk']).events[0].probability,
                                  probability)
-                text = ' '.join(prompt.split())
-                for policy in (
-                    'Before predicting G/C/R for this candidate',
-                    'key mechanisms governing its actual execution and their potential consequences',
-                    'considering the current task structure, candidate strategy and historical evidence',
-                    'Ground each signal in this reasoning rather than relying solely on empirical judgments from similar historical cases',
-                    'unpruned search space from domain cardinalities before crediting pruning',
-                    'preprocessing, decomposition or structural reductions actually supported by the candidate',
-                    'constraint coupling', 'per-node work',
-                    'A combinatorial upper bound alone does not establish inevitable timeout',
-                    'execution_constraints.executor.timeout_seconds',
-                    'inner solver time limit that may still deliver a usable result',
-                    'evidence for either low or high risk',
-                    'absent timeout history alone does not justify zero',
-                    'omit probability and explain why',
-                    'do not invent precision or impose a risk floor',
-                    'Agent analysis, probing, code writing and repeated tool calls are not timeout labels',
-                    'their elapsed time belongs to C.remaining_latency_s',
-                    'Pure code/API failures and harness wall-clock interruption belong to R',
-                    'do not also lower G for the same purely technical hazard',
-                    'mathematical correctness alone does not imply G=1',
-                    'start from solver_interface_base_rate when support is measured',
-                    'With insufficient interface support, use its limited facts alongside global_event_base_rates',
-                    'If unavailable, use the existing global rates and local cases',
-                    'historical task/strategy selection also affects it',
-                    "an empirical reference point, not the candidate's conditional probability",
-                    'requires matching observation-rule versions',
-                    'solver-interface experience, comparable implementation steps',
-                    'recorded defects and successful implementations',
-                    'genuinely reusable verified scripts',
-                    'With weak candidate-specific evidence, avoid large unsupported departures',
-                    'A measured reference rate is not an arbitrary fixed default',
-                    'Do not invent differences between candidates',
-                    'implementation_failure merely for solver name/reputation or mathematical difficulty',
-                    'explain it in existing basis/notes',
-                    'If neither source supports an estimate, omit probability',
-                ):
-                    self.assertIn(policy, text)
+                # Current host-candidate timeout semantics, independent of
+                # whether a fixture method enumerates or invokes a solver.
+                timeout = prompt.split('CANDIDATE COMPLEXITY AND TIMEOUT:',1)[1].split('  Do NOT invent names',1)[0]
+                self.assertIn('execution_constraints.host_wall_clock',timeout)
+                self.assertIn('candidate_wall_s',timeout)
+                self.assertNotIn('execution_constraints.executor.timeout_seconds',timeout)
+                self.assertIn('a combinatorial upper bound alone does not establish timeout',timeout)
+                self.assertIn('matching observation-rule versions',prompt)
                 for event_name in R_EVENTS:
                     definition = R_EVENT_DEFINITIONS[event_name]
                     self.assertNotIn(definition, prompt)

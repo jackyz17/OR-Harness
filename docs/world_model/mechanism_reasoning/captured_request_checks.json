@@ -1,0 +1,123 @@
+{
+  "mode": "offline preparation; reused recorded replies; no generation or quality evaluation",
+  "capture_sha256": "35dd85933a6459e79ccd7c2f621408fc8ba574ce1c7af62c27fd953363f586d6",
+  "requests_prepared": 16,
+  "cases": [
+    {
+      "capture": "wm_capture_20261214T153143/calls/000_20261214T153833/02_request_full.json",
+      "variant": "joint-keyed",
+      "candidates": 2,
+      "native_parser_valid": 2,
+      "groups": [
+        {
+          "group": "B2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        },
+        {
+          "group": "B4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        }
+      ],
+      "user_unchanged": true
+    },
+    {
+      "capture": "wm_capture_20261214T153143/calls/001_20261214T153900/02_request_full.json",
+      "variant": "joint-keyed",
+      "candidates": 2,
+      "native_parser_valid": 2,
+      "groups": [
+        {
+          "group": "B2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        },
+        {
+          "group": "B4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        }
+      ],
+      "user_unchanged": true
+    },
+    {
+      "capture": "wm_capture_20261214T153143/calls/002_20261214T155144/02_request_full.json",
+      "variant": "joint-keyed",
+      "candidates": 2,
+      "native_parser_valid": 2,
+      "groups": [
+        {
+          "group": "B2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        },
+        {
+          "group": "B4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        }
+      ],
+      "user_unchanged": true
+    },
+    {
+      "capture": "wm_capture_20261214T153143/calls/003_20261214T155904/02_request_full.json",
+      "variant": "joint-keyed",
+      "candidates": 3,
+      "native_parser_valid": 3,
+      "groups": [
+        {
+          "group": "B2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C2048",
+          "thinking_token_budget": 2048,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        },
+        {
+          "group": "B4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e"
+        },
+        {
+          "group": "C4096",
+          "thinking_token_budget": 4096,
+          "system_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca"
+        }
+      ],
+      "user_unchanged": true
+    }
+  ]
+}
