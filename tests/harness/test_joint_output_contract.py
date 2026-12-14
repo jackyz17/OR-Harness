@@ -177,14 +177,13 @@ class TestJointOutputContract(HarnessTestCase):
 
 
 class TestJointFormatPrompt(unittest.TestCase):
-    def test_single_signal_body_and_joint_comparison_are_unchanged(self):
+    def test_counterfactual_prompt_and_joint_comparison_share_the_signal_body(self):
         self.assertEqual(hashlib.sha256(STRATEGY_OUTCOME_SYSTEM_PROMPT.encode()).hexdigest(),
-                         # Candidate-window timeout guidance; joint formatting/comparison stays unchanged.
-                         '31d0d4b7c2172060d40061f286399c45ab4b5c5450af29c0fa415819477e5e4b')
+                         'fbdab1994a507211481ce85d372b0470a6106a9370e351a92f2b04d2bdbb9f5d')
         joint = JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
         comparison = joint[joint.index('JOINT COMPARISON:'):joint.index('You are a world model')]
         self.assertEqual(hashlib.sha256(comparison.encode()).hexdigest(),
-                         '4f43ad4f4471ae56c0ff62f74d57087580c7e00d5a2523e833d4e7a8f46b190e')
+                         'bf4f22bc1aaf0f4d90ec255e18fa42486adbb699d3ece3db442ff58c06e9cbe8')
         self.assertTrue(joint.endswith(STRATEGY_OUTCOME_SYSTEM_PROMPT
             .replace('under the wm-so/1', 'under the wm-so-joint/1')
             .replace('and ONE candidate strategy', 'and a set of candidate strategies')))
