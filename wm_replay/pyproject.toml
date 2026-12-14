@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "or-harness-wm-replay"
+version = "0.1.0"
+description = "Read-only, temporally filtered WM Replay experiments for OR-Harness"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["or-harness>=3.0.0"]
+
+[project.scripts]
+wm-replay = "wm_replay.cli:main"
+
+[tool.setuptools]
+packages = ["wm_replay"]
+package-dir = {wm_replay = "."}

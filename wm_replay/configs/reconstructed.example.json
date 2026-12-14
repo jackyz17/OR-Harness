@@ -1,0 +1,33 @@
+{
+  "mode": "reconstructed",
+  "framework_commit": null,
+  "home": "/replace/with/build82r2/home",
+  "dataset": "../runs/samples.jsonl",
+  "output": "../runs/reconstructed",
+  "concurrency": 2,
+  "retries": 0,
+  "record_assets": false,
+  "visibility": "conservative-v1",
+  "provider": {
+    "base_url": "http://127.0.0.1:18003/v1",
+    "api_key_env": "OR_WM_API_KEY",
+    "model": "Qwen3.8-27B",
+    "response_format": "json_schema",
+    "enable_thinking": true,
+    "thinking_token_budget": 2048,
+    "max_tokens": 12288,
+    "timeout_s": 360,
+    "temperature": 0.2
+  },
+  "embedding": {"kind": "none"},
+  "material_env": {
+    "OR_HARNESS_INPUT_BUDGET_TOKENS": 100000,
+    "OR_HARNESS_HISTORY_POOL": 60,
+    "OR_HARNESS_HISTORY_MAX_CASES": 10,
+    "OR_CALIBRATION_WINDOW": 250
+  },
+  "groups": [
+    {"name": "baseline"},
+    {"name": "thinking1024", "thinking_token_budget": 1024}
+  ]
+}

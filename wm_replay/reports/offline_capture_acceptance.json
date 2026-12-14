@@ -1,0 +1,104 @@
+{
+  "validation": "offline captured request/response; no model or embedding calls",
+  "capture_sha256": "35dd85933a6459e79ccd7c2f621408fc8ba574ce1c7af62c27fd953363f586d6",
+  "bundles": [
+    {
+      "bundle": "wm_capture_20261214T153143/calls/000_20261214T153833",
+      "candidate_count": 2,
+      "valid": 2,
+      "wire_format": "wm-so-joint-keyed/1",
+      "user_equal": true,
+      "input_measurement": {
+        "tokens": 99149,
+        "basis": "labeled_conservative_estimate",
+        "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count; serialized chat envelope includes roles/template fields and schema; server usage unverified",
+        "chars": 297383,
+        "ascii_chars": 297351,
+        "cjk_chars": 0,
+        "other_non_ascii_chars": 32,
+        "is_estimate": true,
+        "body_chars": 224988,
+        "system_prompt_chars": 40692,
+        "measurement_scope": "messages + chat template/envelope + separate JSON Schema allowance",
+        "schema_chars": 13350,
+        "server_usage_verified": false
+      }
+    },
+    {
+      "bundle": "wm_capture_20261214T153143/calls/001_20261214T153900",
+      "candidate_count": 2,
+      "valid": 2,
+      "wire_format": "wm-so-joint-keyed/1",
+      "user_equal": true,
+      "input_measurement": {
+        "tokens": 99814,
+        "basis": "labeled_conservative_estimate",
+        "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count; serialized chat envelope includes roles/template fields and schema; server usage unverified",
+        "chars": 299380,
+        "ascii_chars": 299349,
+        "cjk_chars": 0,
+        "other_non_ascii_chars": 31,
+        "is_estimate": true,
+        "body_chars": 226533,
+        "system_prompt_chars": 40692,
+        "measurement_scope": "messages + chat template/envelope + separate JSON Schema allowance",
+        "schema_chars": 13350,
+        "server_usage_verified": false
+      }
+    },
+    {
+      "bundle": "wm_capture_20261214T153143/calls/002_20261214T155144",
+      "candidate_count": 2,
+      "valid": 2,
+      "wire_format": "wm-so-joint-keyed/1",
+      "user_equal": true,
+      "input_measurement": {
+        "tokens": 98627,
+        "basis": "labeled_conservative_estimate",
+        "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count; serialized chat envelope includes roles/template fields and schema; server usage unverified",
+        "chars": 295816,
+        "ascii_chars": 295784,
+        "cjk_chars": 0,
+        "other_non_ascii_chars": 32,
+        "is_estimate": true,
+        "body_chars": 224807,
+        "system_prompt_chars": 40692,
+        "measurement_scope": "messages + chat template/envelope + separate JSON Schema allowance",
+        "schema_chars": 13350,
+        "server_usage_verified": false
+      }
+    },
+    {
+      "bundle": "wm_capture_20261214T153143/calls/003_20261214T155904",
+      "candidate_count": 3,
+      "valid": 3,
+      "wire_format": "wm-so-joint-keyed/1",
+      "user_equal": true,
+      "input_measurement": {
+        "tokens": 99492,
+        "basis": "labeled_conservative_estimate",
+        "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count; serialized chat envelope includes roles/template fields and schema; server usage unverified",
+        "chars": 298411,
+        "ascii_chars": 298379,
+        "cjk_chars": 0,
+        "other_non_ascii_chars": 32,
+        "is_estimate": true,
+        "body_chars": 219018,
+        "system_prompt_chars": 40692,
+        "measurement_scope": "messages + chat template/envelope + separate JSON Schema allowance",
+        "schema_chars": 19888,
+        "server_usage_verified": false
+      }
+    }
+  ],
+  "groups": 2,
+  "requests_built": 8,
+  "user_equal_across_groups": true,
+  "framework": {
+    "commit": "585d5b12a1d2a8ef691ff3137036d8b87c76ef22",
+    "source_root": "/data/home/zhanyiqi/or-experience-bank/src/or_harness",
+    "source_digest": "d9cdca984655f224ab3f6b37d8bd5be4a941c8f36b1a5f6e6285f16c9f75e48d",
+    "component_version": "0.1.0",
+    "component_source_digest": "d92a2249759da3ade5af170f785e7931c0e83343923bc6426827402bbb6dde75"
+  }
+}

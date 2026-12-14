@@ -1,0 +1,17 @@
+{
+  "mode": "fixed",
+  "framework_commit": null,
+  "captures": "/replace/with/wm_capture.zip",
+  "output": "../runs/fixed",
+  "concurrency": 2,
+  "retries": 0,
+  "provider": {
+    "base_url": "http://127.0.0.1:18003/v1",
+    "api_key_env": "OR_WM_API_KEY",
+    "timeout_s": 360
+  },
+  "groups": [
+    {"name": "baseline"},
+    {"name": "thinking1024", "thinking_token_budget": 1024}
+  ]
+}
