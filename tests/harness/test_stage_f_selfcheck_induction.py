@@ -271,57 +271,43 @@ class TestHplusPrompt(unittest.TestCase):
         cls.prompt = _flat(STRATEGY_OUTCOME_SYSTEM_PROMPT)
 
     def test_plain_translation_without_a_specific_learning_mechanism_is_zero(self):
-        self.assertIn("Use 0 for mere task translation, ordinary solver use or routine "
-                      "checking when no specific transferable mechanism or finding is identified", self.prompt)
-        self.assertIn("A consequential, testable interpretation or repair is not mere translation", self.prompt)
-        self.assertIn("These are examples of reuse value, not automatic positives", self.prompt)
+        self.assertIn("Use 0 if no such distinction is testable, only routine work is offered, or coverage is complete without meaningful new evidence", self.prompt)
+        self.assertIn("Omit claim for 0 and explain why in basis, citing the covering rule if used", self.prompt)
         self.assertNotIn("STANDARD TASK TRANSLATION IS NOT AN INCREMENT", self.prompt)
 
     def test_hplus_is_not_a_difficulty_or_success_judgement(self):
-        for term in ("binary H+ induction switch, separate from G/C/R utility",
-                     "Return 1 when the rule could improve a concrete future decision and this run offers "
-                     "a reasonable evidence opportunity not already satisfied by the library",
-                     "ordinary solver use or routine checking when no specific transferable mechanism or finding is identified",
-                     "Return 0 if no concrete reasonable learning hypothesis exists",
-                     "NOT the model's pretrained knowledge or novelty to OR research"):
+        for term in ("frozen prospective induction switch, separate from utility",
+                     "Compare a future Agent with the currently visible published rules to that same Agent with one additional reusable rule",
+                     "Use 1 when this candidate could reasonably test, refine or challenge a concrete rule with meaningful incremental value",
+                     "Use 0 if no such distinction is testable, only routine work is offered, or coverage is complete without meaningful new evidence"):
             self.assertIn(term, self.prompt)
 
     def test_classical_mechanisms_and_independent_validation_are_eligible(self):
-        self.assertIn("The comparison is against the current Harness's explicit strategy library, "
-                      "NOT the model's pretrained knowledge or novelty to OR research", self.prompt)
-        self.assertIn("A known technique is not by itself a reason for 0", self.prompt)
-        self.assertIn("A familiar method can improve future decisions if its conditions, use or checks "
-                      "are made explicit; an unfamiliar method need not do so", self.prompt)
-        self.assertIn("meaningful independent validation of an existing weakly "
-                      "supported mechanism", self.prompt)
+        self.assertIn("Check coverage by matching the conditions, action and expected effect against visible published rules", self.prompt)
+        self.assertIn("Execution records supply evidence, not proof of publication", self.prompt)
+        self.assertIn("including a boundary, correction or stronger evidence", self.prompt)
 
     def test_covered_zero_requires_no_meaningful_new_evidence(self):
-        self.assertIn("fully covers the mechanism and this run offers no "
-                      "meaningful new evidence", self.prompt)
-        self.assertIn("not a guarantee of publishable knowledge", self.prompt)
+        self.assertIn("coverage is complete without meaningful new evidence", self.prompt)
+        self.assertIn("Do not require proof of transfer in advance", self.prompt)
 
     def test_cold_start_is_not_automatic(self):
-        self.assertIn("an empty library or missing review history is NEVER sufficient for 1 "
-                      "and is not itself a reason for 0", self.prompt)
-        self.assertIn("When relevant executions exist", self.prompt)
-        self.assertIn("Do not require advance proof of the mechanism or transferability, "
-                      "multiple independent executions, or prior failure", self.prompt)
-        self.assertIn("This is prospective generalization, not completed induction", self.prompt)
+        self.assertIn("Missing history alone decides nothing", self.prompt)
+        self.assertIn("A failed attempt can still teach a useful boundary", self.prompt)
+        self.assertIn("Never infer publication, borrow another alternative's evidence or perform induction now", self.prompt)
 
     def test_verification_condition_allows_affordable_checks(self):
-        for term in ("minimum feasible check",
-                     "no default full re-solve",
-                     "Affordable enumeration",
-                     "original-versus-reduced",
-                     "targeted reproduction"):
+        for term in ("minimal verification_conditions",
+                     "condition and check_basis",
+                     "drawn from feasible work in this run",
+                     "No extra full solve"):
             self.assertIn(term, self.prompt)
         self.assertNotIn("second complete solve of the task", self.prompt)
 
     def test_contract_terms_and_review_semantics_are_kept(self):
-        for term in ("Set decision to JSON number 0 or 1", "claim", "basis",
-                     "verification_conditions", "A 1 ALWAYS causes one review after a bound real attempt",
-                     "including failures or unfinished checks; 0 skips induction",
-                     "factual receipt without changing the frozen switch"):
+        for term in ("Set capability_gain.decision to the JSON number 0 or 1", "claim", "basis",
+                     "verification_conditions", "Apply settled hplus_feedback only to comparable hypotheses",
+                     "An unfinished review is unknown"):
             self.assertIn(term, self.prompt)
 
 
@@ -564,8 +550,8 @@ class TestInterfaceInvariance(unittest.TestCase):
             STRATEGY_OUTCOME_SYSTEM_PROMPT,
         )
         prompt = _flat(STRATEGY_OUTCOME_SYSTEM_PROMPT)
-        self.assertIn("binary H+ induction switch, separate from G/C/R utility", prompt)
-        self.assertIn("Set decision to JSON number 0 or 1", prompt)
+        self.assertIn("frozen prospective induction switch, separate from utility", prompt)
+        self.assertIn("Set capability_gain.decision to the JSON number 0 or 1", prompt)
 
 
 if __name__ == "__main__":

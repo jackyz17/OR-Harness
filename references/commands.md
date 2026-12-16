@@ -39,7 +39,7 @@ Compare costs only on matching scopes, units and measured dimensions. A solver s
 
 ### `orx profile --task t.json [--cir cir.json] [--allow-empty-cir]`
 
-Read `result.profile`, `result.derivation`, `result.coupling.{health,modeling_guidance}` and `result.environment` (solver API hints and executor conditions). Module discovery does not establish backend, license or sandbox usability. CIR comes from `--cir` or `task.coupling`. For `cir_format` errors, correct the field named in `result.error.hint`. Use `--allow-empty-cir` only for an intentional empty CIR. See [CIR schema and examples](modeling.md).
+Read `result.profile`, `result.derivation`, `result.coupling.{health,modeling_guidance}` and `result.environment` (solver API hints, executor conditions, and `verified_capabilities` keyed by solver, package version and environment fingerprint). Module discovery alone does not establish backend, license or sandbox usability; reuse `verified_current_env` (`probe_needed: false`) instead of repeating routine API probes, and re-probe only on first use of an unconfirmed critical API, `stale_env_changed`, conflicting evidence, or an execution defect. CIR comes from `--cir` or `task.coupling`. For `cir_format` errors, correct the field named in `result.error.hint`. Use `--allow-empty-cir` only for an intentional empty CIR. See [CIR schema and examples](modeling.md).
 
 ### `orx recall --task t.json [--exclude S04 S06] [--candidate ID ...] [--memory-mode M]`
 
@@ -72,9 +72,9 @@ Pass a JSON list or a file to `--candidates`. A minimal method has a name, concr
 
 Use `strategy_id` for a recorded method. Without one, the method receives a `cand_<hash8>` ID. Different solver or configuration choices are distinct candidates. See [candidate contracts](strategy_outcome.md#2-propose-candidates-and-inspect-saved-forecasts).
 
-### `orx [--world-model URL::MODEL] plan-next --task t.json [--episode E] --candidates specs.json [--cost-scales JSON_OR_FILE] [--horizon 1] [--max-calls N] [--time-budget S]`
+### `orx [--world-model URL::MODEL] plan-next --task t.json [--episode E] --candidates specs.json [--cost-scales JSON_OR_FILE] [--wall-clock JSON_OR_FILE] [--horizon 1] [--max-calls N] [--time-budget S]`
 
-Jointly predict G/C/R/H+ for all candidates in one call using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score`, `result.authorization` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`.
+Jointly predict G/C/R/H+ for all candidates in one call using a shared context; select highest eligible U. One candidate is valid. Read `result.decision_action_id`, `result.selected_prediction_id`, `result.selected_score`, `result.authorization` and `result.plan.candidates[]`, including the selected `capability_gain.verification_conditions`. Host wall-clock budgets can be supplied via `--wall-clock`, `OR_HOST_WALL_CLOCK`, `OR_HOST_WALL_CLOCK_FILE`, or `execution_context.wall_clock` using anchored timestamps (`candidate_deadline_at` / `task_deadline_at` or `started_at` + `budget_s`); unanchored config durations are rejected and absent host clocks stay unknown.
 
 If `selected_prediction_id` is null, read `plan.status`, `truncation_reason`, and each candidate's `prediction_status`, `execution_allowed` and `execution_refusal_reason`; resolve that cause before planning again. Decision completion establishes the implementation observation anchor. Write the selected method's code, then execute using P. No separate selection call is required. Local technical repair can reuse P and its original selection with `--repair-note TEXT`; a substantive strategy change requires a fresh decision in the same episode.
 
@@ -223,9 +223,9 @@ Read `status`, `exceeded_dims`, `episode_exhausted`, `attempt_limited`. Changing
 
 After commitment, `--finish` explicitly records the actual task-end fact before settlement, without a separate action command. It refuses to invent an ending while known actions run and reuses an existing finish on replay. Without this flag, closeout retains its publication-only semantics and supplies no new C/R boundary. Close with the actual terminal state. Evaluate bound predictions, publish calibration and schedule H+ reviews. Link a recorded finish with `--finish-action`.
 
-Read `result.closeout`, `result.task_checks`, `cost_completeness_warnings`, `entry_usage`, and `induction_schedule.pending_ids`. Resolve `unfinished_actions` before closing again. Review actual adoptions, including H+=0, through `entry_usage.entries[]` and `entry_usage.effect_review.pending`.
+Read `result.closeout`, `result.task_checks`, `cost_completeness_warnings`, `entry_usage`, and `induction_schedule.pending_ids`. Resolve `unfinished_actions` before closing again. `entry_usage` separates adoption (`used_entries`), optional effect attribution (`--attribute-effect`, `effect_review.skip_allowed: true`), and evidence/lifecycle actions.
 
-`--attribute-effect '{"entry_id":"N","execution_id":"EX_USED","verdict":"helped|neutral|unrelated|refuting","note":"...","lifecycle_action":"keep|demote|promote"}'` is repeatable. Judgements require evidence; `refuting` keeps its default pause unless explicitly managed. Publication, adoption and effect are distinct. See [existing-entry utility](induction.md#existing-entry-use-and-utility).
+`--attribute-effect '{"entry_id":"N","verdict":"helped|neutral|unrelated|refuting","note":"...","lifecycle_action":"keep|demote|promote"}'` is the single formal attribution interface (repeatable; accepts a JSON object, JSON list, or JSON file; works with H+=0). `version` and unambiguous episode `execution_id` auto-bind from frozen `used_entries` (supply `execution_id` only when multiple executions in the episode adopted the same entry). Legally omit `--attribute-effect` when no rule was adopted or no new attributable evidence exists. `refuting` keeps its default pause unless explicitly managed. Publication, adoption and effect are distinct. See [existing-entry utility](induction.md#existing-entry-use-and-utility).
 
 ## 8. Offline induction
 

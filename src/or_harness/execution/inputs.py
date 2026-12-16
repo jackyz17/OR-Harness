@@ -54,6 +54,21 @@ def declarations(task, *, base_dir=None):
 def open_regular(path):
     """Pin a regular file without following symlinks, even in its parents."""
     path = Path(os.path.abspath(path))
+    if not hasattr(os, "O_DIRECTORY"):
+        # Non-POSIX fallback (e.g. Windows offline tests): reject symlink
+        # components and verify the opened descriptor is a regular file.
+        probe = Path(path.anchor)
+        for component in path.parts[1:]:
+            probe = probe / component
+            if probe.is_symlink():
+                raise OSError(f"symlink is not allowed in regular file path: {probe}")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        fd = os.open(str(path), flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            raise ValueError("input source must be a regular file (no devices, pipes or directories)")
+        return os.fdopen(fd, "rb")
     directory = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for component in path.parts[1:-1]:

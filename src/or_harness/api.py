@@ -1038,11 +1038,15 @@ class ORHarness:
         else:
             constraints = self._execution_constraints_view(effective_task,
                                                            episode_id)
-        if wall_clock is not None:
-            if historical:
-                raise ValueError("current host wall-clock declarations cannot reconstruct historical conditions")
-            from or_harness.world_model.host_interrupts import wall_clock_condition
-            constraints["host_wall_clock"] = wall_clock_condition(wall_clock)
+        if wall_clock is not None and historical:
+            raise ValueError("current host wall-clock declarations cannot reconstruct historical conditions")
+        if not historical:
+            from or_harness.world_model.host_interrupts import resolve_host_wall_clock
+            host_clock = resolve_host_wall_clock(
+                wall_clock, execution_context=getattr(self, "execution_context", None)
+            )
+            if host_clock is not None:
+                constraints["host_wall_clock"] = host_clock
         if not historical:
             from or_harness.world_model.execution_policy import configured_policy
             constraints["candidate_execution_policy"] = (
@@ -1768,18 +1772,6 @@ class ORHarness:
         declaration), their read-time utility summary and the adoptions that
         still have no effect judgement. Reading it writes nothing.
         """
-        validated_attributions: List[Dict[str, Any]] = []
-        if effect_attributions:
-            from or_harness.world_model.hplus import mode
-            if mode(self) == "frozen":
-                raise ValueError(
-                    "the strategy library is frozen for testing; utility "
-                    "management is not applied in this home")
-            # Validate BEFORE closing so a malformed attribution cannot leave
-            # the caller with a closed episode and a rejected review.
-            validated_attributions = [
-                self._validate_effect_attribution(raw)
-                for raw in effect_attributions]
         from or_harness.world_model.episode_closeout import (
             DEFAULT_MIN_CALIBRATION_SAMPLES,
             EPISODE_TERMINAL_STATES,
@@ -1791,6 +1783,22 @@ class ORHarness:
             raise ValueError("declare finish or supply the actual finish_action_id, not both")
         from or_harness.world_model.hplus import resolve_episode
         episode_id=resolve_episode(self,task_id,episode_id,execution_id=execution_id,finish_action_id=finish_action_id)
+        validated_attributions: List[Dict[str, Any]] = []
+        if effect_attributions:
+            from or_harness.world_model.hplus import mode
+            if mode(self) == "frozen":
+                raise ValueError(
+                    "the strategy library is frozen for testing; utility "
+                    "management is not applied in this home")
+            # Validate BEFORE closing so a malformed attribution cannot leave
+            # the caller with a closed episode and a rejected review.
+            # Auto-bind unambiguous episode execution_id from frozen used_entries.
+            episode_adoptions = self._episode_adopted_executions(
+                task_id, episode_id)
+            validated_attributions = [
+                self._validate_effect_attribution(
+                    self._bind_episode_attribution(raw, episode_adoptions))
+                for raw in effect_attributions]
         if finish:
             # Explicit native task-end declaration, BEFORE publication. Plain
             # closeout remains a publication and never invents a C/R boundary.
@@ -2803,9 +2811,14 @@ class ORHarness:
             if frozen_task and problem_identity_version(frozen_task) != problem_identity_version(task):
                 raise ValueError("saved planning belongs to different problem inputs; resume cannot authorize changed inputs")
             return self._planning_receipt(decision)
-        if wall_clock is not None:
-            from or_harness.world_model.host_interrupts import wall_clock_condition
-            wall_clock_condition(wall_clock)  # Validate before creating a planning action.
+        from or_harness.world_model.host_interrupts import (
+            resolve_raw_host_wall_clock, wall_clock_condition,
+        )
+        effective_wall_clock = resolve_raw_host_wall_clock(
+            wall_clock, execution_context=getattr(self, "execution_context", None)
+        )
+        if effective_wall_clock is not None:
+            wall_clock_condition(effective_wall_clock)  # Validate before creating a planning action.
         limits = (limits if isinstance(limits, PlanLimits)
                   else PlanLimits.from_dict(limits))
         # Both request formats use the same candidate contracts and U.
@@ -2846,7 +2859,7 @@ class ORHarness:
         specs = kept
         result = self._plan_next_strategy_outcome(
             task, episode_id, candidates=specs, limits=limits,
-            candidate_rejections=rejections, wall_clock=wall_clock,
+            candidate_rejections=rejections, wall_clock=effective_wall_clock,
             planning_started=planning_started)
         if rejections:
             result["candidate_rejections"] = rejections
@@ -2960,7 +2973,12 @@ class ORHarness:
         plan.budget_confirmation = (
             budget_view["status"] if declared else "unknown")
         gate = self._budget_gate(task_id, episode_id)
-        from or_harness.world_model.host_interrupts import wall_clock_condition
+        from or_harness.world_model.host_interrupts import (
+            resolve_raw_host_wall_clock, wall_clock_condition,
+        )
+        wall_clock = resolve_raw_host_wall_clock(
+            wall_clock, execution_context=getattr(self, "execution_context", None)
+        )
         host_clock = wall_clock_condition(wall_clock)
         if not gate["allowed"] or host_clock is not None and host_clock["candidate_wall_s"] <= 0:
             plan.status = "fallback"
@@ -4970,6 +4988,22 @@ class ORHarness:
         # empty declaration.
         if declared_memory is not None:
             record.execution_features["used_entries"] = copy.deepcopy(declared_memory)
+        from or_harness.adapters.solver import environment_signature
+        exec_caps = (self.executor.capabilities()
+                     if hasattr(self.executor, "capabilities") else None)
+        env_sig = environment_signature(
+            (record.solver or {}).get("name") or str(solver),
+            executor_caps=exec_caps)
+        cfg_vals = ((record.execution_features.get("execution_config") or {}).get("values")
+                    or (exec_params.get("config") or {}))
+        tech_out = record.execution_features.get("technical_outcome") or {}
+        record.execution_features["interface_capability"] = {
+            **env_sig,
+            "observed_config_keys": sorted(str(k) for k in cfg_vals if k != "solver"),
+            "executed": record.execution_features.get("executed"),
+            "result_received": tech_out.get("result_received"),
+            "technical_label": tech_out.get("label"),
+        }
         record.execution_features["preconditions_id"] = pre.snapshot_id
         if prediction_id:
             record.execution_features["prediction_id"] = prediction_id
@@ -6441,6 +6475,50 @@ class ORHarness:
                     recorded[-1]["transitions"] = transitions
         return recorded
 
+    def _episode_adopted_executions(self, task_id: str,
+                                    episode_id: Optional[str]
+                                    ) -> Dict[str, List[str]]:
+        """Map adopted entry_id -> unique execution_ids for one episode."""
+        from or_harness.strategy.evidence_access import resolve_execution
+        adopted: Dict[str, List[str]] = {}
+        actions = self.actions.query(
+            task_id=task_id, episode_id=episode_id,
+            action_type="execute_strategy")
+        for action in actions:
+            eid = action.linked_execution_id
+            if not eid:
+                continue
+            record = resolve_execution(self, eid)
+            if record is None:
+                continue
+            used = (record.execution_features or {}).get("used_entries") or {}
+            for entry_id in used.get("known_entry_ids") or []:
+                bucket = adopted.setdefault(str(entry_id), [])
+                if eid not in bucket:
+                    bucket.append(eid)
+        return adopted
+
+    @staticmethod
+    def _bind_episode_attribution(raw: Any,
+                                  episode_adoptions: Dict[str, List[str]]
+                                  ) -> Any:
+        """Auto-bind unambiguous episode execution_id from frozen used_entries."""
+        if not isinstance(raw, dict) or raw.get("execution_id"):
+            return raw
+        raw_entry = str(raw.get("entry_id") or "").strip()
+        entry_id, _, _ = raw_entry.partition("@")
+        entry_id = entry_id.strip()
+        if not entry_id:
+            return raw
+        matches = episode_adoptions.get(entry_id) or []
+        if len(matches) == 1:
+            return {**raw, "execution_id": matches[0]}
+        if len(matches) > 1:
+            raise ValueError(
+                f"entry {entry_id!r} was adopted in multiple executions in "
+                f"this episode ({', '.join(matches)}); specify execution_id")
+        return raw
+
     def _validate_effect_attribution(self, raw: Dict[str, Any]
                                      ) -> Dict[str, Any]:
         """Validate ONE effect attribution (verdict + optional management).
@@ -6452,7 +6530,21 @@ class ORHarness:
         """
         if not isinstance(raw, dict):
             raise ValueError("effect_attribution must be a JSON object")
-        entry_id = str(raw.get("entry_id") or "").strip()
+        raw_entry = str(raw.get("entry_id") or "").strip()
+        entry_id, sep, inline_ver = raw_entry.partition("@")
+        entry_id = entry_id.strip()
+        parsed_inline_version = None
+        if sep:
+            try:
+                parsed_inline_version = int(inline_ver.strip())
+            except ValueError as exc:
+                raise ValueError(
+                    f"invalid entry_id version syntax {raw_entry!r}; "
+                    "expected ENTRY or ENTRY@VERSION") from exc
+            if raw.get("version") is not None and raw.get("version") != parsed_inline_version:
+                raise ValueError(
+                    f"entry_id version @{parsed_inline_version} disagrees "
+                    f"with version={raw.get('version')!r}")
         verdict = str(raw.get("verdict") or "").strip()
         if not entry_id or not verdict:
             raise ValueError(
@@ -6521,7 +6613,7 @@ class ORHarness:
             cited=list(dict.fromkeys(evidence_ids+([execution_id] if execution_id else [])))
             versions={adopted_version(self,r,entry_id) for eid in cited
                       if (r:=self._recorded_execution(eid)) is not None and self._declared_adoption(entry_id,eid)}-{None}
-            requested=raw.get('version')
+            requested=raw.get('version') if raw.get('version') is not None else parsed_inline_version
             if execution_id:
                 primary=self._recorded_execution(execution_id)
                 primary_version=adopted_version(self,primary,entry_id) if primary else None
@@ -6785,13 +6877,18 @@ class ORHarness:
         return self.index_sync.health()
 
     def doctor(self) -> Dict[str, Any]:
+        from or_harness.adapters.solver import verified_solver_capabilities
         reports = probe_all()
         pending = self.bank.pending()
+        executor_caps = (self.executor.capabilities()
+                         if hasattr(self.executor, "capabilities") else None)
         return {
             "home": str(self.home),
             "solvers": [r.to_dict() for r in reports],
             "available_families": available_families(),
-            "executor": self.executor.capabilities() if hasattr(self.executor, "capabilities") else None,
+            "executor": executor_caps,
+            "verified_capabilities": verified_solver_capabilities(
+                self.bank, solvers=reports, executor_caps=executor_caps),
             "memory": {"executions": self.bank.count(),
                        "entries": self.sbank.count(),
                        "cold_archive": len(self.sbank.cold_archive()),

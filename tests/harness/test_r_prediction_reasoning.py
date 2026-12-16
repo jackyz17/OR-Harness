@@ -61,22 +61,21 @@ class TestRiskReasoningPrompt(unittest.TestCase):
                 self.assertEqual(result['payload'], payload)
                 self.assertEqual(RiskStatement.from_dict(result['payload']['risk']).events[0].probability,
                                  probability)
-                # Current host-candidate timeout semantics, independent of
+                # Current D.2-G host-candidate timeout semantics, independent of
                 # whether a fixture method enumerates or invokes a solver.
-                timeout = prompt.split('CANDIDATE COMPLEXITY AND TIMEOUT:',1)[1].split('  Do NOT invent names',1)[0]
-                self.assertIn('execution_constraints.host_wall_clock',timeout)
-                self.assertIn('candidate_wall_s',timeout)
-                self.assertNotIn('execution_constraints.executor.timeout_seconds',timeout)
-                self.assertIn('a combinatorial upper bound alone does not establish timeout',timeout)
-                self.assertIn('matching observation-rule versions',prompt)
+                risk_section = prompt.split('R | Which observable events can occur under actual selection?', 1)[1].split('H+ |', 1)[0]
+                self.assertIn('execution_constraints.host_wall_clock', risk_section)
+                self.assertIn('Neither a solver limit, an Execute limit, an HTTP timeout nor a historical rate fills that gap', risk_section)
+                self.assertNotIn('execution_constraints.executor.timeout_seconds', risk_section)
+                self.assertIn('implementation_r_evidence.solver_interface_base_rate', risk_section)
                 for event_name in R_EVENTS:
                     definition = R_EVENT_DEFINITIONS[event_name]
                     self.assertNotIn(definition, prompt)
                     self.assertEqual(frozen['risk_convention']['event_definitions'][event_name], definition)
                     self.assertEqual(wire['messages'][1]['content'].count(definition), 1)
-                self.assertIn('request.risk_convention.event_definitions', prompt)
-                self.assertIn('MAXIMUM single-event probability', prompt)
-                self.assertIn('NOT a joint failure probability', prompt)
+                self.assertIn('risk_convention.event_definitions', risk_section)
+                self.assertIn('maximum over common supported events', risk_section)
+                self.assertIn('Do not sum them or compute a joint probability', risk_section)
 
     def test_synthetic_search_size_is_a_bound_not_a_runtime_label(self):
         # Fixture arithmetic only: no solver or performance claim is made.
@@ -88,14 +87,14 @@ class TestRiskReasoningPrompt(unittest.TestCase):
 
     def test_agent_guidance_reuses_evidence_without_extra_cross_task_notes(self):
         root = Path(__file__).resolve().parents[2]
-        skill = ' '.join((root / 'SKILL.md').read_text().split())
-        checks = ' '.join((root / 'references/self_check.md').read_text().split())
-        self.assertIn('do not persist extra solving notes for reuse across tasks', skill)
-        self.assertIn('Per-task scratch files are allowed', skill)
-        self.assertIn('batch necessary reads', skill)
-        self.assertIn('only a missing detail', checks)
-        self.assertIn('Neither H+=1 nor a missing G label requires another solve', checks)
-        self.assertIn('sufficient analytic, dual or other certificate', checks)
+        skill = ' '.join((root / 'SKILL.md').read_text(encoding='utf-8').split())
+        checks = ' '.join((root / 'references/self_check.md').read_text(encoding='utf-8').split())
+        self.assertIn('Use the configured Harness banks for cross-task memory; per-task scratch files are temporary.', skill)
+        self.assertIn('Limit API probes strictly to unconfirmed interface capabilities', skill)
+        self.assertIn('Reuse existing code checks, results, derivations and credible solver bounds.', skill)
+        self.assertIn('do not regenerate equivalent proofs', checks.lower())
+        self.assertIn('Neither H+=1 nor a missing G label requires extra solving', checks)
+        self.assertIn('Reuse a sufficient enumeration, bound or analytic proof', checks)
 
 
 if __name__ == '__main__':

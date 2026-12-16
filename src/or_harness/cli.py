@@ -378,9 +378,16 @@ def cmd_profile(args) -> int:
         coupling["health"] = _cir_health(coupling.get("cir"))
         result = {"profile": profile.to_dict(), "derivation": report,
                   "coupling": coupling}
-        from or_harness.adapters.solver import probe_all
-        result["environment"] = {"solvers": [p.to_dict() for p in probe_all()],
-            "executor": h.executor.capabilities() if hasattr(h.executor, "capabilities") else None}
+        from or_harness.adapters.solver import probe_all, verified_solver_capabilities
+        probed = probe_all()
+        executor_caps = (h.executor.capabilities()
+                         if hasattr(h.executor, "capabilities") else None)
+        result["environment"] = {
+            "solvers": [p.to_dict() for p in probed],
+            "executor": executor_caps,
+            "verified_capabilities": verified_solver_capabilities(
+                h.bank, solvers=probed, executor_caps=executor_caps),
+        }
         return _emit(result, _summarize_profile(profile, report, coupling))
     finally:
         h.close()
@@ -1167,15 +1174,10 @@ def cmd_induce(args) -> int:
                 relations.append(parsed)
         attributions = None
         if getattr(args, "attribute_effect", None):
-            attributions = []
-            for raw in args.attribute_effect:
-                try:
-                    parsed = json.loads(raw)
-                except json.JSONDecodeError as exc:
-                    return _fail(f"--attribute-effect must be JSON: {exc}", 2)
-                if not isinstance(parsed, dict):
-                    return _fail("--attribute-effect must be a JSON object", 2)
-                attributions.append(parsed)
+            try:
+                attributions = _parse_attribute_effect_args(args.attribute_effect)
+            except ValueError as exc:
+                return _fail(str(exc), 2)
         try:
             result = h.induce(dry_run=args.dry_run, force=args.force,
                               notes=notes, verify=verify,
@@ -1635,16 +1637,11 @@ def cmd_close_episode(args) -> int:
     try:
         effect_attributions = None
         if getattr(args, "attribute_effect", None):
-            effect_attributions = []
-            for raw in args.attribute_effect:
-                try:
-                    item = _load_json_arg(raw)
-                except (ValueError, OSError, json.JSONDecodeError) as exc:
-                    return _fail(f"--attribute-effect must be JSON or a JSON "
-                                 f"file: {exc}", 2)
-                if not isinstance(item, dict):
-                    return _fail("--attribute-effect must be a JSON object", 2)
-                effect_attributions.append(item)
+            try:
+                effect_attributions = _parse_attribute_effect_args(
+                    args.attribute_effect)
+            except ValueError as exc:
+                return _fail(str(exc), 2)
         result = h.close_episode(
             args.task, args.episode, terminal_state=args.terminal,
             execution_id=getattr(args,'execution',None),
@@ -1727,6 +1724,25 @@ def cmd_close_episode(args) -> int:
         h.close()
 
 
+def _parse_attribute_effect_args(raw_values) -> List[Dict[str, Any]]:
+    """Parse --attribute-effect JSON object(s) or JSON file(s) uniformly."""
+    items: List[Dict[str, Any]] = []
+    for raw in raw_values:
+        try:
+            parsed = _load_json_arg(raw)
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"--attribute-effect must be JSON or a JSON file: {exc}") from exc
+        if isinstance(parsed, dict):
+            items.append(parsed)
+        elif isinstance(parsed, list) and all(isinstance(x, dict) for x in parsed):
+            items.extend(parsed)
+        else:
+            raise ValueError(
+                "--attribute-effect must be a JSON object or list of JSON objects")
+    return items
+
+
 def _entry_usage_summary(result):
     """The close-out's entry-utility review, as one short sentence.
 
@@ -1743,15 +1759,19 @@ def _entry_usage_summary(result):
             f"{item['entry_id']}@"
             + ",".join(str(v["version"]) for v in item["versions"])
             for item in usage["entries"][:5])
-        parts.append(
-            f"Entries adopted in this episode: {usage['n_entries']} "
-            f"({adopted}); {usage['n_adoptions']} adoption(s), "
-            f"{review.get('n_pending', 0)} without a current effect "
-            "judgement. Review each use and record it with "
-            "`close-episode --attribute-effect` (also when H+ = 0): a "
-            "refuting judgement pauses the version, and keep/demote/"
-            "promote is your management decision; retiring stays the "
-            "explicit `orx retire`.")
+        n_pending = int(review.get("n_pending", 0) or 0)
+        if n_pending > 0:
+            parts.append(
+                f"Entries adopted in this episode: {usage['n_entries']} "
+                f"({adopted}); {usage['n_adoptions']} adoption(s), "
+                f"{n_pending} without an effect judgement. Optional: submit "
+                "`close-episode --attribute-effect` (version and unambiguous "
+                "episode execution_id auto-bind) only when new attributable "
+                "evidence exists; skipping is legal otherwise.")
+        else:
+            parts.append(
+                f"Entries adopted in this episode: {usage['n_entries']} "
+                f"({adopted}); {usage['n_adoptions']} adoption(s), all judged.")
     if result.get("effect_attributions"):
         parts.append(
             f"Recorded {len(result['effect_attributions'])} effect "

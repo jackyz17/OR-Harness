@@ -465,13 +465,20 @@ The prediction-time baseline stays frozen. If it is unavailable, report that gap
 
 For an adopted rule, pass `execute --used-entry-ids ENTRY@VERSION`. An omitted
 declaration leaves use unknown; pass `--used-entry-ids ''` to declare no
-adoption. The version is resolved from the frozen `used_entries` declaration,
-so you do not re-type it for every judgement.
+adoption. Keep three layers strictly distinct: (1) adoption (`used_entries`),
+(2) observable effect verdict (`--attribute-effect`, optional), and
+(3) supporting/revising evidence or lifecycle decisions (`rule_assessments`,
+`lifecycle_action`, or `induce --submission`). Adoption alone never establishes
+effectiveness. The version — and on `close-episode`, an unambiguous episode
+`execution_id` — auto-resolves from the frozen `used_entries` declaration,
+so you do not re-type it or maintain separate sidecar attribution files.
+When no rule was adopted or no new attributable evidence arose, legally skip
+`--attribute-effect`.
 
 At `close-episode`, read `result.entry_usage`: `entries[]` lists the adopted
 `(entry, version)` with read-time utility totals and an `inspect_ref`, and
-`effect_review.pending` names adoptions with no current valid judgement. Record
-the judgement in the same close-out call (works for H+ = 0):
+`effect_review.pending` names adoptions with no current valid judgement (optional).
+Record a supported judgement in the same close-out call (works for H+ = 0):
 
 Read the entry's UTILITY summary with `orx inspect --bank strategic --entry N`
 (`result.utility`, and the same block inside `rule_history.utility`):

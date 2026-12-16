@@ -204,7 +204,9 @@ def recall_rule(entry, profile):
     Versioned bodies are hydrated by StrategicBank; legacy content keeps its
     existing compatibility reader. No publication or predicate is inferred.
     """
-    from or_harness.strategy.applicability import machine_applicability
+    from or_harness.strategy.applicability import (
+        machine_applicability, structural_scope_check,
+    )
     from or_harness.core.schema import claim_evidence_refs, claim_scope_tasks
     rule = entry.rule or {}
     claim = entry.claim or {}
@@ -219,6 +221,7 @@ def recall_rule(entry, profile):
         "predicates": copy.deepcopy(entry.predicates),
         "applicability": copy.deepcopy(entry.applicability),
         "structural_match": machine_applicability(profile, entry.predicates),
+        "structural_scope": structural_scope_check(profile, entry.applicability),
         "published": entry.is_published, "status": entry.status,
         "verification_state": entry.verification_state,
         "support": {"statistical_n": entry.support_n,
@@ -226,6 +229,10 @@ def recall_rule(entry, profile):
                     "distinct_tasks": len(claim_scope_tasks(entry))},
         "risk_conditions": copy.deepcopy(entry.risk_conditions),
         "adoption_state": "not_adopted",
+        "usage_policy": (
+            "scoped experience, not a mandatory command: adopt only when `when` "
+            "and structural scope hold; verified status never requires "
+            "unconditional execution or duplicate equivalent proofs"),
     }
 
 

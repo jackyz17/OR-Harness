@@ -15,6 +15,11 @@ def content(convention, value=.8):
     return {"benefit": {**{k: convention[k] for k in ("kind", "metric", "unit")},
                         "value": value, "baseline": {"kind": "unknown"}},
             "cost": {"output_tokens": 100, "tool_calls": 2, "remaining_latency_s": 1, "retries": 0},
+            "risk": {"events": [
+                {"event": "implementation_failure", "probability": 0.05, "basis": "contract fixture"},
+                {"event": "environment_failure", "probability": 0.02, "basis": "contract fixture"},
+                {"event": "timeout", "basis": "No applicable host wall-clock bound is supplied."},
+            ]},
             "capability_gain": {"decision": 0, "basis": ["contract fixture"]}}
 
 
@@ -262,7 +267,7 @@ class TestBuild73Joint(HarnessTestCase):
         self.assertEqual(len(seen), 1)
         body, request = seen[0]
         self.assertEqual(request["prediction_protocol"], JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION)
-        self.assertIn("JOINT COMPARISON", body["messages"][0]["content"])
+        self.assertIn("START WITH THE NEXT OBSERVATION", body["messages"][0]["content"])
         self.assertNotIn("request_size", request)
         self.assertNotIn("request_diagnostics", request)
 

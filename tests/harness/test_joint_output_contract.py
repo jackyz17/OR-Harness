@@ -178,34 +178,32 @@ class TestJointOutputContract(HarnessTestCase):
 class TestJointFormatPrompt(unittest.TestCase):
     def test_counterfactual_prompt_and_joint_comparison_share_the_signal_body(self):
         joint = JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
-        comparison = joint[joint.index('JOINT COMPARISON:'):joint.index('You are a world model')]
-        self.assertEqual(joint.count('COUNTERFACTUAL REASONING'), 1)
-        self.assertEqual(joint.count('COST REASONING'), 1)
-        self.assertIn('every candidate before selective refinement', comparison)
-        self.assertTrue(joint.endswith(STRATEGY_OUTCOME_SYSTEM_PROMPT
-            .replace('under the wm-so/1', 'under the wm-so-joint/1')
-            .replace('and ONE candidate strategy', 'and a set of candidate strategies')))
+        single = STRATEGY_OUTCOME_SYSTEM_PROMPT
+        self.assertEqual(joint.count('START WITH THE NEXT OBSERVATION'), 1)
+        self.assertEqual(joint.count('MATHEMATICAL STOP RULE'), 1)
+        self.assertEqual(
+            joint.split('START WITH THE NEXT OBSERVATION', 1)[1].split('FINAL RESPONSE |', 1)[0],
+            single.split('START WITH THE NEXT OBSERVATION', 1)[1].split('FINAL RESPONSE |', 1)[0],
+        )
 
     def test_format_requires_exact_coverage_flat_items_and_internal_check_only(self):
-        for text in ('ONLY root field is predictions', 'JSON array of exactly N items',
-                     'ONE independent, flat candidate prediction object', 'never omit, duplicate or merge',
-                     'candidate_id and candidate_digest verbatim', 'output_contract.item_fields',
-                     'Do not nest other candidates', 'use candidate IDs as JSON field names',
-                     'check complete candidate coverage', 'output no check steps or new fields',
-                     'existing signal contracts', 'missing-value semantics'):
+        for text in ('FINAL RESPONSE | wm-so-joint/1',
+                     'predictions as its only root key',
+                     'JSON array of exactly output_contract.candidate_count items',
+                     'every requested candidate_id exactly once',
+                     'candidate_id, candidate_digest and flat prediction fields',
+                     'output_contract.item_fields',
+                     'No extra fields',
+                     'Use only finite JSON numbers',
+                     'numeric benefit.value and a benefit.baseline object with a valid kind',
+                     'match every cost key to cost_basis and include every binary H+ decision'):
             self.assertIn(text, JOINT_OUTPUT_FORMAT_INSTRUCTIONS)
 
     def test_two_candidate_example_is_valid_json_with_only_placeholder_identity(self):
-        example = next(line for line in JOINT_OUTPUT_FORMAT_INSTRUCTIONS.splitlines()
-                       if line.startswith('{"predictions":'))
-        parsed = json.loads(example)
-        self.assertEqual(set(parsed), {'predictions'})
-        self.assertEqual(len(parsed['predictions']), 2)
-        for row in parsed['predictions']:
-            self.assertEqual(set(row), {'candidate_id', 'candidate_digest'})
-            self.assertTrue(all(isinstance(v, str) and v.startswith('PLACEHOLDER_') for v in row.values()))
-        self.assertIn('NOT actual predictions', JOINT_OUTPUT_FORMAT_INSTRUCTIONS)
-        self.assertIn('NOT complete predictions', JOINT_OUTPUT_FORMAT_INSTRUCTIONS)
+        # D.2-G specifies the output schema concisely without repeating a placeholder JSON stub.
+        self.assertIn('FINAL RESPONSE | wm-so-joint/1', JOINT_OUTPUT_FORMAT_INSTRUCTIONS)
+        self.assertIn('Return the forecasts only.', JOINT_OUTPUT_FORMAT_INSTRUCTIONS)
+        self.assertNotIn('PLACEHOLDER_', JOINT_OUTPUT_FORMAT_INSTRUCTIONS)
 
 
 if __name__ == '__main__':

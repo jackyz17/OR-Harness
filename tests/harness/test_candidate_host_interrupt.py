@@ -352,7 +352,7 @@ class TestCandidateHostStop(InterruptCase):
                 request = json.loads(provider.bodies[0]["messages"][1]["content"])
                 wall = request["prediction_context"]["execution_constraints"]["host_wall_clock"]
                 prompt = " ".join(provider.bodies[0]["messages"][0]["content"].split())
-                self.assertIn("R.timeout is forced termination of the open candidate", prompt)
+                self.assertIn("Estimate only forced wall-clock termination", prompt)
                 self.assertIn("execution_constraints.host_wall_clock", prompt)
                 self.assertNotIn("Timeout/environment target the FIRST formal Execute", prompt)
                 self.assertNotIn("Agent analysis, probing, code writing and repeated tool calls are not timeout labels", prompt)
@@ -371,7 +371,11 @@ class TestCandidateHostStop(InterruptCase):
                 def mutate(payload):
                     rows = payload["predictions"]
                     for row in rows.values() if isinstance(rows, dict) else rows:
-                        row["risk"] = {"events": [{"event": "timeout", "probability": None}]}
+                        row["risk"] = {"events": [
+                            {"event": "timeout", "probability": None, "basis": "No applicable host wall-clock bound is supplied."},
+                            {"event": "implementation_failure", "probability": 0.05, "basis": "fixture"},
+                            {"event": "environment_failure", "probability": 0.02, "basis": "fixture"},
+                        ]}
                 provider.mutate = mutate
                 self.h.world_model = self.h.strategy_predictions.provider = provider
                 self.task["task_id"] = "unknown-clock-" + mode

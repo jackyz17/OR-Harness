@@ -1257,8 +1257,9 @@ def episode_entry_usage(harness, task_id, episode_id):
                 # a guess.
                 continue
             key = None if version is None else int(version)
-            adopted.setdefault(str(entry_id), {}).setdefault(
-                key, []).append(execution_id)
+            bucket = adopted.setdefault(str(entry_id), {}).setdefault(key, [])
+            if execution_id not in bucket:
+                bucket.append(execution_id)
     entries = []
     pending = []
     for entry_id in sorted(adopted, key=lambda value: (
@@ -1330,22 +1331,49 @@ def episode_entry_usage(harness, task_id, episode_id):
             "inspect_ref": ("orx inspect --bank strategic --entry "
                             + entry_id),
         })
+    n_adoptions = sum(len(ids) for versions in adopted.values()
+                      for ids in versions.values())
+    review_status = (
+        "skipped_no_adoption" if n_adoptions == 0
+        else "complete" if not pending
+        else "optional_pending")
     return {
         "entries": entries,
+        "adopted": bool(entries),
         "n_entries": len(entries),
-        "n_adoptions": sum(len(ids) for versions in adopted.values()
-                           for ids in versions.values()),
+        "n_adoptions": n_adoptions,
+        "attribution_protocol": "cli:--attribute-effect",
         "effect_review": {
+            "protocol": "cli:--attribute-effect",
+            "status": review_status,
+            "skip_allowed": True,
             "pending": pending,
             "n_pending": len(pending),
-            "note": ("this episode adopted these entry versions; record how "
-                     "each use turned out with `close-episode "
-                     "--attribute-effect` (also valid when H+ = 0) or "
-                     "`induce --attribute-effect`. A judgement is optional: "
-                     "leaving an adoption unjudged keeps it UNKNOWN, never "
-                     "neutral-by-default. A refuting verdict pauses the "
-                     "version; an explicit keep/demote/promote remains the "
-                     "agent's management decision."),
+            "auto_binding": (
+                "version and unambiguous episode execution_id resolve "
+                "automatically from frozen execution_features.used_entries"),
+            "layers": {
+                "adoption": (
+                    "declared in executions.execution_features.used_entries; "
+                    "adoption alone never proves effectiveness"),
+                "effect": (
+                    "optional agent verdict via --attribute-effect "
+                    "(helped|neutral|unrelated|refuting); legally skipped "
+                    "when no rule was adopted or no new attributable evidence "
+                    "arose"),
+                "evidence_and_lifecycle": (
+                    "rule_assessments, lifecycle_action (keep|demote|promote), "
+                    "or induce --submission (revision|evidence_added)"),
+            },
+            "note": ("this episode adopted these entry versions; record an "
+                     "effect judgement with `close-episode --attribute-effect` "
+                     "(also valid when H+ = 0) or `induce --attribute-effect` "
+                     "only when new attributable evidence exists. Skipping is "
+                     "legal when no rule was adopted or no new attributable "
+                     "effect was observed: leaving an adoption unjudged keeps "
+                     "it UNKNOWN, never neutral-by-default. A refuting verdict "
+                     "pauses the version; an explicit keep/demote/promote "
+                     "remains the agent's management decision."),
         },
         "note": ("read-time summary of the entries THIS episode actually "
                  "adopted, resolved from their frozen used_entries; the full "
@@ -1389,12 +1417,15 @@ def record_effect(harness,entry_id,item):
     data={k:copy.deepcopy(v) for k,v in item.items() if k not in ('at','execution_id')}
     data['version_basis']='frozen_adoption' if version else 'unknown'
     with harness.store.transaction():
+        exec_id=item.get('execution_id')
         old=[e for e in event_records(harness.store,entry_id,version) if e['kind']=='effect']
+        old_same=[e for e in old if e.get('execution_id')==exec_id]
         signature=digest(data)
-        if old and old[-1].get('assessment_signature')==signature and old[-1].get('execution_id')==item.get('execution_id'):
-            return old[-1]
-        data.update(assessment_signature=signature,previous_effect_id=old[-1]['event_id'] if old else None)
-        event,_=append_event(harness.store,entry_id,version,'effect',execution_id=item.get('execution_id'),data=data)
+        if old_same and old_same[-1].get('assessment_signature')==signature:
+            return old_same[-1]
+        data.update(assessment_signature=signature,
+                    previous_effect_id=old_same[-1]['event_id'] if old_same else None)
+        event,_=append_event(harness.store,entry_id,version,'effect',execution_id=exec_id,data=data)
         merged=[]
         if action and version:
             entry,transitions=harness.sbank.apply_lifecycle_action(entry_id,action,

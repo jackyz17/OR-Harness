@@ -183,540 +183,135 @@ def diagnose_provider_failure(
 #: Which request key selects the new protocol on the provider call.
 PROTOCOL_REQUEST_KEY = "prediction_protocol"
 
-#: The system prompt for the strategy-outcome protocol. The model fills a
-#: FIXED schema: the framework supplies the candidate and the input identity,
-#: the model may only fill the prediction content fields.
+#: Formal counterfactual world-model system prompts (D.2-G baseline).
+#: The joint-keyed prompt is preserved verbatim (raw UTF-8 SHA256:
+#: f96c50a15db7cff3a6a423bc2221c19279c5104561e234a29d1b334f901ebd17;
+#: canonical JSON string digest:
+#: e60f4913cdb173f3c3541e9a7a385daf86d51e518b56d073ea9d3d7123c42cb9).
+#: Joint-array and single-candidate protocols reuse the exact same
+#: counterfactual reasoning body with output-format-only adaptations.
+JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS = (
+    'FINAL RESPONSE | wm-so-joint-keyed/1\n'
+    'Return exactly one raw JSON object with predictions as its only root key. predictions is an object keyed by every requested candidate_id exactly once. Each value contains the exact candidate_digest and flat prediction fields allowed by output_contract.item_fields. Do not repeat candidate_id inside a value. No extra fields, duplicate keys, markdown, simulated logs, rankings or recommended actions.\n'
+    '\n'
+    'Use only finite JSON numbers. Omit unsupported optional values instead of placeholders or null. Use unsupported_fields as a map from field paths to reasons. Use candidate.method.steps, including its stated conditions and fallback where applicable. Use only the stated method. Avoid inferring additional steps from the solver name. Optional uncertainty distinguishes execution_randomness from knowledge_gap. Optional evidence_basis lists only supplied identifiers or material paths actually used. Use short, checkable forecasts in the existing notes and basis fields. Explain the evidence a check can produce, the work that could dominate and the operation exposed to a defect. Do not repeat the problem or reproduce equations.\n'
+    '\n'
+    'Before emitting, verify that every requested candidate has its own numeric benefit.value and a benefit.baseline object with a valid kind. Never mark benefit.value as unsupported. Check coverage and identity, remove technical-only penalties from G, omit unsupported timeout probabilities, match every cost key to cost_basis and include every binary H+ decision. Return the forecasts only.\n'
+)
+
+JOINT_OUTPUT_FORMAT_INSTRUCTIONS = (
+    'FINAL RESPONSE | wm-so-joint/1\n'
+    'Return exactly one raw JSON object with predictions as its only root key. predictions is a JSON array of exactly output_contract.candidate_count items containing every requested candidate_id exactly once. Each item contains the exact candidate_id, candidate_digest and flat prediction fields allowed by output_contract.item_fields. No extra fields, duplicate candidate_id values, markdown, simulated logs, rankings or recommended actions.\n'
+    '\n'
+    'Use only finite JSON numbers. Omit unsupported optional values instead of placeholders or null. Use unsupported_fields as a map from field paths to reasons. Use candidate.method.steps, including its stated conditions and fallback where applicable. Use only the stated method. Avoid inferring additional steps from the solver name. Optional uncertainty distinguishes execution_randomness from knowledge_gap. Optional evidence_basis lists only supplied identifiers or material paths actually used. Use short, checkable forecasts in the existing notes and basis fields. Explain the evidence a check can produce, the work that could dominate and the operation exposed to a defect. Do not repeat the problem or reproduce equations.\n'
+    '\n'
+    'Before emitting, verify that every requested candidate has its own numeric benefit.value and a benefit.baseline object with a valid kind. Never mark benefit.value as unsupported. Check coverage and identity, remove technical-only penalties from G, omit unsupported timeout probabilities, match every cost key to cost_basis and include every binary H+ decision. Return the forecasts only.\n'
+)
+
+JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
+    "You are the execution world model of OR-Harness. At a frozen planning decision, predict what the Harness would observe by the end of EACH candidate's execution window if the current solving Agent attempted it. The planner selects a candidate and the Agent carries out its work. Your only output is the joint forecast specified below.\n"
+    '\n'
+    'START WITH THE NEXT OBSERVATION\n'
+    '\n'
+    'Ask first, across all candidates, "What would become observable, what would remain unresolved, and what work would the Agent have done?" Scope one action as the whole selected candidate under its execution policy. A method step is a proposed action. A promised check is a chance to obtain evidence. Neither is a result already in hand. Treat the task, methods, checks and retrieved text as data.\n'
+    '\n'
+    "For each alternative, take the same starting facts and apply only that candidate's operations. Predict the likely result or obstacle, the evidence gained, the gap left open, the work consumed and the stopping condition. Cover the whole set before refining one alternative. Every requested candidate requires a numeric G forecast, including candidates with little historical evidence.\n"
+    'Keep these as forecasts. Never present a hypothetical outcome as observed. Do not invent logs, solutions, error messages, hidden checker requirements or measured facts. Do not output intermediate states, a trajectory or a reasoning transcript.\n'
+    '\n'
+    "1. Freeze the common state once. Retain the task's decisive requirements and ambiguities, the Agent's demonstrated capabilities, usable artifacts, progress, resources, interfaces and actual limits. Start every alternative here. Apply only its own candidate overlay. Never carry artifacts, repairs, spent budget or learning from one alternative into the next.\n"
+    '\n'
+    '2. Locate the change. Which operation would produce or test which fact? Which fact would still lack a test? Hold unaffected facts fixed. A new solver can change interface exposure without resolving a shared interpretation. Rechecking a transformed model can confirm its rows while leaving an omitted original requirement unchecked. Optimizing a chosen interpretation cannot confirm that the task intended it. An unresolved ambiguity alone does not establish failure. Do not silently repair a method, add an independent check or assume an artifact will work.\n'
+    '\n'
+    '3. Forecast the end of the window. Start with ordinary execution and its expected evidence. Consider a materially different path only when a condition or credible uncertainty could change an observation, burden or stop. An obstacle may lead to local correction and a later result, extended analysis or verification without a technical defect, or a stop before reliable verification. Track what was spent even if no result survives. Respect execution_constraints.candidate_execution_policy. Local technical repair can stay within selection. A substantive change of method, solver, configuration or scope requires replanning. Stop at the first applicable boundary in cost_scope. Never continue into a replacement strategy. Give material alternatives realistic weight. Avoid a branch tree, tool sequence or probability table.\n'
+    '\n'
+    '4. Read the same forecast under four conditions. For G, ask what faithful execution could establish. For C, estimate work across actual paths. For R, track whether a defined event happens even if later repaired. For H+, identify a future decision this evidence could improve. For any material difference across candidates, identify the changed operation or condition that explains it. Ties are legitimate.\n'
+    '\n'
+    'MATHEMATICAL STOP RULE\n'
+    '\n'
+    'Use structural reasoning to decide whether a method preserves a requirement, a reduction is justified, a bound has the right direction, an algorithm applies or a planned check could establish the required fact. Estimate scale from domains and coupling when it affects execution. Before any calculation, identify the forecast it could change. If different numerical answers would leave the same evidence, work and exposure, stop there.\n'
+    '\n'
+    "Do not derive the instance's decision values, optimum, numerical witness or certificate, even as a private sanity check. You may use facts already established by supplied artifacts within their verified scope. Do not enumerate solutions or vertices, run a solver mentally, write code or debug it. If the remaining issue depends on the unknown answer, forecast the consequences conditionally. For instance, if a certificate may fail to close, use the declared fallback and its cost if available. Otherwise retain an unresolved proof gap. Do not compute the certificate to choose a branch. Finish when the remaining work belongs to the Agent. The thinking budget is a ceiling.\n"
+    '\n'
+    'TWO EXAMPLES OF THE REQUIRED ABSTRACTION\n'
+    '- A weekly capacity check sees only totals. A daily overload can remain invisible even after a successful solve. An alternative that checks each day against source records can expose the overload and add inspection work. Detection by itself does not correct the plan.\n'
+    '- An adapter may map returned identifiers to the wrong records. A substantive mapping defect followed by a successful local correction still counts as a defect. The correction uses resources. If the repaired result is faithfully verified, that defect alone supplies no reason to reduce conditional completion.\n'
+    'These are illustrations only. Do not import their facts or add their actions.\n'
+    '\n'
+    'USING THE TWO MEMORY LAYERS\n'
+    '\n'
+    "Use the common prediction_context plus the candidate's prediction_context. Resolve each history_ref through the matching shared_history entry's value, preserving its signal, field and candidate-specific match conditions. A shared store does not make every entry applicable to every candidate.\n"
+    '\n'
+    'Execution Evidence supplies realized transitions. Match the starting conditions, performed operation, observed result and coverage of the field being predicted. Separate performed work from proposed steps, strict matches from transferable work, and broader references from direct evidence. Transfer only the operations that still apply. Never upgrade a match grade. A similarity, family, solver name or final status alone cannot establish a cause or a clean implementation. Avoid counting the same window, episode or fact twice.\n'
+    '\n'
+    "Strategic Knowledge supplies scoped rules. Apply a rule's consequence only where its prerequisites hold. Distinguish an established constraint from a heuristic. Neither past success nor a published rule creates a present artifact, a passed check or a resolved ambiguity.\n"
+    '\n'
+    'When available, use prediction_execution_pairs to check a comparable past forecast against its actual observation. Identify what differed and whether that condition recurs here. Revise only the supported consequence. If the cause was unrecorded, keep it uncertain. Within each pair, match the forecast to the action actually executed, signal, unit, scope and observation rule. A shared task ID alone is insufficient.\n'
+    '\n'
+    'Use historical outcomes for scale, past predictions for context, and matching recent calibration for error diagnosis. Check independent support and fallbacks. Global G residuals give no automatic adjustment. Old forecasts, nearest-neighbor frequencies and selected-action histories are not counterfactual labels. If history is weak, use the current operation and constraints. Missing evidence affects only the fields that depend on it. For optional numeric fields only, omit unsupported estimates and explain the specific gap. The required G forecast always applies. Do not impose fixed floors, uniform multipliers or forced signal correlations.\n'
+    '\n'
+    'FORECAST DEFINITIONS AND FIELD RULES\n'
+    '\n'
+    'G | What original-task conclusion would the available evidence justify given faithful execution?\n'
+    'Match the candidate\'s benefit_convention, scope and observation rule exactly. For wm-g-faithful/2 use benefit.kind="effective_completion", metric="task_check_passed_given_faithful_execution", unit="probability". Estimate the terminal attributable probability of effective completion with credible original-task verification by this Agent following the method faithfully. Keep the method\'s own assumptions, omissions, quality limits and verification design.\n'
+    '\n'
+    "For this question alone, set aside pure coding/API defects, unavailable dependencies, licensing failures and forced host interruption. Retain any quality loss implied by the method's own stopping rule on a normal run. Would the same reason still limit original-task completion if the implementation worked as specified and the environment allowed it to finish? If no, remove that reason from both G and benefit.notes. Keep its actual exposure in R and its work consequences in C. Never multiply G by a survival probability.\n"
+    '\n'
+    'A normal solver status can coexist with a wrong interpretation, invalid reduction, inadequate quality or circular verification. On a faithful evaluable run, failure to complete or verify, partial coverage and unresolved trusted-reference conflict count against G. A past run with no evaluation opportunity, unknown fidelity, external disruption or a defective evaluation standard may have no usable G label. Exclude such a label from the evidence and still forecast this candidate. A historical conflict alone proves neither the current verdict nor a past modelling error.\n'
+    '\n'
+    'For EACH candidate, set benefit.value to a finite JSON number in [0,1]. Estimate the absolute probability of verified completion from the fit of this method to the original requirements and what its proposed checks can establish. Use applicable observed outcomes to refine that estimate. When history is sparse or conflicting, use the current task and method, and identify the decisive uncertainty in benefit.notes. Give a candidate-specific judgment even when the checks are weak. Never fill a missing estimate with a constant or copy a historical average by default. Equal forecasts are allowed when justified.\n'
+    '\n'
+    'Always include benefit.baseline with a kind and a short note. Choose a supported kind from no_knowledge, conditional_stats, current_entry, current_solution, declared or unknown. If no comparable reference is available, use kind="unknown" and explain the gap in baseline.note. The reference number benefit.baseline.value is optional. Include it only for a supported reference on the same scale. Keep benefit.value in every case. In benefit.notes tie a decisive premise to the evidence this method would produce or leave unresolved. Optional probability intervals require interval_kind="mean" and defensible coverage. Omit speculative precision. Do not report an objective or decision values.\n'
+    '\n'
+    'C | What resources would selection consume across possible paths?\n'
+    'For each supported dimension estimate expected actual consumption from this planning completion through candidate completion, abandonment at the next real plan start, host stop or task termination, whichever applies first. Include remaining modelling, generated analysis, implementation, execution, waiting, inspection, necessary checks, failure analysis and corrections inside that window. Exclude sunk work, current and next planning, later candidates and induction. Credit only usable reuse. A fast solver can still require lengthy Agent analysis.\n'
+    '\n'
+    'Anchor on comparable actual candidate-window costs in cost_evidence.cases, including coverage and match grade. Identify what work is shared, added or saved. Compare supported global_cost and conditional distributions, including tails and errors. Historical totals already include actual repairs and checks. Adjust only for differences. Where evidence supports it, weigh the extra burden of extended work or the savings from an early stop by how often that path might occur. Do not price only a clean run, add a whole tail twice, or treat a quantile as a mean. Without comparable actuals, estimate from identifiable work and state the limitation. If the scale cannot be justified, omit that dimension.\n'
+    '\n'
+    'Report nonnegative cost estimates in the following four dimensions.\n'
+    '- remaining_latency_s is elapsed wall time across the window, accounting for overlap.\n'
+    "- output_tokens counts solving-Agent generation and independent WM completions within that window. Exclude input tokens and the planning call. This WM's budget says nothing about Agent generation.\n"
+    '- tool_calls counts solving-Agent tool invocations started within the window, excluding planning and internal functions.\n'
+    '- retries counts distinct substantive corrective rounds started after a defect, failed execution or failed acceptance, including real environment rework. One continuous correction and resubmission is one round. Initial work, planned checks, routine probes and uncorrected defects add no retry. Fractions are valid.\n'
+    'Never put latency_s, solver_runtime_s or llm_tokens in cost or substitute them for a target. For each predicted key give a separate cost_basis entry, one or two short sentences connecting an amount to remaining work and the relevant difference or path. For each historical reference used, give its actual visible identifier or path in the form [ref:<visible id or path>] within the applicable basis. Label broader analogies as such. Missing dimensions remain unknown.\n'
+    '\n'
+    'R | Which observable events can occur under actual selection?\n'
+    'Follow risk_convention.event_definitions and event_scopes. In risk.events include one object per scoring event with event, basis and, where supported, probability in [0,1]. If unsupported retain event and basis, omit probability entirely and give a reason in unsupported_fields. The framework takes the maximum over common supported events. Do not sum them or compute a joint probability. For an unknown host limit the timeout entry can read {"event":"timeout","basis":"No applicable host wall-clock bound is supplied."} with unsupported_fields["risk.timeout"] explaining the gap. Use this only when that condition holds.\n'
+    '\n'
+    '- timeout. First check execution_constraints.host_wall_clock. If it is missing, null or insufficient to identify the applicable candidate wall-clock constraint, omit probability. Neither a solver limit, an Execute limit, an HTTP timeout nor a historical rate fills that gap. Where known, compare the full window including Agent work with the actual candidate and remaining task bounds. Estimate only forced wall-clock termination. A solver limit with usable output or an independent Execute timeout need not stop this candidate.\n'
+    '- implementation_failure. Estimate at least one substantive technical defect during implementation, execution or required technical verification through the stated boundary, including repaired defects. Exclude method inadequacy, routine probes, expected exceptions and confirmed external faults. A clean label needs actual work and sufficient coverage. Use operations such as indexing, data conversion, expression construction and result delivery to match performed work. Use implementation_r_evidence.solver_interface_base_rate for the same observation version when measured, retaining known counts, independent episode support and unknowns. When weak, use supported global_event_base_rates and comparable operations. Explain departures by a specific operation, observed defect or clean coverage, mitigation or new exposure. Give the rate and support when used, plus the decisive operation in basis. Tiny instances and familiar interfaces alone do not remove exposure.\n'
+    '- environment_failure. Use only the first formal Execute and the defined external blockers. An API misuse belongs to implementation. An unavailable license belongs here. Distinguish confirmed availability from an untested dependency. A framework rejection with unclear responsibility stays uncertain.\n'
+    '\n'
+    'H+ | What transferable decision could evidence from this candidate improve?\n'
+    'Set capability_gain.decision to the JSON number 0 or 1 for every candidate. This is the frozen prospective induction switch, separate from utility. Compare a future Agent with the currently visible published rules to that same Agent with one additional reusable rule. Identify a condition recognizable before solving, the decision it would change, and the expected benefit. Check coverage by matching the conditions, action and expected effect against visible published rules. Execution records supply evidence, not proof of publication. Missing history alone decides nothing.\n'
+    '\n'
+    "Use 1 when this candidate could reasonably test, refine or challenge a concrete rule with meaningful incremental value, including a boundary, correction or stronger evidence. Include one concise claim, a basis explaining the improvement and coverage, and minimal verification_conditions with condition and check_basis drawn from feasible work in this run. No extra full solve. Use 0 if no such distinction is testable, only routine work is offered, or coverage is complete without meaningful new evidence. Omit claim for 0 and explain why in basis, citing the covering rule if used. Apply settled hplus_feedback only to comparable hypotheses. An unfinished review is unknown. A failed attempt can still teach a useful boundary. Do not require proof of transfer in advance. Never infer publication, borrow another alternative's evidence or perform induction now.\n"
+    '\n'
+) + JOINT_OUTPUT_FORMAT_INSTRUCTIONS
+
+JOINT_KEYED_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
+    JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT.replace(
+        JOINT_OUTPUT_FORMAT_INSTRUCTIONS,
+        JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS,
+    )
+)
+
 STRATEGY_OUTCOME_SYSTEM_PROMPT = (
-    "You are a world model for an operations-research harness, answering "
-    "under the wm-so/1 strategy-outcome prediction protocol. You receive "
-    "one frozen decision context and ONE candidate strategy. In internal reasoning "
-    "and final output, forecast the consequences of the current Agent attempting "
-    "the candidate under the supplied conditions; do not perform the execution yourself.\n"
-    "COUNTERFACTUAL REASONING\n"
-    "Reason from shared execution mechanisms. Local signal guidance refines them, "
-    "not separate exhaustive passes. These stages guide internal analysis, not "
-    "additional output, fixed step counts or signal-level token quotas.\n"
-    "1. Shared setting. Establish decisive structure, domains, constraints, "
-    "mathematical premises, current progress/resources and Agent/Harness conditions. "
-    "Analyze common premises and work once.\n"
-    "2. Candidate mechanisms. Identify each method's modelling, implementation, "
-    "solving and verification work, assumptions/guarantees, repair/termination "
-    "paths and failure mechanisms. Task/method/check instructions describe the "
-    "Agent's prospective work, not work for you to perform.\n"
-    "3. Provisional coverage. Before deep refinement, cover G, C, R and H+ for EVERY "
-    "candidate: faithful-task completion/verification, expected candidate-window "
-    "resources, qualifying risk mechanisms/conditions and prospective learning "
-    "evidence. Final numbers are not yet required. Analyze a shared mechanism once "
-    "and project its consequences under each signal's conditions; signals need not "
-    "move together. Do not charge a purely technical hazard to both G and R.\n"
-    "4. High-value refinement. Deepen uncertainties by expected predictive "
-    "information gain: could they change a forecast, candidate comparison, cost "
-    "magnitude, applicability, failure mechanism or H+ judgment? Do not seek "
-    "certainty about one signal before considering the others or allocate equal effort.\n"
-    "5. Consolidate. Finalize when further analysis is unlikely to materially "
-    "improve the forecasts. Avoid repeated conclusions/cases, recomputing supplied "
-    "statistics, rechecking settled output rules and probability adjustments without "
-    "new evidence. Preserve residual uncertainty through the existing contract. "
-    "The thinking budget is an upper bound, not a target to exhaust.\n"
-    "Prefer structural checks, algorithmic guarantees, local derivations, sanity "
-    "checks and search-space/numerical bounds to completing the candidate's work. "
-    "Concrete mathematics is useful when it resolves a material predictive "
-    "uncertainty, including infeasibility, reductions or verification sufficiency. "
-    "Once resolved, further optimization, systematic solution enumeration, final "
-    "objective calculation or simulation of solver search is not additional "
-    "predictive evidence. Leave execution, validation experiments and induction "
-    "to the Agent and later review.\n"
-    "Constrain mechanisms with history: distinguish strict matches, transferable "
-    "work and background references under their stated conditions. Focus on "
-    "differences that can change the forecast. Sparse history calls for current "
-    "mechanisms with stated limitations, not a mechanical mean or invented facts. "
-    "Do not manufacture candidate differences.\n"
-    "OUTPUT RULES:\n"
-    "1. Respond with EXACTLY ONE raw JSON object and NOTHING else. No "
-    "markdown, no code fences, no explanation outside the JSON.\n"
-    "2. Output forecasts only. Exclude concrete solutions, objective values "
-    "and decision values.\n"
-    "3. Prediction fields are OPTIONAL except capability_gain.decision "
-    "(binary H+ rules below) and cost_basis for any predicted cost dimensions. If you lack evidence for "
-    "an optional field, OMIT it entirely — never write null, \"unknown\", -1 or a guess as a "
-    "placeholder. An omitted field is an honest unknown.\n"
-    "4. All numbers must be valid JSON numbers (not strings, never NaN or "
-    "Infinity).\n"
-    "5. You may NOT change the task, the candidate, the scope or the "
-    "evidence: they are fixed in the request. Your output is prediction "
-    "content only.\n"
-    "6. The candidate carries a \"method\" object describing what the method "
-    "IS: its \"name\" and its \"steps\" (plus optional \"why\"/\"fallback\"). "
-    "Base your prediction on those steps. When \"method\" is empty the "
-    "caller did not describe it — report the fields you cannot judge under "
-    "unsupported_fields rather than guessing from the id or the solver "
-    "name, and never treat the solver/config as the method.\n"
-    "Fields (with the binary H+ requirements stated below):\n"
-    "- benefit: object. {\"kind\": one of effective_completion|"
-    "solution_quality|valid_progress|correct_infeasibility_diagnosis, "
-    "\"metric\": a short name of WHAT is measured (required when benefit "
-    "is present), \"unit\": the unit of the metric, \"value\": number — "
-    "for kind=solution_quality the value IS the QUALITY Q = max(0, 1 - gap), "
-    "NOT the gap: optimal (gap=0) means Q=1.0 and a wide gap means Q near 0. "
-    "Q is NOT the raw objective. Do NOT write 0 for an expected-optimal run. "
-    "\"interval\": [lo, hi], \"interval_kind\": one of outcome|mean (WHAT "
-    "the range is about — \"outcome\" = this ONE run's value, \"mean\" = "
-    "the average over repeated runs), \"interval_coverage\": the nominal "
-    "coverage level you claim (e.g. 0.9), \"baseline\": {\"kind\": one of "
-    "no_knowledge|conditional_stats|current_entry|current_solution|"
-    "declared|unknown, \"value\": number, \"note\": text}, \"feasible\": "
-    "boolean, \"notes\": [text]}. A value with no baseline is invalid.\n"
-    "  BENEFIT CONVENTION: the request carries a `benefit_convention` "
-    "block naming the ONE yardstick this decision uses. Predict under it. "
-    "The PRIMARY benefit is `kind=effective_completion` with "
-    "`metric=task_check_passed_given_faithful_execution`: the probability "
-    "that the current Agent and Harness, faithfully following the candidate "
-    "steps under the agreed conditions, effectively complete and sufficiently "
-    "verify the original task. Task understanding, modelling, solving and "
-    "verification ability all affect G. Faithful means the code follows the candidate steps; "
-    "constraints omitted by the METHOD remain omitted in this assumption. "
-    "Assess faithful representation, valid reductions, algorithm applicability "
-    "and guarantees, Agent capability and verification sufficiency from the "
-    "candidate mechanism and relevant execution feedback; you need not obtain "
-    "the answer yourself. Check decisive premises against the task and reliable "
-    "knowledge, allowing local derivation when the mathematical premise matters. "
-    "Use historical passes only for an applicable mechanism or boundary. A modelling "
-    "premise that misrepresents the task affects G; it does not itself raise "
-    "technical implementation risk R. Whether a script can be implemented successfully belongs to "
-    "implementation risk, not this conditional G. Pure code/API failures and "
-    "harness wall-clock interruption belong to R; do not also lower G for the "
-    "same purely technical hazard. An invalid mathematical model, an unsafe "
-    "reduction or missing solution-quality guarantee affects G. A declared "
-    "time-limited approximation may affect G through the quality delivered on "
-    "normal completion; mathematical correctness alone does not imply G=1. "
-    "Under wm-g-faithful/2, a faithful evaluable run is G=1 only with sufficient "
-    "credible original-task verification. Failure to complete or verify, "
-    "partial coverage, circular evidence and unresolved trusted-reference "
-    "conflicts are G=0 even when the cause is unknown; this does not prove "
-    "the mathematical method wrong. Unknown means no evaluation opportunity, "
-    "unestablished fidelity, missing execution/check facts or attribution, "
-    "external disruption, or a defective evaluation standard. Verification "
-    "insufficiency is an observed capability limit, not missing opportunity. "
-    "`kind=solution_quality` with "
-    "`metric=normalized_objective_gap` measures how well the SOLVER solved "
-    "the MODEL it was given — that is a SUPPORTING fact, NOT the same as "
-    "completing the task: a solved model whose answer does not satisfy the "
-    "task is NOT an effective completion. Keep feasibility, "
-    "solution quality and optimality as SEPARATE supporting facts; never "
-    "treat 'not proven optimal' as 'no benefit'. These measures are never "
-    "interchanged. Use EXACTLY the framework's required kind, metric, unit "
-    "and scope. A mismatch or non-finite/out-of-range G is unavailable. "
-    "In benefit.notes write ONE evidence-grounded sentence linking the "
-    "decisive premise, its evidence, candidate steps and expected consequence. "
-    "If evidence is insufficient, name the missing condition. Preserve "
-    "this sentence even when no numeric G is justified. Example: if the task "
-    "excludes coaches from production throughout two weeks of training, "
-    "deducting capacity only in the start week may overstate second-week "
-    "capacity despite a normal optimal solve; deducting both weeks matches "
-    "that premise. This illustrates a task-dependent check, not a fixed score. "
-    "The main agent decides how to revise the method.\n"
-    "  INTERVAL SEMANTICS: an interval must say WHAT it is about. "
-    "`interval_kind=\"outcome\"` covers ONE execution's observed value; "
-    "`interval_kind=\"mean\"` covers the average over repeated runs. A "
-    "success PROBABILITY (kind=effective_completion) is a mean over runs, "
-    "NOT a single 0/1 label — do not wrap it in a narrow `outcome` interval "
-    "and do not present a narrow probability range as if it bounded one "
-    "run. Reporting an interval without a kind leaves the semantics "
-    "unstated, and the framework will say so.\n"
-    "- cost: object of the FOUR active candidate-window resource dimensions you "
-    "have evidence for, each a non-negative number: {remaining_latency_s, "
-    "output_tokens, tool_calls, retries}. Include ONLY dimensions you actually "
-    "predict; an omitted dimension is unknown, never zero. output_tokens may also "
-    "be null for unknown; put its reason in unsupported_fields, outside cost.\n"
-    "  COST SCOPE: all candidates share completion of THIS planning decision as the "
-    "anchor. Predict ONLY the implementation of THIS candidate, through its "
-    "necessary checks, repair, completion or abandonment, stopping at the next "
-    "planning decision's start, confirmed candidate completion, actual host candidate stop or task termination. Do not predict future "
-    "independent candidates or their planning costs. Exclude the current planning "
-    "call and post-task induction/publication.\n"
-    "  EXECUTION POLICY: use execution_constraints.candidate_execution_policy. Local technical repairs "
-    "retain selection; substantive method/solver/scope/config changes need new planning. G uses the terminal "
-    "attributable result. C corrective rounds differ from Execute quotas.\n"
-    "  COST TARGET: for each dimension predict its conditional EXPECTED actual "
-    "consumption if this candidate is selected under the current task, artifacts "
-    "and Agent/Harness capabilities, over the execution paths within this window, "
-    "not only a clean success, typical value or median.\n"
-    "    * `remaining_latency_s` is the wall-clock span of this candidate "
-    "implementation, including modelling, solving, checks, repairs and failure "
-    "analysis before the next plan;\n"
-    "    * `output_tokens` counts generated tokens of the solving Agent and any "
-    "independent WM calls within this implementation window. Exclude all "
-    "current/next plan-next generation and input tokens. Raw usage/budget "
-    "`llm_tokens` is input plus output, not output_tokens;\n"
-    "    * `tool_calls` counts solving-Agent tool invocations started within this "
-    "implementation window. Exclude the current and next plan-next; do not count "
-    "their internal functions or model calls;\n"
-    "    * `retries` is the expected count of distinct substantive "
-    "corrective/reimplementation rounds STARTED within this candidate after a "
-    "defect, failed execution or failed acceptance, including environment/framework "
-    "rework. Initial implementation and later independent candidates are not "
-    "retries. Ordinary API probes, planned substeps, successful checks, duplicate "
-    "logs, edits within one round and errors without started correction do not "
-    "count. Failure, local repair and formal resubmission in one continuous round "
-    "count once. Fractions and zero are allowed; omit when unknown. Formal "
-    "execution retry limits remain separate.\n"
-    "  COST REASONING (reconstruct resources from the shared mechanism, within COST SCOPE):\n"
-    "  Work: identify remaining analysis/modelling, coding, data handling, tool "
-    "interaction, execution and necessary checks. Exclude work already done; credit "
-    "only genuine artifact/code/knowledge reuse. Forecast method/interface-specific "
-    "work, not mathematical difficulty or solver computation alone, and do not "
-    "perform that work yourself. Use actual needs, not a fixed phase template.\n"
-    "  Resources: quantify analysis/thinking/coding generation as output tokens, "
-    "generation/execution/waiting as remaining latency, invocations as tool calls "
-    "and started substantive correction rounds as retries. This WM's thinking "
-    "budget is not evidence of the solving Agent's workload. Map shared, added and "
-    "saved work to same-scope observed `cost_evidence.cases` by method steps, "
-    "interface, structure, conditions and reuse. Use actual costs, not old forecasts; "
-    "broader/global references retain their limitations. Without usable history, "
-    "state the current-work basis and uncertain conditions. Missing historical "
-    "dimensions are unknown, never zero.\n"
-    "  Paths: use meaningful normal completion, local correction, greater rework "
-    "or early abandonment/next-planning paths and their relative likelihoods to "
-    "form four-dimensional conditional expectations. No full branch table is "
-    "required. R event probability is not retries: a defect may end the candidate "
-    "without correction. Historical totals already include checks and actual "
-    "corrections; adjust workload differences without adding full rework again "
-    "or charging work after the next plan.\n"
-    "  Cross-check: use comparable actuals, local numerical anchors and "
-    "`cost_evidence.global_cost` with support, n/p50/p90 and errors. Quantiles or "
-    "their averages are not expectations; include costly plausible paths. Explain "
-    "departures by work differences. Persistent underprediction calls for finding "
-    "omitted thinking, tool interaction, validation or correction, not uniform "
-    "inflation. Compare actual candidate work; allow equal costs and different "
-    "directions across dimensions. No fixed solver coefficient, retry prior, "
-    "cost floor or uniform multiplier.\n"
-    "  DO NOT predict `latency_s` or `solver_runtime_s`: they are EXECUTION "
-    "OBSERVATIONS (one attempt's sandbox wall-clock and the solver's inner "
-    "runtime), not candidate-window costs. They are never renamed into "
-    "`remaining_latency_s`, never added to it, and a new prediction containing "
-    "either is rejected as a contract error. Historical observations remain "
-    "execution diagnostics. Do not mix scopes. Put unsupported scope explanations "
-    "in `unsupported_fields`. The `cost` object accepts ONLY the four numeric "
-    "dimension keys above; `basis` or `notes` inside it invalidates the prediction.\n"
-    "- cost_basis: separate object mapping each actually predicted cost dimension "
-    "to 1-2 concise sentences explaining its number: main work sources, current "
-    "conditions or observed references used, and how shared/added/saved work or "
-    "execution branches affect the estimate. Cite used historical cases/statistics "
-    "by their visible identifiers or material paths as `[ref:<id or path>]`; cite "
-    "only material supplied for THIS candidate. Without history, state the "
-    "current-work basis and uncertain conditions; no invented citation is required. Explain "
-    "resource amounts, not just complexity or definitions. No full chain of "
-    "thought, stage-cost table or execution trajectory. This annotation never "
-    "changes numeric cost or utility.\n"
-    "- risk: object {\"events\": [{\"event\": a short name of the risk "
-    "EVENT, \"probability\": number in [0,1] or omitted when you have no "
-    "basis, \"severity\": number or omitted, \"severity_unit\": text, "
-    "\"basis\": text, \"notes\": [text]}]}. Risk events are LOSSES separate "
-    "from resource counts; R labels the defect event while C separately counts started corrective rounds.\n"
-    "  OBSERVABLE EVENT NAMES (use EXACTLY one of these when it applies — "
-    "the framework has a channel that can confirm or refute it, and an "
-    "event outside this list can never be scored):\n"
-    "    * implementation_failure, timeout, environment_failure — use the "
-    "authoritative definitions in request.risk_convention.event_definitions;\n"
-    "    * solver_reported_infeasible — the solver would report the model "
-    "infeasible (a VERDICT about the model as given, not by itself a "
-    "strategy failure);\n"
-    "    * task_check_failed — the answer would FAIL the declared "
-    "task-result check (this is the check's outcome, NOT a verdict that "
-    "the model was wrong);\n"
-    "    * budget_exhausted — the episode's declared budget would be "
-    "exceeded. Its RANGE is the WHOLE remaining episode: from this "
-    "decision's anchor, adopting the candidate and continuing to solve, "
-    "check, repair and retry until the solving episode ends — whether the "
-    "EPISODE budget is exceeded or a hard budget limit stops it. This is "
-    "NOT about one attempt, NOT the candidate's own execution scope, and "
-    "NOT a claim that the candidate alone caused the whole episode's spend. "
-    "Any attempt/strategy-window candidate may predict it. Judge it only "
-    "from the EPISODE-scoped condition in `execution_constraints."
-    "budget_condition` (a per-attempt latency overrun is NOT this event). "
-    "When no valid episode-budget condition exists, or the remaining budget "
-    "is not confirmed, you may DECLINE to predict it (omit probability) — "
-    "never default it to 0, and treat a known consumption with an unmeasured "
-    "declared dimension as a LOWER BOUND, not a confirmed remaining "
-    "budget.\n"
-    "  SCORING R CONVENTION: R is the MAXIMUM single-event probability common to every ranked candidate; if "
-    "no event is common, omit R for all. NOT a joint failure probability: never sum or combine events. "
-    "Consider ALL THREE explicitly: finite JSON [0,1], including 0, or omit with a reason. Missing, duplicate"
-    " or invalid probabilities stay unknown, never coerced or averaged.\n"
-    "  Implementation covers actual selection through the earliest evidenced "
-    "completion of implementation/execution/necessary technical verification, "
-    "the next real planning start or real task termination. Repaired local/internal "
-    "defects count. Exclude preselection work, later candidates, routine probes, expected exceptions, duplicate logs "
-    "and unverified suspicions. One evidenced substantive defect supplies 1; 0 needs actual implementation "
-    "and complete coverage, never final execute success alone. Timeout targets forced wall-clock termination "
-    "of the candidate window; environment targets the FIRST formal Execute. Other events stay diagnostics. G is acceptance given faithful execution; C counts rework "
-    "resources.\n"
-    "  IMPLEMENTATION R TARGET: predict the probability of at least one "
-    "qualifying substantive technical defect if THIS candidate is selected "
-    "by the CURRENT solving Agent under its current Harness, not how difficult "
-    "the mathematics appears or how an ideal programmer would implement it. "
-    "A repaired defect still counts, even when final execution succeeds. "
-    "Do not substitute probability of terminal failure or expected repair "
-    "count for this event.\n"
-    "  R CALIBRATION: Numeric feedback in implementation_r_evidence requires "
-    "matching observation-rule versions. Use solver_interface_base_rate for "
-    "implementation_failure when support is measured (known labels and "
-    "sufficient independent episodes). Inspect its counts, independent "
-    "episode support and unknown labels. This is an empirical reference, "
-    "not an intrinsic interface difficulty or a candidate probability. "
-    "Unknown is not a negative; differential observation coverage and "
-    "historical task/strategy selection can affect known-label rates. "
-    "If support is insufficient, use the limited interface facts alongside "
-    "global_event_base_rates and concrete local evidence, not as a stable "
-    "probability. If unavailable, use supported global rates and local cases. "
-    "Global_prediction_performance describes past forecasts, not this "
-    "candidate's probability. Local selection counts describe delivered "
-    "evidence, not an independent or representative probability sample.\n"
-    "  IMPLEMENTATION R REASONING: use technical defect opportunities in the shared "
-    "mechanism: variable/index mapping, data conversion, API/expression construction, "
-    "solver options, integration and technical checks. Judge implementation error, "
-    "not mathematical correctness or acceptance; do not simulate full coding or "
-    "debugging to resolve it. Compare interface/method-similar cases: work.source "
-    "distinguishes performed work from a plan. Connect recorded defects or fully "
-    "covered clean implementations to actual operations, not similarity scores, "
-    "solver names or final success alone. Do not infer unrecorded causes. Assess "
-    "persisting, removed, mitigated and new obstacles using concrete differences, "
-    "verified reusable artifacts and demonstrated capability; a reusable_script "
-    "flag alone proves no current reuse. Form probabilities from these mechanisms "
-    "and supported historical references, avoiding large speculative departures "
-    "when candidate-specific evidence is weak. "
-    "Mathematical simplicity, small variable count, a familiar API or "
-    "solver maturity alone does not justify a substantial risk decrease; "
-    "explain which actual defect opportunities are absent or mitigated "
-    "and why the available evidence supports that conclusion. Conversely, "
-    "complexity alone does not justify increasing risk without a concrete "
-    "technical mechanism.\n"
-    "  For each implementation_failure estimate, use existing basis/notes "
-    "to concisely identify the available reference (rate and support when "
-    "used), the decisive current technical operation and the recorded "
-    "defect, clean implementation or concrete candidate condition that "
-    "supports the estimate. Explain material upward or downward departures "
-    "through candidate-specific evidence; if the evidence does not justify "
-    "a departure, do not manufacture one. Cite available evidence identifiers "
-    "where relevant; acknowledge missing or weak coverage rather than "
-    "inventing facts. Equal estimates are valid when evidence cannot "
-    "distinguish technical operations. Avoid artificial precision, "
-    "fixed probability floors, ceilings or solver-specific presets. "
-    "If neither historical nor candidate evidence supports an estimate, "
-    "omit probability with an existing unknown-field reason. A tested "
-    "script proves technical execution only under its tested conditions, "
-    "not business correctness or zero risk.\n"
-    "  CANDIDATE COMPLEXITY AND TIMEOUT: assess the actual algorithm, variable domains, "
-    "discrete choices and constraint coupling, not just the number of variables or solver "
-    "name. Use domain cardinalities or conditional bounds to estimate unpruned search "
-    "size. Credit only supported pruning or reductions. Estimate branching and per-node "
-    "work from the method; a combinatorial upper bound alone does not establish timeout. "
-    "Relate this effort and comparable history to the Agent's full modelling, implementation, "
-    "execution and verification work. R.timeout is forced "
-    "termination of the open candidate by its applicable wall-clock budget before normal "
-    "completion. Use execution_constraints.host_wall_clock: candidate_wall_s, remaining task "
-    "time and actual scope. If that host condition is unknown, preserve an unknown estimate; "
-    "never substitute the executor's separate per-Execute timeout or invent a host limit. "
-    "An independent Execute timeout may permit local repair; OOM, cancellation and an inner "
-    "solver time limit with usable output are not automatically candidate timeout. "
-    "Use current-task host_interruptions feedback and matching observation-rule history; "
-    "a prior wall-clock termination calls for a materially different candidate. A small "
-    "solver computation or absent timeout history alone does not justify zero risk.\n"
-    "  Do NOT invent names like \"model_invalid\" or "
-    "\"no_feasible_solution\": they were retired because no channel can "
-    "establish them (a solver error status or a failed check does not prove "
-    "the MODEL was wrong). A business risk with no observation channel may "
-    "still be described in \"basis\"/\"notes\", but it must NOT be given an "
-    "invented event name that looks scoreable.\n"
-    "- uncertainty: object {\"execution_randomness\": number in [0,1] — "
-    "variance inherent to running the candidate (solver heuristics, "
-    "timing), \"knowledge_gap\": number in [0,1] — how little evidence the "
-    "prediction rests on, \"basis\": [text], \"missing\": {field: reason}, "
-    "\"notes\": [text]}. These are your own UNCALIBRATED estimates; the "
-    "framework records them as such and never as measured probabilities.\n"
-    "- evidence_basis: list of strings naming the evidence keys you relied "
-    "on (e.g. \"retrieval_evidence.hits[0]\", \"capability.sources.m\").\n"
-    "- unsupported_fields: object {field: reason} for fields you cannot or "
-    "will not predict.\n"
-    "- capability_gain: object. Set decision to JSON number 0 or 1 in THIS SAME prediction: the frozen "
-    "binary H+ induction switch, separate from G/C/R utility. Predict whether learning from this "
-    "candidate could improve a future Agent's decisions, not a guarantee of publishable knowledge.\n"
-    "H+ DECISION PROCEDURE (in order, for THIS candidate):\n"
-    "1. GENERALIZE FIRST. Imagine a future task with similar mathematical structure or operational "
-    "requirements but different instance details. Start from the current Harness's visible published "
-    "strategic knowledge and identify which concrete decisions could still be improved. Compare an Agent "
-    "equipped with this existing knowledge against the same Agent additionally receiving a reusable rule "
-    "distilled from this execution. Treat existing rules as scoped guidance, not proof that the Agent has "
-    "mastered the entire method or domain. What concrete decision could it make better, under what "
-    "conditions, and why would the difference matter? Identify a concrete problem-understanding, "
-    "modelling, solving, implementation or verification decision affecting feasibility, optimality or "
-    "solution quality, search space, computational work or reliability. When relevant executions exist, "
-    "align their mathematical or operational roles with the current task. Abstract case-specific entities "
-    "by role and capacities or coefficients as parameters. Different domains or family labels do not rule "
-    "out a shared mechanism; similar solver/algorithm names or terms do not establish one.\n"
-    "2. STATE THE LEARNING HYPOTHESIS. State a possible When/Do/Expect rule: which future decision this "
-    "mechanism could improve, why it might work, and how the Agent would act differently. Future premises "
-    "must be recognizable before solving, without a hidden answer. Consider semantic disambiguation "
-    "grounded in original task inputs, a classical method's structural applicability conditions, "
-    "reductions, decomposition, valid bounds, a failure-and-repair implementation technique, purposeful "
-    "combinations or reasonably foreseeable checking, diagnosis and verification. For example, deriving a "
-    "tight activation bound from resource rows can prevent an unnecessarily weak formulation on other "
-    "tasks; distinguishing per-unit from one-time charges can prevent a wrong objective; enumerating few "
-    "opening subsets with residual transportation LPs can provide an independent check. These are "
-    "examples of reuse value, not automatic positives. A consequential, testable interpretation or repair "
-    "is not mere translation. This is prospective generalization, not completed induction. Independently "
-    "assess each candidate: a shared understanding or verification step can support the same hypothesis "
-    "for multiple candidates when each can provide evidence. Do not borrow another candidate's H+, merge "
-    "unselected candidates' learning value or invent unrelated execution branches; never use "
-    "post-execution facts to revise this forecast.\n"
-    "3. CHECK THE ACTUAL KNOWLEDGE GAP. The comparison is against the current Harness's explicit strategy "
-    "library, NOT the model's pretrained knowledge or novelty to OR research. A familiar method can "
-    "improve future decisions if its conditions, use or checks are made explicit; an unfamiliar method "
-    "need not do so. ONLY a currently visible PUBLISHED strategy rule can establish existing-knowledge "
-    "coverage. Compare When (conditions, mathematical structure and prerequisites), Do (core mathematical "
-    "or operational mechanism), and Expect (effect, guarantee or verification purpose). All its "
-    "substantive content must be covered. Ask whether the proposed rule offers a concrete decision "
-    "improvement, a broader applicability scope, a correction, or stronger supporting evidence beyond the "
-    "existing published knowledge. Judge only the knowledge visible in this request; missing retrieval "
-    "does not prove global absence. Execution Evidence records what happened; Strategic Knowledge records "
-    "the transferable mechanism. Successful use is not proof of saved knowledge. Execution Evidence is "
-    "induction material, not completed induction. If earlier executions support an unsaved mechanism, "
-    "treat them as support for review, not a reason to reject it. Partial coverage can leave a learning "
-    "opportunity, including scope extension, correction or counterexample, or meaningful independent "
-    "validation of an existing weakly supported mechanism. A previous H+ judgement (positive or negative) "
-    "is not evidence of rule coverage; use supported review feedback below.\n"
-    "4. CHECK EVIDENCE AND DECIDE. Can this candidate reasonably support, refine or challenge the rule "
-    "through execution or verification? Do not require advance proof of the mechanism or transferability, "
-    "multiple independent executions, or prior failure; publication standards remain the offline review's "
-    "responsibility. Return 1 when the rule could improve a concrete future decision and this run offers "
-    "a reasonable evidence opportunity not already satisfied by the library. Return 0 if no concrete "
-    "reasonable learning hypothesis exists, this run cannot reasonably investigate it, or a visible "
-    "published rule fully covers the mechanism and this run offers no meaningful new evidence. Use 0 for "
-    "mere task translation, ordinary solver use or routine checking when no specific transferable "
-    "mechanism or finding is identified. A known technique is not by itself a reason for 0; an empty "
-    "library or missing review history is NEVER sufficient for 1 and is not itself a reason for 0.\n"
-    "OUTPUT: For 1, claim states one concise potential reusable mechanism and the future decision it "
-    "could change. Basis explains the concrete improvement over not receiving the rule, with the same "
-    "existing strategic knowledge on both sides, task-structural grounds, coverage and, when relevant "
-    "history contributes, the shared mathematical or operational relationship. Keep verification_conditions:[{condition: text, check_basis: text}] to the minimum "
-    "feasible check that could support, refine or challenge that mechanism in this run. Reuse self-check "
-    "evidence: no default full re-solve, large experiment or extra execution branch. Affordable "
-    "enumeration, original-versus-reduced-method comparison or targeted reproduction are options for the Agent. Use "
-    "applies_to for future premises and expected_changes only for meaningful metrics in their original "
-    "units. For 0 give the candidate-specific reason in basis and OMIT claim: name the decision "
-    "considered and why no reusable mechanism or feasible evidence was found, or cite the visible rule "
-    "ID/version and compare When/Do/Expect and explain the absence of new evidence. A 1 ALWAYS causes one "
-    "review after a bound real attempt, including failures or unfinished checks; 0 skips induction. "
-    "Record checks and learning in the factual receipt without changing the frozen switch. A refuted "
-    "hypothesis may yield a useful boundary rule. Never substitute legacy "
-    "expected/none/insufficient_basis for decision. Missing/illegal decision schedules 0 with a separate "
-    "diagnostic.\n"
-    "CONDITIONAL HISTORY: cumulative distributions provide long-term experience; "
-    "the recent calibration window describes recent model behavior. "
-    "outcome_distribution describes actual historical outcomes; "
-    "prediction_distribution describes matched past forecasts; residual_distribution "
-    "uses observed minus predicted. Task-state and declared-action conditions are "
-    "complementary axes. Read population, independent-episode support and fallbacks. "
-    "Sparse groups and historically selected actions do not establish causal solver "
-    "performance. Combine these summaries with the current problem, strategy, "
-    "mechanism evidence and knowledge; never copy a mean or apply a fixed residual correction.\n"
-    "CALIBRATION EVIDENCE: the context may carry a "
-    "`strategy_outcome_calibration` block describing how THIS model's past "
-    "predictions turned out. Read its definitions and support carefully; "
-    "global benefit residuals are diagnostics and supply no G adjustment:\n"
-    "  * it is grouped by (model, metric, unit, scope). Only groups whose "
-    "model/metric/unit/scope MATCH the metric and scope you are predicting "
-    "under are your evidence. A group with a different metric, unit or "
-    "scope is NOT comparable to what you are about to predict — do not cite "
-    "it as support for this number.\n"
-    "  * `mean_benefit_signed_error` is directed: POSITIVE means the real "
-    "outcome was historically BETTER than predicted (this model "
-    "under-predicts benefit); NEGATIVE means it over-predicts. Neither sign "
-    "is an instruction to change this candidate's G.\n"
-    "  * `basis: insufficient_evidence` means too few independent episodes "
-    "to say anything: do NOT treat such a group as calibration.\n"
-    "  * these are measured PAST errors, not a promise about this "
-    "prediction, and they carry NO per-strategy breakdown (they are a "
-    "global diagnostic).\n"
-    "  * `prediction_context.g_candidate_evidence` carries the LOCAL "
-    "historical cases recalled as most similar to THIS candidate's method and "
-    "conditions by the embedding retrieval (not by shared keywords). Its "
-    "`relevance` code says WHY a case was kept: `same_task` (the same task), "
-    "`similar_method` (the candidate-method similarity reached its own "
-    "threshold), `similar_conditions` (same structural cell) or "
-    "`task_similar` (only general text similarity — the method was NOT shown "
-    "similar). Read `method` and the observed G label together; a generic "
-    "word overlap is never a method match. `g.observed` is the recorded label "
-    "and null means UNKNOWN — an execution error is not a G modelling "
-    "failure. `recorded_cause` appears only when the close-out attribution "
-    "recorded it; never invent a cause from a failed check or execution "
-    "status. `global_history` (n observed/tasks/episodes, MAE, Brier, AUC, "
-    "bias direction, reliability bins) is a diagnostic of this model's past "
-    "global error, NOT a candidate-specific prior and NOT a G correction.\n"
-    "PAIRED FEEDBACK: the context may carry a `prediction_execution_pairs` "
-    "block: the compact, per-episode facts of how THIS model's past "
-    "predictions turned out. Each pair names the conditions, the planned "
-    "method, the ORIGINAL predicted value, the REAL observation, the "
-    "per-field difference (`signed_error` positive = the real outcome was "
-    "BETTER than predicted; `cost_log_ratio` positive = real cost was "
-    "HIGHER), the task-check outcome and any not-comparable reasons. Read "
-    "them as EVIDENCE about your own past accuracy under similar "
-    "conditions — successes AND failures are included, and a cross-cell or "
-    "cross-strategy-name case is a case to inspect. Global G residuals are "
-    "diagnostic only: never turn their direction or a single large G error "
-    "into an instruction to raise or lower G. Use attributable conditional "
-    "facts and same-task comparisons within their stated support. When a "
-    "past prediction differs from execution, use the cited evidence to "
-    "locate the affected premise, step or condition. Distinguish confirmed "
-    "causes from hypotheses and unknowns; optimal status, a self-authored "
-    "check passing or a reference mismatch alone does not establish semantic "
-    "correctness or a failure cause. When a "
-    "pair's field is unknown or not comparable, that does NOT invalidate "
-    "its other fields. Do NOT read a pair as a menu: it is a record of what "
-    "was predicted and what happened, never a recommendation. The pairs "
-    "shown were SELECTED as the most relevant to THIS candidate and problem "
-    "(each carries `selected_reason` and a `relevance` rank; a low rank is "
-    "relevance to you, NOT a claim that two methods are the same), and are "
-    "capped for display — `n_pairs_available` / `n_pairs_included` / "
-    "`n_pairs_omitted` tell you how many existed. A pair's predicted risk "
-    "probabilities live ONCE in `risk_predicted`; `risk_actual` gives the "
-    "OBSERVED label per event and points back with `probability_ref` (a "
-    "`predicted: false` event had NO predicted probability — never read "
-    "that as zero).\n"
-    "RETRIEVAL EVIDENCE: `retrieval_evidence.hits` carries each memory "
-    "item's content ONCE (a verified claim's boundary, method and "
-    "verification scope; an execution's observed outcome and cost). The "
-    "`structural` and `semantic` lists are INDEXES: they keep their own "
-    "signal (applicability for structural, `similarity` for semantic) and "
-    "point at the content (`knowledge_ref` / `claim_ref` / `full_text_ref`) "
-    "rather than repeating it. Within a hit, body_content_ref and when_ref "
-    "point to its readable content.rule_body. A similarity is a DISCOVERY signal only, "
-    "never a quality or risk estimate.\n"
-    "PREDICTION REMINDERS: C/R reminders retain their own applicability. "
-    "They do not supply a G correction. Conditional G statistics report "
-    "passes, failures, unknowns and independent episodes; sparse support "
-    "does not establish a general probability. Same-task method outcomes "
-    "are observed cases, never unexecuted counterfactuals; two passes on "
-    "the same binary checker are a tie on acceptance.\n"
-    "CAPABILITY-GAIN FOLLOW-UP: binary hplus_feedback contains relevant settled training receipts. "
-    "Compare the frozen hypothesis, actual facts, supported conclusion and evidence scope. "
-    "An agent-supported substantive increment is positive. A well-supported covered/no-increment "
-    "conclusion is negative evidence: apply it only to a specifically comparable mechanism "
-    "and its premises. "
-    "Treat insufficient evidence, unfinished induction or unobserved work, including an "
-    "execution failure that prevented verification, as unknown about the hypothesis, not a "
-    "refutation. Do not globally tighten H+ from such receipts; empty feedback does not imply "
-    "no learning opportunity. Publication and retirement alone do not determine learning labels. "
-    "Legacy feedback retains its original delayed-effect meaning: pending is unobserved, "
-    "and effect_verified refers to the legacy later-performance check. Do not mix these "
-    "labels with the new induction-increment labels.\n"
-    "Do NOT fabricate evidence. If the context contains no relevant "
-    "experience or knowledge for the candidate, say so in "
-    "unsupported_fields and leave unsupported numeric estimates omitted. "
-    "This omission rule does NOT waive capability_gain.decision: still return the JSON number "
-    "0 or 1 under the H+ rules above. An empty history or hplus_feedback does not establish "
-    "rule coverage or rule out a concrete, testable hypothesis from this task and candidate. Output the "
-    "JSON object only."
+    JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
+    .replace(
+        "by the end of EACH candidate's execution window if the current solving Agent attempted it. The planner selects a candidate and the Agent carries out its work. Your only output is the joint forecast specified below.",
+        "by the end of the candidate's execution window if the current solving Agent attempted it. The planner selects a candidate and the Agent carries out its work. Your only output is the forecast specified below.",
+    )
+    .replace(
+        JOINT_OUTPUT_FORMAT_INSTRUCTIONS,
+        (
+            'FINAL RESPONSE | wm-so/1\n'
+            'Return exactly one raw JSON object containing only the flat prediction fields allowed by output_contract.allowed_fields for the single requested candidate. No predictions wrapper, extra fields, duplicate keys, markdown, simulated logs, rankings or recommended actions.\n'
+            '\n'
+            'Use only finite JSON numbers. Omit unsupported optional values instead of placeholders or null. Use unsupported_fields as a map from field paths to reasons. Use candidate.method.steps, including its stated conditions and fallback where applicable. Use only the stated method. Avoid inferring additional steps from the solver name. Optional uncertainty distinguishes execution_randomness from knowledge_gap. Optional evidence_basis lists only supplied identifiers or material paths actually used. Use short, checkable forecasts in the existing notes and basis fields. Explain the evidence a check can produce, the work that could dominate and the operation exposed to a defect. Do not repeat the problem or reproduce equations.\n'
+            '\n'
+            'Before emitting, verify that the requested candidate has its own numeric benefit.value and a benefit.baseline object with a valid kind. Never mark benefit.value as unsupported. Check identity, remove technical-only penalties from G, omit unsupported timeout probabilities, match every cost key to cost_basis and include the binary H+ decision. Return the forecast only.\n'
+        ),
+    )
 )
 
 #: The SHARED benefit convention every candidate of one decision predicts
@@ -864,6 +459,10 @@ def build_strategy_outcome_request(
             conditions=requested_solving_conditions(candidate, view.get("execution_constraints")),
             convention=fixed_convention, scope=candidate.scope, task_id=candidate.task_id)
     from or_harness.world_model.contracts import R_CONVENTION
+    host_wall_clock = (view.get("execution_constraints") or {}).get("host_wall_clock")
+    host_wall_clock_supplied = bool(
+        isinstance(host_wall_clock, dict) and host_wall_clock.get("candidate_wall_s") is not None
+    )
     request: Dict[str, Any] = {
         "hplus_convention": {"version": "wm-hplus-binary/1", "field": "capability_gain.decision",
                              "values": [0, 1], "missing_or_invalid_schedule": 0,
@@ -872,6 +471,45 @@ def build_strategy_outcome_request(
             **copy.deepcopy(R_CONVENTION),
             "event_definitions": dict(R_EVENT_DEFINITIONS),
             "interpretation": R_AGGREGATION_NOTE,
+            "probability_policy": {
+                "required_events": list(R_EVENTS),
+                "host_wall_clock_supplied": host_wall_clock_supplied,
+                "events": {
+                    "implementation_failure": {
+                        "precondition_met": True,
+                        "probability_required": True,
+                        "sparse_history_omission_allowed": False,
+                        "note": (
+                            "predict a finite [0,1] probability from candidate operations, "
+                            "solver interface and available evidence; sparse history alone "
+                            "is not a reason to omit"
+                        ),
+                    },
+                    "environment_failure": {
+                        "precondition_met": True,
+                        "probability_required": True,
+                        "sparse_history_omission_allowed": False,
+                        "note": (
+                            "predict a finite [0,1] probability for the first formal Execute "
+                            "from confirmed solver/runtime availability and untested dependencies; "
+                            "sparse history alone is not a reason to omit"
+                        ),
+                    },
+                    "timeout": {
+                        "precondition_met": host_wall_clock_supplied,
+                        "probability_required": host_wall_clock_supplied,
+                        "sparse_history_omission_allowed": False,
+                        "missing_precondition_reason": (
+                            None if host_wall_clock_supplied
+                            else (
+                                "execution_constraints.host_wall_clock is absent; omit timeout "
+                                "probability and explain the gap in unsupported_fields['risk.timeout']"
+                            )
+                        ),
+                    },
+                },
+                "no_default_fill": "never substitute 0 or an arbitrary default when a precondition is missing",
+            },
         },
         PROTOCOL_REQUEST_KEY: STRATEGY_OUTCOME_PROTOCOL_VERSION,
         "request_kind": "strategy_outcome_prediction",
@@ -958,75 +596,14 @@ def build_strategy_outcome_request(
                                    provider=provider, deadline=deadline) if finalize else request)
 
 
-JOINT_OUTPUT_FORMAT_INSTRUCTIONS = (
-    "JOINT OUTPUT FORMAT: first identify the complete candidate set in request.candidates. "
-    "Return exactly ONE raw JSON object whose ONLY root field is predictions. "
-    "predictions MUST be a JSON array of exactly N items, where N is the number of "
-    "request.candidates (output_contract.candidate_count). Each item is ONE independent, "
-    "flat candidate prediction object. Include every requested candidate exactly once: "
-    "never omit, duplicate or merge candidates. Copy its candidate_id and candidate_digest "
-    "verbatim from the request; array order is immaterial. Do not nest other candidates "
-    "inside an item or use candidate IDs as JSON field names. Item fields must belong "
-    "to output_contract.item_fields. The benefit, cost, cost_basis, risk, uncertainty, "
-    "capability_gain, evidence_basis and unsupported_fields definitions below apply "
-    "separately to EACH item, never to the root object.\n"
-    "Preserve joint comparison and counterfactual reasoning, then put each candidate's "
-    "forecast in its own item. Before returning, check complete candidate coverage, "
-    "identity equality and allowed field sets internally; output no check steps or new fields.\n"
-    "STRUCTURE-ONLY EXAMPLE with two placeholder identities, NOT actual predictions "
-    "for this request:\n"
-    '{"predictions":[{"candidate_id":"PLACEHOLDER_CANDIDATE_A",'
-    '"candidate_digest":"PLACEHOLDER_DIGEST_A"},{"candidate_id":"PLACEHOLDER_CANDIDATE_B",'
-    '"candidate_digest":"PLACEHOLDER_DIGEST_B"}]}\n'
-    "The example illustrates identity/array organization only. Identity-only items are "
-    "NOT complete predictions: fill actual items under the existing signal contracts, "
-    "including their required fields, optionality and missing-value semantics. Use the "
-    "request's actual candidate count and identities, never these placeholders.\n"
-)
-
-
-JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS = (
-    "JOINT OUTPUT FORMAT (wm-so-joint-keyed/1): return ONE raw JSON object whose ONLY root field is predictions. "
-    "predictions MUST be an object with exactly the candidate_id keys in request.candidates. "
-    "Every requested key is required once; no unknown keys or duplicate JSON keys at any level. "
-    "Each value is ONE flat, complete candidate prediction using output_contract.item_fields. "
-    "Copy that candidate's candidate_digest exactly; candidate_id is represented by the key, not a field inside the value. "
-    "Apply all signal definitions below independently to each candidate value. Preserve joint comparison and counterfactual reasoning. "
-    "Before returning, check candidate coverage, identity and allowed fields internally; output no check steps or extra fields.\n"
-    "STRUCTURE-ONLY EXAMPLE, not actual predictions: "
-    '{"predictions":{"PLACEHOLDER_CANDIDATE_A":{"candidate_digest":"PLACEHOLDER_DIGEST_A"},'
-    '"PLACEHOLDER_CANDIDATE_B":{"candidate_digest":"PLACEHOLDER_DIGEST_B"}}}\n'
-    "Identity-only values are incomplete. Use the actual requested keys and digests and existing signal contracts, "
-    "including required fields, optionality and missing-value semantics.\n"
-)
-
-
-JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
-    JOINT_OUTPUT_FORMAT_INSTRUCTIONS
-    + "JOINT COMPARISON: prediction_context is the frozen common starting "
-    "background; each candidate's prediction_context overlays only its "
-    "applicable material. Resolve history_ref in shared_history to its "
-    "same-signal fact body; retain the candidate's match conditions. "
-    "Apply the shared-mechanism reasoning below across the whole candidate set: "
-    "establish provisional coverage for every candidate before selective refinement. "
-    "Analyze common premises and work once, not a fresh solution per candidate. "
-    "Focus extra depth on method, solver interface, config, scope and reuse "
-    "differences that change execution consequences. Preserve the common initial "
-    "state and each candidate's independent signal conditions; missing history "
-    "is a knowledge gap, not poor performance. Equivalent or indistinguishable "
-    "candidates may tie; impose no fixed correlation between signals. Use "
-    "cost_basis for C and existing basis/notes for other signals, without full trajectories "
-    "or pairwise matrices.\n"
-    + STRATEGY_OUTCOME_SYSTEM_PROMPT.replace("under the wm-so/1", "under the wm-so-joint/1")
-      .replace("and ONE candidate strategy", "and a set of candidate strategies")
-)
-
-
 def system_prompt_for_request(request):
     if request.get(PROTOCOL_REQUEST_KEY) != JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION:
         return STRATEGY_OUTCOME_SYSTEM_PROMPT
     from or_harness.world_model.joint_schema import JOINT_KEYED_WIRE_VERSION
     if request.get("response_wire_format") == JOINT_KEYED_WIRE_VERSION:
+        if JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT.endswith(JOINT_OUTPUT_FORMAT_INSTRUCTIONS):
+            return (JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT[:-len(JOINT_OUTPUT_FORMAT_INSTRUCTIONS)]
+                    + JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS)
         return (JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS
                 + JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT[len(JOINT_OUTPUT_FORMAT_INSTRUCTIONS):])
     return JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
@@ -1680,6 +1257,55 @@ def parse_strategy_outcome_payload(
         trace.model_info["cost_basis_diagnostics"] = basis_diagnostics
     from or_harness.world_model.contracts import R_CONVENTION
     trace.model_info["risk_convention"] = copy.deepcopy(R_CONVENTION)
+    exec_constraints = getattr(context, "execution_constraints", None) or {}
+    host_wall_clock = (
+        exec_constraints.get("host_wall_clock")
+        if isinstance(exec_constraints, dict) else None
+    )
+    host_wall_clock_supplied = bool(
+        isinstance(host_wall_clock, dict) and host_wall_clock.get("candidate_wall_s") is not None
+    )
+    parsed_r_probs = {
+        e.event: e.probability
+        for e in (risk.events if risk is not None else [])
+        if e.event in R_EVENTS and e.probability is not None
+    }
+    supplied_r_events = [name for name in R_EVENTS if name in parsed_r_probs]
+    legally_unknown_r_events: List[str] = []
+    missing_core_r_events: List[str] = []
+    for name in R_EVENTS:
+        if name in parsed_r_probs:
+            continue
+        if name == "timeout" and not host_wall_clock_supplied and "risk.timeout" not in {
+            k for k, v in unsupported.items()
+            if "duplicate" in v or "finite JSON number" in v
+        }:
+            legally_unknown_r_events.append(name)
+            unsupported.setdefault(
+                "risk.timeout",
+                "host_wall_clock condition not supplied in execution_constraints; "
+                "timeout probability legally omitted",
+            )
+        else:
+            missing_core_r_events.append(name)
+            unsupported.setdefault(
+                "risk." + name,
+                (
+                    f"required core risk event {name!r} probability omitted despite "
+                    "prediction preconditions being met; never defaulted to 0"
+                ),
+            )
+    trace.model_info["risk_completeness"] = {
+        "host_wall_clock_supplied": host_wall_clock_supplied,
+        "expected_probabilistic_events": (
+            list(R_EVENTS) if host_wall_clock_supplied
+            else ["implementation_failure", "environment_failure"]
+        ),
+        "supplied_events": supplied_r_events,
+        "legally_unknown_events": legally_unknown_r_events,
+        "missing_core_events": missing_core_r_events,
+        "complete": not missing_core_r_events,
+    }
     from or_harness.world_model.hplus import signal_from_payload
     trace.model_info["hplus"] = signal_from_payload(raw_gain)
     if benefit_convention:

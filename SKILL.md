@@ -31,13 +31,13 @@ orx profile --task task.json
 orx recall --task task.json
 ```
 
-Read `result.strategic_knowledge`, `result.execution_evidence` and `result.conditional_statistics`. Recall delivers complete rule bodies, task text and methods within independent count limits. Assess rule premises before adoption; a hit is not use. When material is sufficient, proceed with the mathematics. Empty or degraded recall permits independent modelling; it does not prove no relevant knowledge exists.
+Read `result.strategic_knowledge`, `result.execution_evidence` and `result.conditional_statistics`. Recall delivers complete rule bodies, task text and methods within independent count limits. Strategic knowledge is scoped experience, not a global mandatory command: assess `when` and structural scope (`true`/`false`/`unknown`) before adoption, and never execute a rule unconditionally merely because it is marked `verified` or `published`; a hit is not adoption. When material is sufficient, proceed with the mathematics. Empty or degraded recall permits independent modelling; it does not prove no relevant knowledge exists.
 
-Profile's `result.environment` supplies solver API hints and executor conditions. Module discovery leaves runtime/backend/license usability unknown.
+Profile's `result.environment` supplies solver API hints, executor conditions, and `verified_capabilities` (read-time reuse keyed by solver, package version, and environment fingerprint). Module discovery alone leaves runtime/backend/license usability unknown, while `verified_current_env` (`probe_needed: false`) confirms prior clean execution in the same environment.
 
 ### 2. Select a method
 
-Before planning, examine data/schema/scale and mathematical structure using the prepared environment receipt. Use tiny artificial instances for API checks and retain actual analysis/probing/coding costs through the configured usage reporting.
+Before planning, examine data/schema/scale and mathematical structure using the prepared environment receipt. Limit API probes strictly to unconfirmed interface capabilities that the current candidate depends on: probe only on first use of an unknown critical interface, after a solver version or environment change (`stale_env_changed`), when capability evidence conflicts, or when execution exposes a concrete technical defect. Do not repeat probes for an already-confirmed interface in the same environment, do not browse unused APIs or re-read docs repeatedly, and stop probing immediately once the specific uncertainty is resolved. When probing is needed, use tiny artificial instances and retain actual analysis/probing/coding costs through the configured usage reporting.
 Original-task LP relaxations, subproblems, search/enumeration, column generation, optimization-based reductions, solver comparisons and real-instance code trials belong inside formal execute.
 
 Put one or more concrete methods in `candidates.json` with `name`, `steps`, `solver`, and any execution `config`. Generate candidates from mathematical structure and execution requirements; solver display order carries no recommendation. When several reasonable, available paths compete, consider substantive differences in formulation, algorithm, interface, config or scope; avoid trivial variants around one interface. Missing interface history means uncertainty, and abundant history does not establish suitability. One reasonable candidate is sufficient; there is no fixed count or solver quota. Distinguish modelling interfaces (such as PuLP) from their actual engines.
@@ -72,10 +72,14 @@ objective correctness and support for the claimed conclusion. A solver's
 `optimal` concerns the written model; a second solver can agree on the same
 wrong model. Reuse existing code checks, results, derivations and credible
 solver bounds. Stop when these support the conclusion and no concrete doubt
-could materially change it. Otherwise choose the cheapest targeted check for
-that doubt. A complete independent re-solve is not the default. Optional
-certificates, scripts and Check fields are alternatives, not cumulative
-requirements; see [the minimum sufficient path and submissions](references/self_check.md).
+could materially change it: do not regenerate equivalent proofs merely to
+follow a recalled rule, reuse one shared check when multiple rules need the
+same verification, and if one check cannot close a proof gap, pick only the
+minimal targeted fallback for that gap instead of expanding checks endlessly.
+Otherwise choose the cheapest targeted check for that doubt. A complete
+independent re-solve is not the default. Optional certificates, scripts and
+Check fields are alternatives, not cumulative requirements; see
+[the minimum sufficient path and submissions](references/self_check.md).
 
 H+=1 verification conditions test the frozen knowledge hypothesis, not a second task requirement. Reuse sufficient evidence, retain `not_checked`/`unavailable` honestly, and use a proportionate mechanism check when needed.
 
@@ -143,7 +147,7 @@ After the final check (including supported G attribution or honest Unknown) and 
 orx close-episode --task T --episode E --terminal STATE --finish
 ```
 
-Close-out returns `result.entry_usage`: adopted rule versions, usage totals and adoptions still needing an effect judgement. Review whether each rule changed a specific step, prevented an error or was incidental. Submit a supported `helped|neutral|unrelated|refuting` verdict with `--attribute-effect` on the same close call, including the entry, actual adopted EX and a short sourced note. This also works with H+=0. Publication/check status and adoption counts are not utility. See [existing-entry use and utility](references/induction.md#existing-entry-use-and-utility) for the JSON example and version-specific management.
+Close-out returns `result.entry_usage`: adopted rule versions (from frozen `used_entries`), usage totals and optional `effect_review`. Keep three layers distinct: adoption (`--used-entry-ids`), observable effect (`--attribute-effect`), and supporting/revising evidence (`rule_assessments` / `lifecycle_action` / `induce --submission`). Adoption alone never implies effectiveness. Submit a `helped|neutral|unrelated|refuting` verdict via `--attribute-effect` on `close-episode` (also valid with H+=0) only when new attributable evidence exists — `version` and unambiguous episode `execution_id` auto-bind from frozen `used_entries`. When no rule was adopted or no new attributable effect arose, legally skip `--attribute-effect` (no sidecar files or extra closeout calls). See [existing-entry use and utility](references/induction.md#existing-entry-use-and-utility) for examples and version-specific management.
 
 Close-out publishes calibration and returns scheduled induction IDs in `result.induction_schedule.pending_ids`. When building the library, review each executed prediction with H+ = 1. Continue to the next task when no review is scheduled.
 
@@ -164,7 +168,7 @@ A positive trigger requires a review, not a new rule. `already_covered`, `no_new
 
 Submit one compact object with `orx induce --induction-id J --submission review.json`: `result`, a when/do/expect `rule` when needed, and `basis` with `kind`, real evidence `refs` and brief `analysis`; `publication` is optional. Revisions and added evidence name the existing rule version. An `insufficient_evidence` review can settle J without a rule or basis. See [minimal submissions](references/induction.md#minimal-submissions) for fields and [complete submissions](references/induction.md#complete-review-submissions) for examples.
 
-Optional `--dry-run` previews without settling J. Correct named errors, then submit without it. Read `result.induction_receipt`; use `induction-status` when completion is unclear.
+Optional `--dry-run` previews without settling J. Correct named errors, then submit without it. Read `result.induction_receipt`; use `orx induction-status` when completion is unclear.
 
 ### 6. Continue with the next task
 

@@ -2872,10 +2872,20 @@ class OutcomePrediction:
 def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
     """Joint schema-mode payload; the parser still owns signal semantics.
 
-    The existing prompt requires an explicit binary H+ decision. G/C/R retain
-    their optional/unknown semantics; legacy parsing is unchanged. Conditional baseline,
-    interval ordering, G attribution, duplicate R events and H+ hypothesis
-    consistency are deliberately left to parse_strategy_outcome_payload and
+    Enforces:
+    - binary H+ decision (0 or 1);
+    - PS G constraints (G6/G7) for normalized probability/quality benefit
+      conventions (e.g. wm-g-faithful/2): required non-null benefit object,
+      required finite numeric benefit.value in [0,1], required non-null
+      benefit.baseline object with required valid baseline.kind (including
+      'unknown') and optional baseline.value;
+    - R event-list completeness for normalized strategy-outcome conventions:
+      required non-null risk object with required non-null events array
+      carrying at least the 3 core scoring events (probability stays optional/
+      nullable so timeout can legally omit probability when host_wall_clock
+      is absent).
+    Duplicate R events, cross-field semantics, interval ordering and H+
+    hypothesis consistency remain in parse_strategy_outcome_payload and
     validate_strategy_outcome. No all-fields-required OpenAI subset is imposed.
     """
     from dataclasses import fields
@@ -2905,13 +2915,14 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
     baseline = record(BaselineStatement, {
         "kind": {"type": "string", "enum": list(BASELINE_KINDS)}, "value": number,
         "ref": evidence, "note": optional_text, "metric": optional_text, "unit": optional_text})
+    benefit_baseline = copy.deepcopy(baseline)
     benefit = record(BenefitEstimate, {
         "kind": {"type": "string", "enum": list(BENEFIT_KINDS)},
         "metric": {"type": "string", "minLength": 1}, "unit": text,
         "value": number, "interval": interval,
         "interval_kind": {"type": ["string", "null"], "enum": [*INTERVAL_KINDS, None]},
         "interval_coverage": {**number, "exclusiveMinimum": 0, "exclusiveMaximum": 1},
-        "baseline": baseline, "feasible": {"type": ["boolean", "null"]},
+        "baseline": benefit_baseline, "feasible": {"type": ["boolean", "null"]},
         "progress_shape": {"type": ["object", "null"], "additionalProperties": True},
         "notes": texts, "observation_rule_version": optional_text}, ("metric",))
     convention = benefit_convention or {}
@@ -2927,8 +2938,20 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
         # The parser permits an unstated unit for non-faithful legacy metrics.
         benefit["properties"]["unit"] = {"type": ["string", "null"],
             "enum": [convention["unit"], "", None]}
-    if convention.get("kind") in ("effective_completion", "solution_quality") or convention.get("metric") == FAITHFUL_G_METRIC:
-        benefit["properties"]["value"] = probability
+    tighten_g = (convention.get("kind") in ("effective_completion", "solution_quality")
+                 or convention.get("metric") == FAITHFUL_G_METRIC)
+    if tighten_g:
+        # PS schema tightening (extracted from G6/G7): benefit, benefit.value
+        # in [0,1], and benefit.baseline with valid kind are required;
+        # baseline.value stays optional and 'unknown' remains a valid kind.
+        benefit["type"] = "object"
+        benefit["properties"]["value"] = {"type": "number", "minimum": 0, "maximum": 1}
+        benefit_baseline["type"] = "object"
+        if "kind" not in benefit_baseline["required"]:
+            benefit_baseline["required"].append("kind")
+        for req_key in ("value", "baseline"):
+            if req_key not in benefit["required"]:
+                benefit["required"].append(req_key)
     actual_scope = scope or convention.get("scope")
     benefit["properties"]["scope"] = ({"type": "string", "const": actual_scope}
         if actual_scope in PREDICTION_SCOPES else {"type": "string", "enum": list(PREDICTION_SCOPES)})
@@ -2941,6 +2964,16 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
     event["type"] = "object"
     risk = record(RiskStatement, {"events": {"type": ["array", "null"], "items": event,
         "maxItems": MAX_RISK_EVENTS}, "notes": texts})
+    degradation_risk = copy.deepcopy(risk)
+    if tighten_g:
+        # Require top-level risk object and events list covering the core
+        # scoring events; individual event probability stays nullable/optional
+        # so timeout can legally omit probability when host_wall_clock is absent.
+        risk["type"] = "object"
+        risk["properties"]["events"]["type"] = "array"
+        risk["properties"]["events"]["minItems"] = len(R_EVENTS)
+        if "events" not in risk["required"]:
+            risk["required"].append("events")
     uncertainty = record(UncertaintyStatement, {
         "source": {"type": "string", "enum": list(UNCERTAINTY_SOURCES)},
         "execution_randomness": probability, "knowledge_gap": probability,
@@ -2960,7 +2993,7 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
         "decision": {"type": "number", "enum": [0, 1]},
         "claim": text, "applies_to": texts, "expected_changes": {"type": ["array", "null"], "items": change},
         "evidence_required": texts, "verification_conditions": {"type": ["array", "null"], "items": condition},
-        "degradation_risk": risk, "uncertainty": texts, "basis": texts, "notes": texts}, ("decision",))
+        "degradation_risk": degradation_risk, "uncertainty": texts, "basis": texts, "notes": texts}, ("decision",))
     gain["type"] = "object"
     # CapabilityGain.to_dict exposes this computed annotation too. It grants
     # no authority: the original parser recomputes the actual claimed state.
@@ -2974,4 +3007,7 @@ def strategy_outcome_json_schema(benefit_convention=None, *, scope=None):
         "unsupported_fields": reasons}
     if set(properties) != set(STRATEGY_OUTCOME_PAYLOAD_FIELDS):
         raise ValueError("JSON schema fields diverged from prediction payload vocabulary")
-    return obj(properties, ("capability_gain",), nullable=False)
+    item_required = ["capability_gain"]
+    if tighten_g:
+        item_required.extend(["benefit", "risk"])
+    return obj(properties, tuple(item_required), nullable=False)

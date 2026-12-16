@@ -2,38 +2,206 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import time
+from pathlib import Path
 
 from or_harness.world_model.conditions import digest
 from or_harness.world_model.implementation_facts import timestamp
 
 CAUSES = ("wall_clock_timeout", "oom", "cancelled", "environment_failure", "unknown")
 PHASES = ("implementation", "pre_execute", "execution", "technical_verification", "planning", "other", "unknown")
+WALL_CLOCK_SCOPES = ("candidate", "host_solve_round", "task_remaining")
+
+
+def _anchored_deadline(value, *, deadline_key, started_key, budget_key, label):
+    """Resolve an anchored deadline from deadline_at or (started_at + budget_s).
+
+    Unanchored config durations (e.g. budget_s=2400 without started_at or
+    deadline_at) are rejected: a static limit is never remaining time.
+    """
+    raw_deadline = value.get(deadline_key)
+    raw_started = value.get(started_key)
+    raw_budget = value.get(budget_key)
+    has_started = raw_started is not None
+    has_budget = raw_budget is not None
+    if has_started != has_budget:
+        raise ValueError(
+            f"wall_clock.{label} requires both {started_key} and {budget_key} "
+            f"(or an explicit {deadline_key}); unanchored config durations "
+            "cannot be treated as remaining time"
+        )
+    deadline = timestamp(raw_deadline) if raw_deadline is not None else None
+    if raw_deadline is not None and deadline is None:
+        raise ValueError(f"wall_clock.{deadline_key} must be a finite nonnegative timestamp")
+    anchored = None
+    if has_started and has_budget:
+        started = timestamp(raw_started)
+        budget = timestamp(raw_budget)
+        if started is None or budget is None:
+            raise ValueError(f"wall_clock.{started_key} and {budget_key} must be finite nonnegative numbers")
+        anchored = started + budget
+        if deadline is not None and abs(deadline - anchored) > 1e-6:
+            raise ValueError(
+                f"wall_clock.{deadline_key} disagrees with {started_key} + {budget_key}"
+            )
+    return deadline if deadline is not None else anchored
 
 
 def wall_clock_condition(value, *, at=None):
-    """Freeze host-supplied deadlines; no environment/default wall limits."""
+    """Freeze host-supplied deadlines; no environment/default wall limits.
+
+    Accepts explicit timestamps (`candidate_deadline_at`, optional
+    `task_deadline_at`) or anchored start+budget pairs
+    (`candidate_started_at`+`candidate_budget_s`,
+    `task_started_at`+`task_budget_s`). Unanchored static durations (such as a
+    bare 2400s configuration value) are rejected rather than treated as
+    candidate remaining time.
+    """
     if value is None:
         return None
     if not isinstance(value, dict):
         raise ValueError("wall_clock must be a JSON object")
     at = time.time() if at is None else at
-    deadline = timestamp(value.get("candidate_deadline_at"))
-    task_end = timestamp(value.get("task_deadline_at"))
-    reserve = timestamp(value.get("close_reserve_s", 0))
-    if deadline is None or reserve is None or (value.get("task_deadline_at") is not None and task_end is None):
-        raise ValueError("wall_clock requires a finite candidate_deadline_at and valid optional task deadline/reserve")
-    if value.get("scope") not in ("candidate", "host_solve_round") or not str(value.get("source") or "").strip():
+    scope = value.get("scope")
+    source = str(value.get("source") or "").strip()
+    if scope not in WALL_CLOCK_SCOPES or not source:
         raise ValueError("wall_clock requires its actual scope and source")
     if value.get("host_round") is not None and (type(value["host_round"]) is not int or value["host_round"] < 1):
         raise ValueError("wall_clock.host_round must be a positive integer")
-    limit = min(deadline, task_end - reserve) if task_end is not None else deadline
-    return {"candidate_deadline_at": deadline, "task_deadline_at": task_end,
-            "close_reserve_s": reserve, "candidate_wall_s": max(0., limit - at),
-            "remaining_task_wall_s": max(0., task_end - at) if task_end is not None else None,
-            "scope": value["scope"], "source": str(value["source"]), "observed_at": at,
-            "limiting_budget": "remaining_task_after_close_reserve" if task_end is not None and task_end - reserve < deadline else value["scope"],
-            "host_round": value.get("host_round")}
+    reserve = timestamp(value.get("close_reserve_s", 0))
+    if reserve is None:
+        raise ValueError("wall_clock requires a finite candidate_deadline_at and valid optional task deadline/reserve")
+    explicit_candidate = _anchored_deadline(
+        value,
+        deadline_key="candidate_deadline_at",
+        started_key="candidate_started_at",
+        budget_key="candidate_budget_s",
+        label="candidate",
+    )
+    task_end = _anchored_deadline(
+        value,
+        deadline_key="task_deadline_at",
+        started_key="task_started_at",
+        budget_key="task_budget_s",
+        label="task",
+    )
+    separate_candidate_limit = explicit_candidate is not None
+    if explicit_candidate is not None:
+        deadline = explicit_candidate
+    elif scope == "task_remaining" and task_end is not None:
+        deadline = max(0.0, task_end - reserve)
+    else:
+        raise ValueError("wall_clock requires a finite candidate_deadline_at and valid optional task deadline/reserve")
+    limit = min(deadline, task_end - reserve) if (separate_candidate_limit and task_end is not None) else deadline
+    effective_task_rem = max(0., task_end - reserve - at) if task_end is not None else None
+    limiting = (
+        "remaining_task_after_close_reserve"
+        if task_end is not None and (not separate_candidate_limit or task_end - reserve < deadline)
+        else scope
+    )
+    return {
+        "candidate_deadline_at": deadline,
+        "task_deadline_at": task_end,
+        "close_reserve_s": reserve,
+        "candidate_wall_s": max(0., limit - at),
+        "remaining_task_wall_s": max(0., task_end - at) if task_end is not None else None,
+        "effective_remaining_task_wall_s": effective_task_rem,
+        "separate_candidate_limit": separate_candidate_limit,
+        "scope": scope,
+        "source": source,
+        "observed_at": at,
+        "limiting_budget": limiting,
+        "host_round": value.get("host_round"),
+        "budget_boundaries": {
+            "single_execute_limit": (
+                "separate per-Execute sandbox timeout "
+                "(execution_constraints.executor.timeout_seconds); not this candidate wall-clock"
+            ),
+            "candidate_wall_clock": (
+                "separate candidate wall-clock limit active"
+                if separate_candidate_limit
+                else "bounded directly by remaining host task deadline after close reserve"
+            ),
+            "local_repair": (
+                "local technical repairs remain within the current candidate wall-clock window"
+            ),
+            "post_timeout_replanning": (
+                "forced host wall-clock stop terminates the candidate; continuing requires "
+                "a new plan-next selection with a materially different candidate"
+            ),
+            "host_task_deadline": (
+                "enforced via task_deadline_at minus close_reserve_s"
+                if task_end is not None
+                else "not supplied (unknown)"
+            ),
+        },
+    }
+
+
+def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None):
+    """Locate the real host-supplied wall-clock declaration, or None if unknown.
+
+    Priority order (never fabricates a default or copies executor.timeout_seconds):
+    1. Explicit caller declaration (`--wall-clock` / `wall_clock=...`).
+    2. Live host runner environment (`OR_HOST_WALL_CLOCK` JSON object or
+       `OR_HOST_WALL_CLOCK_FILE` JSON file path).
+    3. Runner execution context (`execution_context.wall_clock` or
+       `execution_context.host_wall_clock`).
+    """
+    if wall_clock is not None:
+        return copy.deepcopy(wall_clock)
+    env_inline = os.environ.get("OR_HOST_WALL_CLOCK", "").strip()
+    env_file = os.environ.get("OR_HOST_WALL_CLOCK_FILE", "").strip()
+    parsed_inline = None
+    parsed_file = None
+    if env_inline:
+        try:
+            parsed_inline = json.loads(env_inline)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"OR_HOST_WALL_CLOCK must be valid JSON: {exc}") from exc
+        if not isinstance(parsed_inline, dict):
+            raise ValueError("OR_HOST_WALL_CLOCK must be a JSON object")
+        parsed_inline.setdefault("source", "env:OR_HOST_WALL_CLOCK")
+    if env_file:
+        path = Path(env_file)
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(f"OR_HOST_WALL_CLOCK_FILE could not be read: {exc}") from exc
+        try:
+            parsed_file = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"OR_HOST_WALL_CLOCK_FILE must contain valid JSON: {exc}") from exc
+        if not isinstance(parsed_file, dict):
+            raise ValueError("OR_HOST_WALL_CLOCK_FILE must contain a JSON object")
+        parsed_file.setdefault("source", f"file:{path.name}")
+    if parsed_inline is not None and parsed_file is not None:
+        if parsed_inline != parsed_file:
+            raise ValueError("OR_HOST_WALL_CLOCK and OR_HOST_WALL_CLOCK_FILE disagree")
+        return parsed_inline
+    if parsed_inline is not None:
+        return parsed_inline
+    if parsed_file is not None:
+        return parsed_file
+    if isinstance(execution_context, dict):
+        ctx_clock = execution_context.get("wall_clock")
+        if ctx_clock is None:
+            ctx_clock = execution_context.get("host_wall_clock")
+        if ctx_clock is not None:
+            if not isinstance(ctx_clock, dict):
+                raise ValueError("execution_context.wall_clock must be a JSON object")
+            out = copy.deepcopy(ctx_clock)
+            out.setdefault("source", str(execution_context.get("source") or "runner_execution_context"))
+            return out
+    return None
+
+
+def resolve_host_wall_clock(wall_clock=None, *, execution_context=None, at=None):
+    """Resolve and freeze the real applicable host wall-clock condition, or None."""
+    raw = resolve_raw_host_wall_clock(wall_clock, execution_context=execution_context)
+    return wall_clock_condition(raw, at=at) if raw is not None else None
 
 
 def interrupt_actions(actions, *, prediction_id=None, cutoff=None):

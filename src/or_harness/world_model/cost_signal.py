@@ -221,6 +221,13 @@ def normalize_execution_context(value):
             out[key] = value[key].strip()
     if out.get("phase") not in (None, "initial_modelling", "existing_model", "unknown"):
         raise ValueError("execution_context.phase must be initial_modelling, existing_model or unknown")
+    raw_clock = value.get("wall_clock")
+    if raw_clock is None:
+        raw_clock = value.get("host_wall_clock")
+    if raw_clock is not None:
+        if not isinstance(raw_clock, dict):
+            raise ValueError("execution_context.wall_clock must be a JSON object")
+        out["wall_clock"] = copy.deepcopy(raw_clock)
     if out:
         out.setdefault("source", "runner_execution_context")
     return out

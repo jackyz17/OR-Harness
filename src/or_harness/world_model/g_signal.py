@@ -271,7 +271,23 @@ def checked_attribution(record, declaration):
             "sha256": hashlib.sha256(json.dumps(features["solution_variables"],
                 sort_keys=True, ensure_ascii=False).encode()).hexdigest()}
     refs = out.get("evidence_refs")
-    if not isinstance(refs, list) or any(
+    if "evidence_refs" not in out or refs is None:
+        # Deterministic auto-binding: populate code/result artifact refs from
+        # this execution's captured evidence so the Agent does not repeat
+        # mechanical reference names. Missing real artifacts still fail below.
+        auto_refs = []
+        if "artifacts.submitted_script" in available:
+            auto_refs.append("artifacts.submitted_script")
+        elif "solver.code_hash" in available:
+            auto_refs.append("solver.code_hash")
+        if "artifacts.workspace_result" in available:
+            auto_refs.append("artifacts.workspace_result")
+        elif "execution_features.solution_variables" in available:
+            auto_refs.append("execution_features.solution_variables")
+        refs = auto_refs
+        out["evidence_refs"] = list(refs)
+        out["evidence_refs_auto_bound"] = True
+    elif not isinstance(refs, list) or any(
             not isinstance(ref, str) or ref not in available for ref in refs):
         issues.append("evidence_refs must resolve to this execution's code/result evidence")
         refs = []

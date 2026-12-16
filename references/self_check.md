@@ -16,6 +16,12 @@ A solver's `optimal` establishes optimality of the submitted model under its ass
 
 **Stop mathematical verification and submit when the base questions and claimed conclusion have sufficient evidence, with no unresolved concrete doubt that could materially change the answer.** Otherwise choose the lowest-cost method that resolves the specific doubt; distinct doubts may need distinct checks.
 
+Strategic knowledge rules are scoped experience, not mandatory checklists:
+- Adopt a recalled rule only when its `when` premises and structural scope actually hold; never execute all recommendations merely because a rule is `verified`.
+- Do not regenerate equivalent proofs just to satisfy a rule when existing evidence is already sufficient.
+- When multiple rules request the same verification operation, reuse one shared check/evidence.
+- When one verification method fails to produce usable evidence, select only the minimal necessary fallback for the actual proof gap rather than expanding checks indefinitely.
+
 Independent/dual/enumeration certificates, continuous relaxations, dual-domain solves, independent bounds, another solver or model, `verify.py`, `verification.json`/`--verification`, and Check fields such as `reference_objective`, `reference_status`, `integer`, `recompute_objective` and `semantic_probe` are options, not a cumulative checklist. A complete independent re-solve is not the default.
 
 Extra evidence count, formal completeness, optional fields, immaterial `unchecked` states or a desired numeric attribution are not reasons for another check. Reuse a sufficient enumeration, bound or analytic proof rather than implementing it again or converting it into another format. Use dual-domain checks for actual domain ambiguity and second-solver checks for actual reliability concerns.
@@ -73,7 +79,7 @@ Choose concrete Check bases as needed, not as a cumulative checklist. CLI validi
 
 Omit `reference_objective` without a trusted independent value. An explicitly useful `reference_source=self_derived` check tests consistency, not independence; an omitted source is treated the same way. Select other fields for actual needs using the [command shapes](commands.md#5-execute-and-check).
 
-The framework generates the verify action ID, `report.acceptance_rule.fingerprint`, receipt `evidence_refs` and, for submitted attribution, `g_assessment_ref`. The caller supplies `g_attribution.acceptance_id` (the stable task-standard name), source, assessment and an `evidence_refs` list naming available code/result fields. Supported names are `artifacts.submitted_script`, `artifacts.workspace_result`, `solver.code_hash` and `execution_features.solution_variables`; the framework resolves their hashes and binds them to this revision.
+The framework generates the verify action ID, `report.acceptance_rule.fingerprint`, receipt `evidence_refs` and, for submitted attribution, `g_assessment_ref`. The caller supplies `g_attribution.acceptance_id` (the stable task-standard name), source and assessment. `evidence_refs` may be omitted to auto-bind the execution's captured code/result artifacts (`artifacts.submitted_script`/`solver.code_hash` and `artifacts.workspace_result`/`execution_features.solution_variables`), or supplied explicitly (including `[]` for wholly unknown fidelity and coverage); the framework resolves their hashes and binds them to this revision.
 
 ### Minimal submissions
 

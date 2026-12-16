@@ -26,7 +26,10 @@ from typing import Any, Dict, List, Optional
 
 from or_harness.core.schema import (
     GROUPING_FEATURES,
+    PROBLEM_CLASSES,
     UNKNOWN_BUCKET,
+    group_key,
+    problem_class,
     unsupported_predicate_keys,
 )
 
@@ -121,6 +124,77 @@ def _family_label(profile: Any, claimed: Any) -> Dict[str, Any]:
     }
 
 
+def _tri_state(state: str) -> str:
+    """Map machine applicability state onto strict true / false / unknown semantics."""
+    if state == "compatible":
+        return "true"
+    if state == "conflict":
+        return "false"
+    return "unknown"
+
+
+def structural_scope_check(profile: Any,
+                           applicability: Any
+                           ) -> Dict[str, Any]:
+    """Deterministic true / false / unknown check on reliable profile fields.
+
+    Uses already-derived CIR/profile structural fields (``problem_class`` and
+    ``group_key``) when an entry explicitly states a structural scope under
+    ``entry.applicability`` (either a dict with ``problem_class``/
+    ``problem_classes`` or string note(s) like ``"problem_class=milp"`` /
+    ``"problem_class: milp,lp"``). Never guesses when the task's
+    ``problem_class`` is ``unknown`` or when no structural scope was declared.
+    """
+    raw = None
+    if isinstance(applicability, dict):
+        raw = applicability.get("problem_classes")
+        if raw is None and applicability.get("problem_class") is not None:
+            raw = [applicability.get("problem_class")]
+    elif isinstance(applicability, (list, tuple, set)):
+        found: List[str] = []
+        for item in applicability:
+            text = str(item or "").strip()
+            low = text.lower()
+            for prefix in ("problem_class=", "problem_class:", "problem_classes=", "problem_classes:"):
+                if low.startswith(prefix):
+                    rest = text[len(prefix):]
+                    for part in rest.replace("|", ",").split(","):
+                        tok = part.strip().lower()
+                        if tok:
+                            found.append(tok)
+                    break
+        if found:
+            raw = found
+    if raw is None:
+        return {"verdict": "unknown", "reason": "no explicit structural class scope declared"}
+    if isinstance(raw, str):
+        allowed = [raw.strip().lower()] if raw.strip() else []
+    elif isinstance(raw, (list, tuple, set)):
+        allowed = [str(v).strip().lower() for v in raw if str(v).strip()]
+    else:
+        return {"verdict": "unknown", "reason": "unreadable structural class scope"}
+    allowed = [v for v in allowed if v in PROBLEM_CLASSES and v != UNKNOWN_BUCKET]
+    if not allowed:
+        return {"verdict": "unknown", "reason": "no decidable structural class declared"}
+    if profile is None:
+        return {"verdict": "unknown", "allowed_problem_classes": allowed,
+                "observed_problem_class": None,
+                "reason": "task profile unavailable"}
+    observed = problem_class(profile)
+    if not observed or observed == UNKNOWN_BUCKET:
+        return {"verdict": "unknown", "allowed_problem_classes": allowed,
+                "observed_problem_class": UNKNOWN_BUCKET,
+                "reason": "task problem_class is unknown (never defaulted to true or false)"}
+    if observed in allowed:
+        return {"verdict": "true", "allowed_problem_classes": allowed,
+                "observed_problem_class": observed,
+                "reason": None}
+    return {"verdict": "false", "allowed_problem_classes": allowed,
+            "observed_problem_class": observed,
+            "reason": (f"task problem_class={observed!r} is outside rule's "
+                       f"declared structural class scope {allowed}")}
+
+
 def machine_applicability(profile: Any,
                           predicates: Optional[Dict[str, Any]]
                           ) -> Dict[str, Any]:
@@ -141,7 +215,7 @@ def machine_applicability(profile: Any,
     family = _family_label(profile, predicates.get("family"))
     if profile is None:
         return {
-            "state": "unknown", "machine_compatible": False,
+            "state": "unknown", "verdict": "unknown", "machine_compatible": False,
             "checks": [], "unknown_fields": ["profile: not supplied"],
             "conflicts": [], "semantic_predicate_keys": semantic_keys,
             "family_label": family,
@@ -150,12 +224,17 @@ def machine_applicability(profile: Any,
             "note": ("machine conditions could not be checked; the full "
                      "applicability is the rule's `when`"),
         }
+    task_structure = {
+        "problem_class": problem_class(profile),
+        "group_key": group_key(profile),
+    }
     if not predicates:
         return {
-            "state": "not_specified", "machine_compatible": False,
+            "state": "not_specified", "verdict": "unknown", "machine_compatible": False,
             "checks": [], "unknown_fields": [], "conflicts": [],
             "semantic_predicate_keys": [],
             "family_label": family,
+            "task_structure": task_structure,
             "reason": ("no machine-checkable structural condition was "
                        "recorded: this is NOT unconditional applicability — "
                        "the full applicability is the rule's `when`, which "
@@ -237,18 +316,20 @@ def machine_applicability(profile: Any,
         reason = None
     return {
         "state": state,
+        "verdict": _tri_state(state),
         "machine_compatible": state == "compatible",
         "checked_conditions": checks,
         "unknown_fields": unknown,
         "conflicts": conflicts,
         "semantic_predicate_keys": semantic_keys,
         "family_label": family,
+        "task_structure": task_structure,
         "reason": reason,
         "requires_agent_assessment": True,
-        "note": ("machine conditions are deterministic checks only. A "
-                 "compatible result is NECESSARY, never sufficient: the "
+        "note": ("machine conditions are deterministic checks only (true / false / "
+                 "unknown). A compatible result is NECESSARY, never sufficient: the "
                  "full applicability is the rule's `when` and requires the "
-                 "agent's assessment"),
+                 "agent's assessment; verified status never makes adoption mandatory"),
     }
 
 
@@ -279,14 +360,17 @@ def applicability_annotations(profile: Any, entry: Any) -> Dict[str, Any]:
     - ``semantic_applicability``: the rule's ``when``, for the agent;
     - ``adoption_state``: a recall/structural hit is NOT adopted.
     """
+    machine = machine_applicability(profile, getattr(entry, "predicates", None))
+    scope_check = structural_scope_check(profile, getattr(entry, "applicability", None))
     return {
         "rule_body": rule_body(entry),
-        "machine_applicability": machine_applicability(
-            profile, getattr(entry, "predicates", None)),
+        "machine_applicability": machine,
+        "structural_scope": scope_check,
         "semantic_applicability": semantic_applicability(entry),
         "requires_agent_assessment": True,
         "adoption_state": ADOPTION_STATE_NOT_ADOPTED,
         "adoption_note": _ADOPTION_NOTE,
+        "verified_is_not_mandatory": True,
     }
 
 

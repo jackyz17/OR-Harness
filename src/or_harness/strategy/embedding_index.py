@@ -42,7 +42,10 @@ Pure stdlib: ``json`` / ``hashlib`` / ``math`` / ``os`` / ``re`` /
 
 from __future__ import annotations
 
-import fcntl
+try:  # POSIX flock; gracefully degrade elsewhere (matches core/storage.py).
+    import fcntl  # type: ignore
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore
 import hashlib
 import json
 import math

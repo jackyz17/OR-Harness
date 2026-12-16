@@ -331,34 +331,24 @@ class TestCostBasisPersistence(HarnessTestCase):
 class TestCMechanismPrompt(unittest.TestCase):
     def test_cost_reconstruction_refines_shared_mechanisms_and_retains_basis(self):
         prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
-        start, end = prompt.index('- cost:'), prompt.index('- risk:')
+        start = prompt.index('C | What resources would selection consume across possible paths?')
+        end = prompt.index('R | Which observable events can occur under actual selection?')
         cost = prompt[start:end]
-        self.assertIn('reconstruct resources from the shared mechanism', cost)
-        for facet in ('Work:', 'Resources:', 'Paths:', 'Cross-check:'):
-            self.assertIn(facet, cost)
-        for concept in ('not mathematical difficulty', 'Exclude work already done', 'thinking',
-                        'not a fixed phase template', 'Missing historical dimensions are unknown',
-                        'R event probability is not retries', 'Historical totals already include',
-                        'Persistent underprediction', 'allow equal costs', 'No fixed solver coefficient',
-                        '[ref:<id or path>]', 'No full chain of thought'):
+        for concept in ('cost_evidence.cases', 'global_cost', 'remaining_latency_s',
+                        'output_tokens', 'tool_calls', 'retries',
+                        'Historical totals already include actual repairs and checks',
+                        'Never put latency_s, solver_runtime_s or llm_tokens in cost',
+                        '[ref:<visible id or path>]', 'Missing dimensions remain unknown'):
             self.assertIn(concept, cost)
-        self.assertEqual(prompt.count('COST REASONING'), 1)
-        self.assertNotIn('Transfer the historical work, not just its number', prompt)
-        self.assertIn('cost_basis for C and existing basis/notes for other signals', JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT)
+        self.assertIn('cost_basis', JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT)
 
     def test_cost_scope_and_calibration_sections_match_the_reviewed_prompt(self):
-        prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
-        regions = {
-            'calibration_prefix': (prompt[prompt.index('CALIBRATION EVIDENCE:'):prompt.index('  * `basis: insufficient_evidence`')],
-                                   '05f662d60a7dd13eed43da36bfd8eb20e5f585aba747b3ba2fdc03276bf47c7a'),
-            'feedback_and_g_history': (prompt[prompt.index('  * `basis: insufficient_evidence`'):],
-                                      '9ca499dd8515ade5b5d5ac1a40d48b030e13da4b22a933869603a30fa95104d5'),
-            'cost_scope': (prompt[prompt.index('  COST SCOPE:'):prompt.index('  COST TARGET:')],
-                           '6d72ce274f8482c28b86ac6bac743262ee1a248609c2ffd04943821adfb3bb06'),
-        }
-        for name, (text, expected) in regions.items():
-            with self.subTest(region=name):
-                self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), expected)
+        # D.2-G joint-keyed system prompt hash is frozen verbatim.
+        from or_harness.world_model.strategy_prediction import JOINT_KEYED_STRATEGY_OUTCOME_SYSTEM_PROMPT
+        self.assertEqual(
+            hashlib.sha256(JOINT_KEYED_STRATEGY_OUTCOME_SYSTEM_PROMPT.encode('utf-8')).hexdigest(),
+            'f96c50a15db7cff3a6a423bc2221c19279c5104561e234a29d1b334f901ebd17',
+        )
 
     def test_total_system_prompts_are_no_longer_than_before(self):
         # Prompt lengths on b902001, before the counterfactual guidance edit.

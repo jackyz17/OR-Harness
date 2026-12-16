@@ -1,93 +1,96 @@
-"""Prompt delivery and semantic boundaries, not evidence of model compliance."""
-import copy
+"""Prompt delivery and semantic boundaries for the D.2-G counterfactual world model."""
 import hashlib
 import json
 from pathlib import Path
-import re
 import unittest
-from unittest.mock import patch
 
-from scripts.export_wm_reasoning_prompts import runtime_source_hash
+from scripts.export_wm_reasoning_prompts import BASELINES, git_source, prompts_for_source
 from or_harness.world_model import strategy_prediction as strategy
 from or_harness.world_model.conditions import digest
-from or_harness.world_model.context import PredictionContext, JointProblemRepresentation
-from or_harness.world_model.contracts import CandidateRef
-from or_harness.world_model.provider import HttpChatProvider
-from or_harness.world_model.request_budget import strip_request_diagnostics
-from or_harness.world_model.planner import PlanLimits, score_strategy_outcome_predictions
-from test_build73_joint import content
 
 ROOT = Path(__file__).resolve().parents[2]
-PROMPTS = ROOT / "docs/world_model/mechanism_reasoning/prompts"
-VARIANTS = {"single": {"prediction_protocol":"wm-so/1"},
-            "joint-array": {"prediction_protocol":"wm-so-joint/1"},
-            "joint-keyed": {"prediction_protocol":"wm-so-joint/1","response_wire_format":"wm-so-joint-keyed/1"}}
+VARIANTS = {
+    "single": {"prediction_protocol": "wm-so/1"},
+    "joint-array": {"prediction_protocol": "wm-so-joint/1"},
+    "joint-keyed": {
+        "prediction_protocol": "wm-so-joint/1",
+        "response_wire_format": "wm-so-joint-keyed/1",
+    },
+}
+
+EXPECTED_D2G_RAW_SHA256 = "f96c50a15db7cff3a6a423bc2221c19279c5104561e234a29d1b334f901ebd17"
+EXPECTED_D2G_CANONICAL_JSON_SHA256 = "e60f4913cdb173f3c3541e9a7a385daf86d51e518b56d073ea9d3d7123c42cb9"
 
 
 def assert_mechanism_guidance(case, prompt):
-    guidance=prompt.split("COUNTERFACTUAL REASONING\n",1)[1].split("OUTPUT RULES",1)[0]
-    stages=re.findall(r"(?m)^[1-5]\. ([^.]+)\. (.*)$",guidance)
-    case.assertEqual([name for name,_ in stages],
-                     ["Shared setting","Candidate mechanisms","Provisional coverage","High-value refinement","Consolidate"])
-    coverage=stages[2][1]
-    for signal in ("G","C","R","H+"):
-        case.assertIn(signal,coverage)
-    case.assertIn("EVERY candidate",coverage)
-    case.assertIn("internal reasoning and final output",prompt)
-    # Check a few independent boundaries rather than snapshotting whole prose.
-    for concept in ("predictive information gain","local derivations","material predictive uncertainty",
-                    "without new evidence","upper bound, not a target","existing contract"):
-        case.assertIn(concept,guidance)
-    case.assertIn("Output forecasts only. Exclude concrete solutions",prompt)
-    case.assertNotIn("COST REASONING (four steps",prompt)
-    case.assertNotIn("IMPLEMENTATION R REASONING: (1)",prompt)
+    """Verify the D.2-G counterfactual structure and key boundaries."""
+    for heading in (
+        "START WITH THE NEXT OBSERVATION",
+        "MATHEMATICAL STOP RULE",
+        "TWO EXAMPLES OF THE REQUIRED ABSTRACTION",
+        "USING THE TWO MEMORY LAYERS",
+        "FORECAST DEFINITIONS AND FIELD RULES",
+        "FINAL RESPONSE |",
+    ):
+        case.assertIn(heading, prompt)
+    for boundary in (
+        "1. Freeze the common state once.",
+        "2. Locate the change.",
+        "3. Forecast the end of the window.",
+        "4. Read the same forecast under four conditions.",
+        "Do not derive the instance's decision values, optimum, numerical witness or certificate",
+        "Finish when the remaining work belongs to the Agent. The thinking budget is a ceiling.",
+        "execution_constraints.candidate_execution_policy",
+        "wm-g-faithful/2",
+        "cost_evidence.cases",
+        "execution_constraints.host_wall_clock",
+        "capability_gain.decision",
+    ):
+        case.assertIn(boundary, prompt)
 
 
 class TestMechanismReasoning(unittest.TestCase):
+    def test_joint_keyed_prompt_matches_d2g_hashes_verbatim(self):
+        prompt = strategy.system_prompt_for_request(VARIANTS["joint-keyed"])
+        self.assertEqual(prompt, strategy.JOINT_KEYED_STRATEGY_OUTCOME_SYSTEM_PROMPT)
+        self.assertEqual(
+            hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+            EXPECTED_D2G_RAW_SHA256,
+        )
+        self.assertEqual(
+            hashlib.sha256(json.dumps(prompt).encode("utf-8")).hexdigest(),
+            EXPECTED_D2G_CANONICAL_JSON_SHA256,
+        )
+        self.assertEqual(digest(prompt), EXPECTED_D2G_CANONICAL_JSON_SHA256)
+
     def test_exported_system_prompts_match_actual_dispatch_and_version_hashes(self):
-        manifest=json.loads((PROMPTS/"manifest.json").read_text())
-        for variant,request in VARIANTS.items():
+        source = (ROOT / "src/or_harness/world_model/strategy_prediction.py").read_text(encoding="utf-8")
+        exported = prompts_for_source(source)
+        for variant, request in VARIANTS.items():
             with self.subTest(variant=variant):
-                prompt=strategy.system_prompt_for_request(request)
-                info=manifest["versions"]["C"]["variants"][variant]
-                self.assertEqual(prompt,(PROMPTS/info["file"]).read_text())
-                self.assertEqual(info["chars"],len(prompt))
-                self.assertEqual(info["text_sha256"],hashlib.sha256(prompt.encode()).hexdigest())
-                self.assertEqual(info["prompt_version"],request["prediction_protocol"]+":"+digest(prompt))
-                self.assertNotEqual(info["prompt_version"],manifest["versions"]["B"]["variants"][variant]["prompt_version"])
-                self.assertLess(len(prompt),manifest["versions"]["B"]["variants"][variant]["chars"])
-                assert_mechanism_guidance(self,prompt)
+                prompt = strategy.system_prompt_for_request(request)
+                self.assertEqual(prompt, exported[variant])
+                assert_mechanism_guidance(self, prompt)
+        # Exporter remains backward-compatible with historical baseline B.
+        baseline_b = prompts_for_source(git_source(BASELINES["B"]))
+        self.assertIn("JOINT OUTPUT FORMAT (wm-so-joint-keyed/1)", baseline_b["joint-keyed"])
 
-    def test_only_prompt_assignments_change_in_runtime_module(self):
-        manifest=json.loads((PROMPTS/"manifest.json").read_text())
-        source=(ROOT/"src/or_harness/world_model/strategy_prediction.py").read_text()
-        self.assertEqual(runtime_source_hash(source),manifest["versions"]["B"]["runtime_source_sha256"])
-
-    def test_definitions_hplus_calibration_and_wire_instructions_remain_exact(self):
-        old=(PROMPTS/"B.single.txt").read_text()
-        new=strategy.STRATEGY_OUTCOME_SYSTEM_PROMPT
-        # Exclude only the rewritten G/C/R reasoning paragraphs. These spans
-        # cover the full formal conditions, output fields and history guidance.
-        spans=[("1. Respond with EXACTLY ONE raw JSON object","- benefit:"),
-               ("- benefit:","Forecast original-task completion"),
-               ("A modelling premise that misrepresents","- cost:"),
-               ("- cost:","  COST REASONING"),
-               ("  DO NOT predict `latency_s`","- risk:"),
-               ("- risk:","  IMPLEMENTATION R REASONING"),
-               ("  CANDIDATE COMPLEXITY AND TIMEOUT:","- uncertainty:"),
-               ("- uncertainty:",None)]
-        for start,end in spans:
-            with self.subTest(region=start):
-                original=old[old.index(start):old.index(end)] if end else old[old.index(start):]
-                if end=="Forecast original-task completion":
-                    actual=new[new.index(start):new.index("Assess faithful representation")]
-                else:
-                    actual=new[new.index(start):new.index(end)] if end else new[new.index(start):]
-                self.assertEqual(actual,original)
-        for variant,constant in (("joint-array",strategy.JOINT_OUTPUT_FORMAT_INSTRUCTIONS),
-                                  ("joint-keyed",strategy.JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS)):
-            self.assertEqual((PROMPTS/f"B.{variant}.txt").read_text().split("JOINT COMPARISON:",1)[0],constant)
+    def test_single_and_joint_array_share_d2g_body_with_format_only_adaptation(self):
+        keyed = strategy.system_prompt_for_request(VARIANTS["joint-keyed"])
+        array = strategy.system_prompt_for_request(VARIANTS["joint-array"])
+        single = strategy.system_prompt_for_request(VARIANTS["single"])
+        self.assertEqual(
+            keyed.split("FINAL RESPONSE |", 1)[0],
+            array.split("FINAL RESPONSE |", 1)[0],
+        )
+        self.assertEqual(
+            keyed.split("START WITH THE NEXT OBSERVATION", 1)[1].split("FINAL RESPONSE |", 1)[0],
+            single.split("START WITH THE NEXT OBSERVATION", 1)[1].split("FINAL RESPONSE |", 1)[0],
+        )
+        self.assertIn("FINAL RESPONSE | wm-so-joint-keyed/1", keyed)
+        self.assertIn("FINAL RESPONSE | wm-so-joint/1", array)
+        self.assertIn("FINAL RESPONSE | wm-so/1", single)
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     unittest.main()

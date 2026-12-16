@@ -215,11 +215,13 @@ class TestSchemaRequests(SchemaCase):
                     self.provider.prepare_request(self.provider.requests[-1])))
                 prompt = system["content"]
                 self.assertEqual(prompt, system_prompt_for_request(wire))
-                self.assertEqual(prompt.count("COUNTERFACTUAL REASONING"), 1)
-                self.assertLess(prompt.index("COUNTERFACTUAL REASONING"), prompt.index("OUTPUT RULES"))
+                self.assertEqual(prompt.count("START WITH THE NEXT OBSERVATION"), 1)
+                self.assertLess(prompt.index("START WITH THE NEXT OBSERVATION"), prompt.index("FINAL RESPONSE |"))
                 from test_wm_mechanism_reasoning import assert_mechanism_guidance
                 assert_mechanism_guidance(self, prompt)
-                self.assertEqual("not a fresh solution per candidate" in prompt, mode == "joint")
+                self.assertEqual("FINAL RESPONSE | wm-so/1" in prompt, mode == "independent")
+                self.assertEqual("FINAL RESPONSE | wm-so-joint/1" in prompt, mode == "joint" and response_format == "json_object")
+                self.assertEqual("FINAL RESPONSE | wm-so-joint-keyed/1" in prompt, mode == "joint" and response_format == "json_schema")
                 self.assertEqual(body["response_format"]["type"], response_format)
                 self.assertEqual(body["model"], "Qwen3.8-27B")
                 self.assertEqual(body["thinking_token_budget"], 2048)
@@ -248,7 +250,18 @@ class TestSchemaRequests(SchemaCase):
                     entry = props["properties"][row["candidate_id"]]
                     self.assertFalse(entry["additionalProperties"])
                     self.assertEqual(entry["properties"]["candidate_digest"]["const"], row["candidate_digest"])
-                    self.assertEqual(entry["required"], ["candidate_digest", "capability_gain"])
+                    self.assertEqual(entry["required"], ["candidate_digest", "capability_gain", "benefit", "risk"])
+                    benefit = entry["properties"]["benefit"]
+                    self.assertEqual(benefit["type"], "object")
+                    self.assertEqual(benefit["properties"]["value"], {"type": "number", "minimum": 0, "maximum": 1})
+                    self.assertEqual(benefit["properties"]["baseline"]["type"], "object")
+                    self.assertIn("kind", benefit["properties"]["baseline"]["required"])
+                    self.assertNotIn("value", benefit["properties"]["baseline"]["required"])
+                    self.assertIn("unknown", benefit["properties"]["baseline"]["properties"]["kind"]["enum"])
+                    risk = entry["properties"]["risk"]
+                    self.assertEqual(risk["type"], "object")
+                    self.assertEqual(risk["properties"]["events"]["type"], "array")
+                    self.assertEqual(risk["properties"]["events"]["minItems"], 3)
                     gain = entry["properties"]["capability_gain"]
                     self.assertEqual(gain["type"], "object")
                     self.assertEqual(gain["required"], ["decision"])
@@ -269,10 +282,10 @@ class TestSchemaRequests(SchemaCase):
         body = self.provider.bodies[0]
         wire = json.loads(body["messages"][1]["content"])
         prompt = body["messages"][0]["content"]
-        self.assertNotIn("predictions MUST be a JSON array", prompt)
-        self.assertNotIn("do not use candidate IDs as JSON field names", prompt)
-        self.assertEqual(prompt.split("JOINT COMPARISON:", 1)[1],
-                         JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT.split("JOINT COMPARISON:", 1)[1])
+        self.assertIn("FINAL RESPONSE | wm-so-joint-keyed/1", prompt)
+        self.assertNotIn("FINAL RESPONSE | wm-so-joint/1", prompt)
+        self.assertEqual(prompt.split("FINAL RESPONSE |", 1)[0],
+                         JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT.split("FINAL RESPONSE |", 1)[0])
         self.assertEqual(prompt, system_prompt_for_request(wire))
         self.assertEqual(wire["response_wire_format"], JOINT_KEYED_WIRE_VERSION)
         self.assertNotIn("candidate_id", wire["output_contract"]["item_fields"])
@@ -336,6 +349,10 @@ class TestSchemaRequests(SchemaCase):
                 self.assertEqual(ai, bi)
 
     def test_binary_hplus_with_missing_or_unknown_gcr_for_each_candidate_count(self):
+        # PS G + R schema tightening requires valid benefit (finite [0,1] value
+        # and baseline.kind, including 'unknown' without baseline.value) and
+        # the 3 core risk events (timeout probability may remain null/omitted),
+        # while cost and uncertainty remain optional/nullable.
         for n in (1, 2, 3):
             for decision in (0, 1):
                 for unknown in (False, True):
@@ -344,23 +361,51 @@ class TestSchemaRequests(SchemaCase):
                             for row in payload["predictions"].values():
                                 digest = row["candidate_digest"]
                                 row.clear()
-                                row.update(candidate_digest=digest, capability_gain={"decision": decision})
+                                row.update(
+                                    candidate_digest=digest,
+                                    benefit={
+                                        **{k: FAITHFUL_G_CONVENTION[k] for k in ("kind", "metric", "unit")},
+                                        "value": 0.6,
+                                        "baseline": {"kind": "unknown"},
+                                    },
+                                    risk={"events": [
+                                        {"event": "implementation_failure", "probability": 0.05},
+                                        {"event": "environment_failure", "probability": 0.02},
+                                        {"event": "timeout", "probability": None},
+                                    ]},
+                                    capability_gain={"decision": decision},
+                                )
                                 if unknown:
-                                    row.update(benefit=None, cost={"output_tokens": None},
-                                        risk={"events": [{"event": "timeout", "probability": None}]})
+                                    row.update(cost={"output_tokens": None})
                         self.provider.mutate = mutate
                         self.task["task_id"] = f"unknown-gcr-{n}-{decision}-{unknown}"
                         before = len(self.provider.bodies)
                         result, predictions = self.plan(n)
                         self.assertEqual(len(self.provider.bodies) - before, 1)
                         self.assertIsNone(self.provider.results[-1]["error"])
-                        self.assertIsNone(result["selected_prediction_id"])
+                        self.assertIsNotNone(result["selected_prediction_id"])
                         for prediction in predictions:
-                            self.assertEqual(prediction.status, "valid" if unknown else "contract_only", prediction.notes)
-                            self.assertIsNone(prediction.benefit)
+                            self.assertEqual(prediction.status, "valid", prediction.notes)
+                            self.assertAlmostEqual(prediction.benefit.value, 0.6)
+                            self.assertEqual(prediction.benefit.baseline.kind, "unknown")
+                            self.assertIsNone(prediction.benefit.baseline.value)
                             self.assertIsNone(prediction.cost)
                             self.assertEqual(prediction.trace.model_info["hplus"]["decision"], decision)
                             self.assertEqual(prediction.trace.model_info["hplus"]["decision_status"], "explicit")
+        # Omitting or nulling benefit / risk is now rejected by the PS schema.
+        for bad_name, bad_mutate in (
+            ("missing_benefit", lambda row: row.pop("benefit")),
+            ("null_benefit", lambda row: row.update(benefit=None)),
+            ("missing_risk", lambda row: row.pop("risk")),
+            ("short_risk_events", lambda row: row.update(risk={"events": [{"event": "timeout", "probability": None}]})),
+        ):
+            with self.subTest(rejected=bad_name):
+                self.task["task_id"] = "ps-reject-" + bad_name
+                self.provider.mutate = lambda p, fn=bad_mutate: fn(p["predictions"]["candidate_0"])
+                result, predictions = self.plan(1)
+                self.assertIsNone(result["selected_prediction_id"])
+                self.assertEqual(predictions[0].status, "invalid")
+                self.assertIsNotNone(self.provider.results[-1]["error"])
 
     def test_frozen_history_and_candidates_are_unchanged_by_mode(self):
         candidates = [CandidateRef.from_dict({"action_type": "execute_strategy", **c}) for c in self.candidates(3)]
@@ -471,7 +516,18 @@ class TestSchemaFailures(SchemaCase):
                 self.assertTrue(predictions[0].trace.model_info["provider_diagnostics"]["schema_used"])
 
     def test_missing_baseline_remains_a_parser_failure_not_an_invented_value(self):
+        # In json_schema mode, PS G tightening rejects missing benefit.baseline upfront.
         self.provider.mutate = lambda p: [row["benefit"].pop("baseline") for row in p["predictions"].values()]
+        result, predictions = self.plan(3)
+        self.assertIsNone(result["selected_prediction_id"])
+        self.assertTrue(all(p.status == "invalid" for p in predictions))
+        self.assertIn("baseline", self.provider.results[-1]["error"])
+        # In json_object mode, the parser still rejects missing baseline without inventing one.
+        with patch.dict(os.environ, {"OR_WM_RESPONSE_FORMAT": "json_object"}):
+            legacy_provider = MockHttp()
+        legacy_provider.mutate = lambda p: [row["benefit"].pop("baseline") for row in p["predictions"]]
+        self.h.world_model = self.h.strategy_predictions.provider = legacy_provider
+        self.task["task_id"] = "missing-baseline-json-object"
         result, predictions = self.plan(3)
         self.assertIsNone(result["selected_prediction_id"])
         self.assertTrue(all(p.benefit.value is None for p in predictions))
@@ -501,8 +557,11 @@ class TestSchemaSignalContract(unittest.TestCase):
             for baseline in ({"kind": "unknown"}, {"kind": "declared", "value": 1, "metric": "reference", "unit": "unit",
                     "ref": {"ref_type": "context", "ref_id": "available", "note": "real input reference"}, "note": "declared"}):
                 with self.subTest(convention=convention, baseline=baseline):
-                    raw = {**content(convention), "risk": {"events": [{"event": "timeout", "probability": .1, "severity": 3,
-                        "severity_unit": "seconds", "basis": "execution conditions", "notes": "one text"}]},
+                    raw = {**content(convention), "risk": {"events": [
+                        {"event": "implementation_failure", "probability": .05, "basis": "execution conditions"},
+                        {"event": "environment_failure", "probability": .02, "basis": "execution conditions"},
+                        {"event": "timeout", "probability": .1, "severity": 3,
+                         "severity_unit": "seconds", "basis": "execution conditions", "notes": "one text"}]},
                         "uncertainty": {"execution_randomness": .2, "knowledge_gap": .3,
                             "source": "model_self_report", "basis": "current work", "missing": {}, "notes": ["uncalibrated"]}}
                     raw["benefit"].update(baseline=baseline, interval=[.1, .9], interval_kind="mean", interval_coverage=.8,
@@ -536,21 +595,49 @@ class TestSchemaSignalContract(unittest.TestCase):
                 benefit_convention=FAITHFUL_G_CONVENTION,
                 context=SimpleNamespace(snapshot_id="frozen-schema-fixture", effective_input_digest="fixture"))
             self.assertEqual(prediction.status, "valid", prediction.notes)
-        for raw in ({"capability_gain": {"decision": 0}},
-                    {"benefit": None, "cost": {"output_tokens": None}, "uncertainty": {"execution_randomness": None},
-                         "risk": {"events": [{"event": "implementation_failure", "probability": None}]},
-                         "capability_gain": {"decision": 1, "assessment": "insufficient_basis"},
-                         "unsupported_fields": {"cost": "unknown"}}):
+        # Non-tightened conventions retain permissive optionality; tightened
+        # FAITHFUL_G_CONVENTION allows nullable cost/uncertainty and null timeout
+        # probability while requiring benefit and the 3 core risk events.
+        faithful_fields = {k: FAITHFUL_G_CONVENTION[k] for k in ("kind", "metric", "unit")}
+        for raw in (
+            {
+                "benefit": {**faithful_fields, "value": 0.5, "baseline": {"kind": "unknown"}},
+                "risk": {"events": [
+                    {"event": "implementation_failure", "probability": 0.1},
+                    {"event": "environment_failure", "probability": 0.02},
+                    {"event": "timeout", "probability": None},
+                ]},
+                "capability_gain": {"decision": 0},
+            },
+            {
+                "benefit": {**faithful_fields, "value": 0.5, "baseline": {"kind": "unknown"}},
+                "cost": {"output_tokens": None},
+                "uncertainty": {"execution_randomness": None},
+                "risk": {"events": [
+                    {"event": "implementation_failure", "probability": None},
+                    {"event": "environment_failure", "probability": None},
+                    {"event": "timeout", "probability": None},
+                ]},
+                "capability_gain": {"decision": 1, "assessment": "insufficient_basis"},
+                "unsupported_fields": {"cost": "unknown"},
+            },
+        ):
             row = self.validate(self.request(), raw)
             self.assertEqual({k: v for k, v in row.items() if k not in ("candidate_id", "candidate_digest")}, raw)
 
     def test_complex_r_event_duplication_is_still_checked_by_original_parser(self):
         raw = content(FAITHFUL_G_CONVENTION)
-        raw["risk"] = {"events": [{"event": "timeout", "probability": .1}, {"event": "timeout", "probability": .2}]}
+        raw["risk"] = {"events": [
+            {"event": "implementation_failure", "probability": .05},
+            {"event": "timeout", "probability": .1},
+            {"event": "timeout", "probability": .2},
+        ]}
         self.validate(self.request(), raw)
         prediction = parse_strategy_outcome_payload(raw, CandidateRef(action_type="execute_strategy", strategy_id="s"),
                                                     benefit_convention=FAITHFUL_G_CONVENTION)
-        self.assertTrue(all(e.probability is None for e in prediction.risk.events))
+        timeout_events = [e for e in prediction.risk.events if e.event == "timeout"]
+        self.assertEqual(len(timeout_events), 2)
+        self.assertTrue(all(e.probability is None for e in timeout_events))
         self.assertIn("duplicate", prediction.trace.unsupported_fields["risk.timeout"])
 
     def test_all_r_events_and_diagnostic_events_keep_their_existing_vocabulary(self):
@@ -604,7 +691,14 @@ class TestSchemaSignalContract(unittest.TestCase):
         for raw in ('{"x":1,"x":1}', '{"predictions":{"one":{"value":2,"value":2}}}', '{"value":NaN}'):
             with self.assertRaises(ValueError):
                 strict_json_loads(raw)
-        payload = strict_json_loads('{"predictions":{"one":{"candidate_digest":"exact-digest","capability_gain":{"decision":0},"cost":{"output_tokens":1e400}}}}')
+        payload = strict_json_loads(
+            '{"predictions":{"one":{"candidate_digest":"exact-digest",'
+            '"benefit":{"kind":"effective_completion","metric":"task_check_passed_given_faithful_execution",'
+            '"unit":"probability","value":0.7,"baseline":{"kind":"unknown"}},'
+            '"risk":{"events":[{"event":"implementation_failure","probability":0.1},'
+            '{"event":"environment_failure","probability":0.02},{"event":"timeout","probability":null}]},'
+            '"capability_gain":{"decision":0},"cost":{"output_tokens":1e400}}}}'
+        )
         with self.assertRaisesRegex(ValueError, "not finite"):
             keyed_payload_to_array(payload, self.request(), joint_response_schema(self.request()))
 
