@@ -1,0 +1,171 @@
+{
+  "format": "wm-mechanism-prompts/1",
+  "versions": {
+    "A": {
+      "source_revision": "b902001dbe8ab794ec39f00c777059be08a90a04",
+      "source_sha256": "452e0159a70f3890fd8f06414562624d98673aed442fdb73b967ab4ec34367ac",
+      "runtime_source_sha256": "3b2e2ee977b5b8ee3d77f25cced491b530a6e009c79da961473bda9b8914e6cc",
+      "variants": {
+        "single": {
+          "file": "A.single.txt",
+          "chars": 38445,
+          "utf8_bytes": 38487,
+          "text_sha256": "5d27b99e1e79b2ac9a69f787a173af837ed5b58ac793b20d6abb94ebd7ff12ec",
+          "prompt_version": "wm-so/1:721e5690e959849f318ab89b592ff5c28befdf23f02554fcbd944ced97b1baec",
+          "token_measurement": {
+            "tokens": 12829,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 38445,
+            "ascii_chars": 38424,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        },
+        "joint-array": {
+          "file": "A.joint-array.txt",
+          "chars": 41282,
+          "utf8_bytes": 41324,
+          "text_sha256": "1bba394aaa39c0df1214fc4346e4b355aa9dc649c001bc6ab4cd5b35bc705d22",
+          "prompt_version": "wm-so-joint/1:e100c0b9e08fb920ee802e0ac638943e7190eb2ea0bc21fd54385c20c21aa0f6",
+          "token_measurement": {
+            "tokens": 13775,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 41282,
+            "ascii_chars": 41261,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        },
+        "joint-keyed": {
+          "file": "A.joint-keyed.txt",
+          "chars": 40692,
+          "utf8_bytes": 40734,
+          "text_sha256": "f8a21364858b6be2ac754f2169ba4102c39ead79232ad6503ea8094016a63501",
+          "prompt_version": "wm-so-joint/1:1356c15beb0f39163b0131214a496c31746da7d289f3d6aeb3c98957921d2890",
+          "token_measurement": {
+            "tokens": 13578,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 40692,
+            "ascii_chars": 40671,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        }
+      }
+    },
+    "B": {
+      "source_revision": "7263ac1189f44f4024e4348bb7d0e49d39ef18bd",
+      "source_sha256": "51cbee7de3d8866b020f1a934d6d55676f3174234aeab73b75835f85722fdea4",
+      "runtime_source_sha256": "3b2e2ee977b5b8ee3d77f25cced491b530a6e009c79da961473bda9b8914e6cc",
+      "variants": {
+        "single": {
+          "file": "B.single.txt",
+          "chars": 38407,
+          "utf8_bytes": 38449,
+          "text_sha256": "fbdab1994a507211481ce85d372b0470a6106a9370e351a92f2b04d2bdbb9f5d",
+          "prompt_version": "wm-so/1:a2516d6f6a9073d67039ce3d352009d23168975592803b46f7aaef9d554db2ea",
+          "token_measurement": {
+            "tokens": 12817,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 38407,
+            "ascii_chars": 38386,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        },
+        "joint-array": {
+          "file": "B.joint-array.txt",
+          "chars": 41248,
+          "utf8_bytes": 41290,
+          "text_sha256": "afd29311aec968c3f968798e6c0607cfc0a6d4570b37f5ccdbf48eb34a24a746",
+          "prompt_version": "wm-so-joint/1:973d12c4dcf85888686dd79925d0c6159f8ab87f55cb0abf72d72366ae7e8011",
+          "token_measurement": {
+            "tokens": 13764,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 41248,
+            "ascii_chars": 41227,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        },
+        "joint-keyed": {
+          "file": "B.joint-keyed.txt",
+          "chars": 40658,
+          "utf8_bytes": 40700,
+          "text_sha256": "6ed36112a6712d38d0139a29d4dd7763a303452d404fd7193d96f5934726170e",
+          "prompt_version": "wm-so-joint/1:f9b93ae72b198940f754a0acee544dd7e453bf6cea18af10b9d43bcd0db9f5fc",
+          "token_measurement": {
+            "tokens": 13567,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 40658,
+            "ascii_chars": 40637,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        }
+      }
+    },
+    "C": {
+      "source_revision": "working-tree",
+      "source_sha256": "098e47da2016380cb982a0b68522eacb27ca4d2aa9d839e4ac8daa6f89cbf8b5",
+      "runtime_source_sha256": "3b2e2ee977b5b8ee3d77f25cced491b530a6e009c79da961473bda9b8914e6cc",
+      "variants": {
+        "single": {
+          "file": "C.single.txt",
+          "chars": 38295,
+          "utf8_bytes": 38337,
+          "text_sha256": "f75386575d8d7b470f6987c4f25e728e768981c6975c070979f9285b6cfc1333",
+          "prompt_version": "wm-so/1:13fc0abf6ee8984f1637781d7315464f0c255fa0ca730a6d56dc21f622def965",
+          "token_measurement": {
+            "tokens": 12779,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 38295,
+            "ascii_chars": 38274,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        },
+        "joint-array": {
+          "file": "C.joint-array.txt",
+          "chars": 40995,
+          "utf8_bytes": 41037,
+          "text_sha256": "c09003183ba25a22f6b082e2bd43e90bd1db2a8de3d7ae406c963272d76bc05f",
+          "prompt_version": "wm-so-joint/1:18b18cba017c94862b51b1df1575c14ed0cdc5baf0189dbce6cb38684bec598b",
+          "token_measurement": {
+            "tokens": 13679,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 40995,
+            "ascii_chars": 40974,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        },
+        "joint-keyed": {
+          "file": "C.joint-keyed.txt",
+          "chars": 40405,
+          "utf8_bytes": 40447,
+          "text_sha256": "d1449749c23c04156a0bd67f3993b7d263eb7784c16acf56193c717323e342ca",
+          "prompt_version": "wm-so-joint/1:7c5ce2237493a5112fd6c6ccfb1d9b150ebba05e56dd24a669c1d2dc56e891c2",
+          "token_measurement": {
+            "tokens": 13483,
+            "basis": "labeled_conservative_estimate",
+            "estimator": "tokens = ascii/3 + cjk*1.2 + other*1, rounded up; a CONSERVATIVE ESTIMATE, not a tokenizer count",
+            "chars": 40405,
+            "ascii_chars": 40384,
+            "cjk_chars": 0,
+            "other_non_ascii_chars": 21
+          }
+        }
+      }
+    }
+  },
+  "measurement_scope": "system text only; not complete request or server-observed usage"
+}

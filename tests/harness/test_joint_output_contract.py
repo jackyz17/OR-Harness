@@ -1,6 +1,5 @@
 """Strict joint coverage/identity diagnostics; no real model calls."""
 import copy
-import hashlib
 import json
 import unittest
 from unittest.mock import patch
@@ -178,12 +177,11 @@ class TestJointOutputContract(HarnessTestCase):
 
 class TestJointFormatPrompt(unittest.TestCase):
     def test_counterfactual_prompt_and_joint_comparison_share_the_signal_body(self):
-        self.assertEqual(hashlib.sha256(STRATEGY_OUTCOME_SYSTEM_PROMPT.encode()).hexdigest(),
-                         'fbdab1994a507211481ce85d372b0470a6106a9370e351a92f2b04d2bdbb9f5d')
         joint = JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT
         comparison = joint[joint.index('JOINT COMPARISON:'):joint.index('You are a world model')]
-        self.assertEqual(hashlib.sha256(comparison.encode()).hexdigest(),
-                         'bf4f22bc1aaf0f4d90ec255e18fa42486adbb699d3ece3db442ff58c06e9cbe8')
+        self.assertEqual(joint.count('COUNTERFACTUAL REASONING'), 1)
+        self.assertEqual(joint.count('COST REASONING'), 1)
+        self.assertIn('every candidate before selective refinement', comparison)
         self.assertTrue(joint.endswith(STRATEGY_OUTCOME_SYSTEM_PROMPT
             .replace('under the wm-so/1', 'under the wm-so-joint/1')
             .replace('and ONE candidate strategy', 'and a set of candidate strategies')))

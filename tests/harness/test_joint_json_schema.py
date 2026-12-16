@@ -186,7 +186,7 @@ class TestSchemaConfiguration(SchemaCase):
 
 
 class TestSchemaRequests(SchemaCase):
-    def test_counterfactual_limits_reach_the_complete_single_and_joint_requests(self):
+    def test_mechanism_guidance_reaches_complete_single_array_and_keyed_requests(self):
         def supply_independent_signals(payload):
             if "predictions" not in payload:
                 payload.update(content(FAITHFUL_G_CONVENTION))
@@ -217,20 +217,14 @@ class TestSchemaRequests(SchemaCase):
                 self.assertEqual(prompt, system_prompt_for_request(wire))
                 self.assertEqual(prompt.count("COUNTERFACTUAL REASONING"), 1)
                 self.assertLess(prompt.index("COUNTERFACTUAL REASONING"), prompt.index("OUTPUT RULES"))
-                for boundary in (
-                    "goal in reasoning and output is to forecast",
-                    "local derivations, sanity checks or search-space bounds",
-                    "Leave full optimization, systematic enumeration",
-                    "Stop solving-related analysis once it is unlikely to materially change G/C/R",
-                    "even if thinking budget remains",
-                    "Finalize with residual uncertainty expressed through the existing contract",
-                    "Output forecasts only. Exclude concrete solutions",
-                ):
-                    self.assertIn(boundary, prompt)
-                self.assertEqual("Analyze shared task structure and premises once" in prompt, mode == "joint")
+                from test_wm_mechanism_reasoning import assert_mechanism_guidance
+                assert_mechanism_guidance(self, prompt)
+                self.assertEqual("not a fresh solution per candidate" in prompt, mode == "joint")
                 self.assertEqual(body["response_format"]["type"], response_format)
+                self.assertEqual(body["model"], "Qwen3.8-27B")
                 self.assertEqual(body["thinking_token_budget"], 2048)
                 self.assertEqual(body["max_tokens"], 12288)
+                self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": True})
                 for prediction in predictions:
                     self.assertEqual(prediction.trace.model_info["prompt_version"],
                                      f"{wire['prediction_protocol']}:{digest(prompt)}")

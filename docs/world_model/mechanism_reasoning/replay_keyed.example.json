@@ -1,0 +1,19 @@
+{
+  "mode": "fixed",
+  "framework_commit": null,
+  "captures": "/replace/with/keyed-request-bundles.zip",
+  "output": "/replace/with/independent-replay-output",
+  "concurrency": 2,
+  "retries": 0,
+  "provider": {
+    "base_url": "http://127.0.0.1:18003/v1",
+    "api_key_env": "OR_WM_API_KEY",
+    "timeout_s": 360
+  },
+  "groups": [
+    {"name": "B2048", "system_prompt": "prompts/B.joint-keyed.txt", "thinking_token_budget": 2048},
+    {"name": "C2048", "system_prompt": "prompts/C.joint-keyed.txt", "thinking_token_budget": 2048},
+    {"name": "B4096", "system_prompt": "prompts/B.joint-keyed.txt", "thinking_token_budget": 4096},
+    {"name": "C4096", "system_prompt": "prompts/C.joint-keyed.txt", "thinking_token_budget": 4096}
+  ]
+}

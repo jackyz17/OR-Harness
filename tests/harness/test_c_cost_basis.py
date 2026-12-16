@@ -1,7 +1,6 @@
 """Candidate-specific C explanations; synthetic providers and temporary stores only."""
 import copy
 import hashlib
-import io
 import json
 import unittest
 from types import SimpleNamespace
@@ -330,13 +329,13 @@ class TestCostBasisPersistence(HarnessTestCase):
 
 
 class TestCMechanismPrompt(unittest.TestCase):
-    def test_four_steps_and_basis_replace_scattered_cost_reasoning(self):
+    def test_cost_reconstruction_refines_shared_mechanisms_and_retains_basis(self):
         prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
         start, end = prompt.index('- cost:'), prompt.index('- risk:')
         cost = prompt[start:end]
-        steps = ['1. Reconstruct remaining work.', '2. Quantify that work.',
-                 '3. Consider meaningful branches.', '4. Check and compare.']
-        self.assertEqual(sorted(cost.index(x) for x in steps), [cost.index(x) for x in steps])
+        self.assertIn('reconstruct resources from the shared mechanism', cost)
+        for facet in ('Work:', 'Resources:', 'Paths:', 'Cross-check:'):
+            self.assertIn(facet, cost)
         for concept in ('not mathematical difficulty', 'Exclude work already done', 'thinking',
                         'not a fixed phase template', 'Missing historical dimensions are unknown',
                         'R event probability is not retries', 'Historical totals already include',
@@ -347,13 +346,9 @@ class TestCMechanismPrompt(unittest.TestCase):
         self.assertNotIn('Transfer the historical work, not just its number', prompt)
         self.assertIn('cost_basis for C and existing basis/notes for other signals', JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT)
 
-    def test_signal_and_calibration_sections_match_the_reviewed_prompt(self):
+    def test_cost_scope_and_calibration_sections_match_the_reviewed_prompt(self):
         prompt = STRATEGY_OUTCOME_SYSTEM_PROMPT
         regions = {
-            'benefit': (prompt[prompt.index('- benefit:'):prompt.index('- cost:')],
-                        '48eae05a0e2e59c0f0bbdcfa39ce6ead23a404429877a21087f754f0a056be59'),
-            'risk_hplus': (prompt[prompt.index('- risk:'):prompt.index('CALIBRATION EVIDENCE:')],
-                           'd627a91537abbb4805177433e618aefefaaa4ddb1425a2ffcabd4679ae5b56b0'),
             'calibration_prefix': (prompt[prompt.index('CALIBRATION EVIDENCE:'):prompt.index('  * `basis: insufficient_evidence`')],
                                    '05f662d60a7dd13eed43da36bfd8eb20e5f585aba747b3ba2fdc03276bf47c7a'),
             'feedback_and_g_history': (prompt[prompt.index('  * `basis: insufficient_evidence`'):],
@@ -376,7 +371,7 @@ class TestCMechanismPrompt(unittest.TestCase):
         for protocol, expected in (('wm-so/1', STRATEGY_OUTCOME_SYSTEM_PROMPT),
                                    ('wm-so-joint/1', JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT)):
             reply = {'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]}
-            with patch('urllib.request.urlopen', return_value=io.BytesIO(json.dumps(reply).encode())) as send:
+            with patch('or_harness.deadline_http.read_url', return_value=json.dumps(reply).encode()) as send:
                 provider.predict({'prediction_protocol': protocol})
             body = json.loads(send.call_args.args[0].data)
             self.assertEqual(body['messages'][0]['content'], expected)

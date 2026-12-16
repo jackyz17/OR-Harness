@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from helpers import HarnessTestCase
 
@@ -824,6 +825,44 @@ class TestIndexSyncDiscipline(VectorCase):
         self.assertNotIn("index_sync", dry)
         self.assertEqual(len(self.h.embedding_index.items(LAYER_STRATEGIC)),
                          before)
+
+    def test_frozen_index_diagnostics_ignore_new_execution_facts(self):
+        from or_harness.strategy.memory_freeze import activate
+
+        def append(harness, name):
+            task = _task(name, description=REQ_A)
+            record = self.make_record(task_id=name, profile=harness.profile(task))
+            record.task_text_digest = task_text_digest(task)
+            harness.store.put_task_text(name, task_text(task), record.task_text_digest)
+            harness.bank.append(record)
+            return record
+
+        indexed = append(self.h, "indexed")
+        self.assertEqual(self.h.index_sync.sync_execution(indexed)["state"], "synced")
+        append(self.h, "missing")
+        self.assertEqual(self.h.index_sync.unindexed_counts()[LAYER_EXECUTION], 1)
+        healthy = self.h.index_health()["layers"][LAYER_EXECUTION]
+        self.assertEqual((healthy["documents"], healthy["missing"]), (2, 1))
+
+        activate(self.h.store)
+        self.h.close()
+        frozen = ORHarness(home=self.home, embedding=self.backend)
+        self.addCleanup(frozen.close)
+        dynamic = append(frozen, "dynamic")
+        self.assertIsNotNone(frozen.bank.get(dynamic.execution_id))
+        self.assertIsNone(frozen.bank.get(dynamic.execution_id, memory=True))
+
+        with self.subTest(reader="unindexed counts"):
+            with patch.object(frozen.bank, "_decode", wraps=frozen.bank._decode) as decode:
+                counts = frozen.index_sync.unindexed_counts()
+            self.assertEqual(counts[LAYER_EXECUTION], 1)
+            self.assertEqual(decode.call_count, 2)
+        with self.subTest(reader="index health"):
+            health = frozen.index_health()["layers"][LAYER_EXECUTION]
+            self.assertEqual((health["documents"], health["missing"]), (2, 1))
+        with self.subTest(reader="recall"):
+            vector = frozen.recall(_task("query", description=REQ_A))["vector_recall"]
+            self.assertEqual(vector["unindexed"][LAYER_EXECUTION], 1)
 
 
 class TestDocumentBuilders(HarnessTestCase):
