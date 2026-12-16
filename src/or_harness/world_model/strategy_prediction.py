@@ -389,7 +389,8 @@ def build_strategy_outcome_request(
         context: Any, candidate: CandidateRef,
         *, benefit_baseline_hint: Optional[Dict[str, Any]] = None,
         benefit_convention: Optional[Dict[str, Any]] = None,
-        provider: Any = None, finalize: bool = True, harness: Any = None, deadline=None
+        provider: Any = None, finalize: bool = True, harness: Any = None, deadline=None,
+        risk_repair_notice: Optional[Dict[str, Any]] = None
         ) -> Dict[str, Any]:
     """Assemble the provider request for one candidate under one context.
 
@@ -509,6 +510,7 @@ def build_strategy_outcome_request(
                     },
                 },
                 "no_default_fill": "never substitute 0 or an arbitrary default when a precondition is missing",
+                **({"repair_notice": copy.deepcopy(risk_repair_notice)} if risk_repair_notice else {}),
             },
         },
         PROTOCOL_REQUEST_KEY: STRATEGY_OUTCOME_PROTOCOL_VERSION,
@@ -638,13 +640,15 @@ def _attach_attempt_changes(request, context, selected_views, harness):
 
 @timed_function("material_assembly")
 def build_joint_strategy_outcome_request(context, candidates, *, provider=None,
-                                        benefit_convention=None, harness=None, deadline=None):
+                                        benefit_convention=None, harness=None, deadline=None,
+                                        risk_repair_notice=None):
     """One frozen background, signal-specific selections, one measured request."""
     from or_harness.world_model.conditions import digest
     if not candidates:
         raise ValueError("joint prediction requires at least one candidate")
     singles = [build_strategy_outcome_request(context, c, provider=provider,
-               benefit_convention=benefit_convention, finalize=False) for c in candidates]
+               benefit_convention=benefit_convention, finalize=False,
+               risk_repair_notice=risk_repair_notice) for c in candidates]
     views = [s["prediction_context"] for s in singles]
     shared = {key: value for key, value in views[0].items()
               if (len(views) == 1 or key != "strategy_outcome_calibration")
@@ -1257,14 +1261,34 @@ def parse_strategy_outcome_payload(
         trace.model_info["cost_basis_diagnostics"] = basis_diagnostics
     from or_harness.world_model.contracts import R_CONVENTION
     trace.model_info["risk_convention"] = copy.deepcopy(R_CONVENTION)
-    exec_constraints = getattr(context, "execution_constraints", None) or {}
-    host_wall_clock = (
-        exec_constraints.get("host_wall_clock")
-        if isinstance(exec_constraints, dict) else None
-    )
+    raw_exec_constraints = getattr(context, "execution_constraints", None)
+    host_wall_clock_known = isinstance(raw_exec_constraints, dict)
+    exec_constraints = raw_exec_constraints if host_wall_clock_known else {}
+    host_wall_clock = exec_constraints.get("host_wall_clock")
     host_wall_clock_supplied = bool(
         isinstance(host_wall_clock, dict) and host_wall_clock.get("candidate_wall_s") is not None
     )
+    # Never let a timeout probability emitted WITHOUT a real host_wall_clock
+    # condition enter formal scoring: preserve the raw reported value for audit
+    # in risk_completeness.ungrounded_events and clear probability on the event.
+    ungrounded_r_events: Dict[str, Dict[str, Any]] = {}
+    if host_wall_clock_known and not host_wall_clock_supplied and risk is not None:
+        for ev in risk.events:
+            if ev.event == "timeout" and ev.probability is not None:
+                ungrounded_r_events["timeout"] = {
+                    "reported_probability": float(ev.probability),
+                    "reason": (
+                        "timeout probability supplied without "
+                        "execution_constraints.host_wall_clock; excluded from "
+                        "formal scoring (precondition unmet)"
+                    ),
+                }
+                ev.probability = None
+                unsupported["risk.timeout"] = ungrounded_r_events["timeout"]["reason"]
+                notes.append(
+                    "risk.timeout probability was excluded from formal scoring "
+                    "because execution_constraints.host_wall_clock was not supplied"
+                )
     parsed_r_probs = {
         e.event: e.probability
         for e in (risk.events if risk is not None else [])
@@ -1296,6 +1320,7 @@ def parse_strategy_outcome_payload(
                 ),
             )
     trace.model_info["risk_completeness"] = {
+        "host_wall_clock_known": host_wall_clock_known,
         "host_wall_clock_supplied": host_wall_clock_supplied,
         "expected_probabilistic_events": (
             list(R_EVENTS) if host_wall_clock_supplied
@@ -1304,6 +1329,7 @@ def parse_strategy_outcome_payload(
         "supplied_events": supplied_r_events,
         "legally_unknown_events": legally_unknown_r_events,
         "missing_core_events": missing_core_r_events,
+        "ungrounded_events": ungrounded_r_events,
         "complete": not missing_core_r_events,
     }
     from or_harness.world_model.hplus import signal_from_payload
@@ -1500,7 +1526,8 @@ class StrategyOutcomeService:
 
     def predict_joint(self, context, candidates, *, timeout_s=None,
                       benefit_convention=None, deadline=None,
-                      preprocessing_deadline=None):
+                      preprocessing_deadline=None,
+                      risk_repair_notice=None):
         """One atomic candidate set and one real-call receipt, including failures.
 
         Candidate records share wm_call_id. Only the receipt owner stores usage
@@ -1521,7 +1548,7 @@ class StrategyOutcomeService:
                 check_context_deadline(self.store, context, preprocessing_deadline)
                 request = build_joint_strategy_outcome_request(context, candidates,
                     provider=self.provider, benefit_convention=benefit_convention, harness=self._harness(),
-                    deadline=preprocessing_deadline)
+                    deadline=preprocessing_deadline, risk_repair_notice=risk_repair_notice)
                 check_context_deadline(self.store, context, preprocessing_deadline)
             except PlanningDeadlineExceeded:
                 raise
@@ -1697,6 +1724,7 @@ class StrategyOutcomeService:
                 benefit_convention: Optional[Dict[str, Any]] = None,
                 deadline: Optional[float] = None,
                 preprocessing_deadline: Optional[float] = None,
+                risk_repair_notice: Optional[Dict[str, Any]] = None,
                 ) -> StrategyOutcomePrediction:
         """One provider call, parsed and persisted (failures included).
 
@@ -1719,7 +1747,8 @@ class StrategyOutcomeService:
             request = build_strategy_outcome_request(
                 context, candidate, benefit_baseline_hint=benefit_baseline_hint,
                 benefit_convention=benefit_convention,
-                provider=self.provider, harness=self._harness(), deadline=preprocessing_deadline)
+                provider=self.provider, harness=self._harness(), deadline=preprocessing_deadline,
+                risk_repair_notice=risk_repair_notice)
             check_context_deadline(self.store, context, preprocessing_deadline)
             pending = self._failed(context, candidate, "invalid",
                 "provider call started; result and usage are unknown until a response is saved",

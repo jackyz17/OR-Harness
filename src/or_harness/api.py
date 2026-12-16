@@ -1043,7 +1043,10 @@ class ORHarness:
         if not historical:
             from or_harness.world_model.host_interrupts import resolve_host_wall_clock
             host_clock = resolve_host_wall_clock(
-                wall_clock, execution_context=getattr(self, "execution_context", None)
+                wall_clock,
+                execution_context=getattr(self, "execution_context", None),
+                task_id=str(effective_task.get("task_id", "")),
+                episode_id=episode_id,
             )
             if host_clock is not None:
                 constraints["host_wall_clock"] = host_clock
@@ -1564,6 +1567,7 @@ class ORHarness:
             benefit_convention: Optional[Dict[str, Any]] = None,
             deadline: Optional[float] = None,
             preprocessing_deadline: Optional[float] = None,
+            risk_repair_notice: Optional[Dict[str, Any]] = None,
             ) -> "StrategyOutcomePrediction":
         """Predict ONE candidate's consequences under the wm-so/1 protocol.
 
@@ -1684,7 +1688,8 @@ class ORHarness:
             context, candidate_ref, timeout_s=timeout_s,
             benefit_baseline_hint=benefit_baseline_hint,
             benefit_convention=benefit_convention, deadline=deadline,
-            preprocessing_deadline=preprocessing_deadline)
+            preprocessing_deadline=preprocessing_deadline,
+            risk_repair_notice=risk_repair_notice)
         # The frozen input reference, on every outcome (failures included):
         # a failed call was still made against this input.
         prediction.trace.model_info["prediction_context_id"] = \
@@ -2810,12 +2815,25 @@ class ORHarness:
             frozen_task = (root.problem_state or {}).get("task_input") if root else None
             if frozen_task and problem_identity_version(frozen_task) != problem_identity_version(task):
                 raise ValueError("saved planning belongs to different problem inputs; resume cannot authorize changed inputs")
-            return self._planning_receipt(decision)
+            receipt = self._planning_receipt(decision)
+            if wall_clock is not None:
+                from or_harness.world_model.host_interrupts import wall_clock_condition
+                supplied_clock = wall_clock_condition(wall_clock)
+                saved_clock = receipt.get("host_wall_clock")
+                if (isinstance(saved_clock, dict)
+                        and saved_clock.get("task_deadline_at") is not None
+                        and supplied_clock.get("task_deadline_at") is not None
+                        and supplied_clock["task_deadline_at"] > saved_clock["task_deadline_at"] + 1e-6):
+                    raise ValueError("resume cannot reset or extend the original task deadline")
+            return receipt
         from or_harness.world_model.host_interrupts import (
             resolve_raw_host_wall_clock, wall_clock_condition,
         )
         effective_wall_clock = resolve_raw_host_wall_clock(
-            wall_clock, execution_context=getattr(self, "execution_context", None)
+            wall_clock,
+            execution_context=getattr(self, "execution_context", None),
+            task_id=str(task.get("task_id", "")),
+            episode_id=episode_id,
         )
         if effective_wall_clock is not None:
             wall_clock_condition(effective_wall_clock)  # Validate before creating a planning action.
@@ -2977,7 +2995,10 @@ class ORHarness:
             resolve_raw_host_wall_clock, wall_clock_condition,
         )
         wall_clock = resolve_raw_host_wall_clock(
-            wall_clock, execution_context=getattr(self, "execution_context", None)
+            wall_clock,
+            execution_context=getattr(self, "execution_context", None),
+            task_id=task_id,
+            episode_id=episode_id,
         )
         host_clock = wall_clock_condition(wall_clock)
         if not gate["allowed"] or host_clock is not None and host_clock["candidate_wall_s"] <= 0:
@@ -3243,6 +3264,140 @@ class ORHarness:
                 predictions.extend(independent)
                 if fallback_audit:
                     fallback_audit["completed"] = True
+        # -- Bounded single targeted R repair (at most 1 call within budget) --
+        # Triggered ONLY when a valid prediction illegally omits a required core
+        # R event (implementation_failure, environment_failure, or timeout with
+        # active host_wall_clock). Legal unknown timeout (no host_wall_clock)
+        # never triggers repair. Already-valid G/C/R data is always preserved on
+        # repair failure, followed by explicit degradation in scoring & output.
+        r_repair_audit: Optional[Dict[str, Any]] = None
+        incomplete_indices = [
+            idx for idx, (_spec, pred) in enumerate(predictions)
+            if pred.status == "valid"
+            and isinstance(pred.trace.model_info.get("risk_completeness"), dict)
+            and bool(pred.trace.model_info["risk_completeness"].get("missing_core_events"))
+        ]
+        if incomplete_indices:
+            missing_map = {
+                (predictions[i][1].trace.model_info.get("candidate_id") or f"candidate_{i}"): list(
+                    predictions[i][1].trace.model_info["risk_completeness"]["missing_core_events"]
+                )
+                for i in incomplete_indices
+            }
+            notice = {
+                "kind": "targeted_r_completeness_repair",
+                "attempt": 1,
+                "max_attempts": 1,
+                "missing_required_events_by_candidate": missing_map,
+                "instruction": (
+                    "Provide valid finite [0,1] probabilities for all required core risk "
+                    "events whose preconditions hold (implementation_failure, environment_failure, "
+                    "and timeout when host_wall_clock is supplied). Never substitute 0 or "
+                    "default values; preserve legal unknown timeout when host_wall_clock is absent."
+                ),
+            }
+            saved_stop_reason = stop_reason
+            can_repair = (
+                len(incomplete_indices) == 1 if prediction_mode != "joint" else True
+            ) and call_allowed(1)
+            skip_reason = None if can_repair else (
+                "multiple incomplete candidates in independent mode exceed single-call repair cap"
+                if (prediction_mode != "joint" and len(incomplete_indices) > 1)
+                else (stop_reason or "planning budget does not permit a repair call")
+            )
+            stop_reason = saved_stop_reason
+            r_repair_audit = {
+                "attempted": False,
+                "succeeded": False,
+                "missing_before": missing_map,
+                "reason": skip_reason,
+            }
+            if can_repair:
+                r_repair_audit["attempted"] = True
+                r_repair_audit["reason"] = None
+                before_missing_total = sum(len(v) for v in missing_map.values())
+                if prediction_mode == "joint":
+                    try:
+                        repaired = self.strategy_predictions.predict_joint(
+                            plan_context,
+                            [CandidateRef.from_action_spec(spec) for spec in specs],
+                            timeout_s=max(0.0, deadline - time.monotonic()),
+                            deadline=deadline,
+                            preprocessing_deadline=None,
+                            benefit_convention=declared_convention,
+                            risk_repair_notice=notice,
+                        )
+                    except ContextExpired as exc:
+                        repaired = []
+                        r_repair_audit["reason"] = str(exc)
+                    if repaired:
+                        rep_owner = repaired[0]
+                        calls_made += int(rep_owner.trace.model_info.get("provider_called") is True)
+                        _charge_call(rep_owner)
+                        for spec, pred in zip(specs, repaired):
+                            pred.trace.model_info["decision_action_id"] = decision.action_id
+                            if rep_owner.trace.model_info.get("provider_called") is True:
+                                pred.trace.model_info["charged_to_parent_action"] = decision.action_id
+                            pred.trace.model_info["risk_completeness_repair_attempt"] = 1
+                            retain(spec, pred)
+                        all_valid = all(p.status == "valid" for p in repaired)
+                        after_missing_total = sum(
+                            len((p.trace.model_info.get("risk_completeness") or {}).get("missing_core_events") or [])
+                            for p in repaired
+                        )
+                        if all_valid and after_missing_total < before_missing_total:
+                            r_repair_audit["succeeded"] = after_missing_total == 0
+                            r_repair_audit["improved"] = True
+                            r_repair_audit["adopted_call_id"] = rep_owner.trace.model_info.get("wm_call_id")
+                            r_repair_audit["missing_after"] = {
+                                (p.trace.model_info.get("candidate_id") or f"candidate_{i}"): list(
+                                    (p.trace.model_info.get("risk_completeness") or {}).get("missing_core_events") or []
+                                )
+                                for i, p in enumerate(repaired)
+                                if (p.trace.model_info.get("risk_completeness") or {}).get("missing_core_events")
+                            }
+                            predictions = list(zip(specs, repaired))
+                        else:
+                            r_repair_audit["reason"] = (
+                                "repaired joint response failed validation or did not reduce "
+                                "missing required R events; original valid G/C/R predictions retained"
+                            )
+                else:
+                    target_idx = incomplete_indices[0]
+                    target_spec, orig_pred = predictions[target_idx]
+                    try:
+                        rep_pred = self.predict_strategy_outcome(
+                            task, CandidateRef.from_action_spec(target_spec), episode_id,
+                            context=plan_context,
+                            timeout_s=max(0.0, deadline - time.monotonic()),
+                            deadline=deadline,
+                            preprocessing_deadline=None,
+                            benefit_convention=declared_convention,
+                            risk_repair_notice=notice,
+                        )
+                    except ContextExpired as exc:
+                        rep_pred = None
+                        r_repair_audit["reason"] = str(exc)
+                    if rep_pred is not None:
+                        rep_pred.trace.model_info["prediction_mode"] = prediction_mode
+                        rep_pred.trace.model_info["risk_completeness_repair_attempt"] = 1
+                        calls_made += int(rep_pred.trace.model_info.get("provider_called") is True)
+                        retain(target_spec, rep_pred)
+                        _charge_call(rep_pred)
+                        after_missing = list(
+                            (rep_pred.trace.model_info.get("risk_completeness") or {}).get("missing_core_events") or []
+                        )
+                        if rep_pred.status == "valid" and len(after_missing) < before_missing_total:
+                            r_repair_audit["succeeded"] = len(after_missing) == 0
+                            r_repair_audit["improved"] = True
+                            r_repair_audit["adopted_prediction_id"] = rep_pred.prediction_id
+                            predictions[target_idx] = (target_spec, rep_pred)
+                        else:
+                            r_repair_audit["reason"] = (
+                                "repaired single prediction failed validation or did not reduce "
+                                "missing required R events; original valid G/C/R prediction retained"
+                            )
+
         # Post-call deadline check: the LAST call's return may already be
         # over budget (a sync provider cannot be interrupted mid-call), and
         # no further iteration would catch it. That is reported as
@@ -3295,7 +3450,10 @@ class ORHarness:
                 f"{JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION if prediction_mode == 'joint' else STRATEGY_OUTCOME_PROTOCOL_VERSION} "
                 f"from context {plan_context.context_id}; benefit convention "
                 f"{convention['kind']}/{convention['metric']} (source={convention['source']}); "
-                "omitted terms incur no candidate-specific penalty")
+                "omitted terms incur no candidate-specific penalty"
+                + ("; R degraded (incomplete core risk)"
+                   if (best.scoring_basis.get("risk_completeness") or {}).get("degraded")
+                   else ""))
         elif comparable:
             suggestion_basis = ("shadow mode: candidates evaluated and "
                                 "recorded; suggestion withheld")
@@ -3365,6 +3523,11 @@ class ORHarness:
                 "capability_gain": _capability_gain_view(prediction)})
         plan.selected_score = next((row["score"] for row in candidate_rows
                                     if row["execution_allowed"]), None)
+        plan_risk_completeness = copy.deepcopy(
+            scores[0].scoring_basis.get("risk_completeness")
+        ) if scores else None
+        if isinstance(plan_risk_completeness, dict) and r_repair_audit is not None:
+            plan_risk_completeness["repair"] = copy.deepcopy(r_repair_audit)
         decision_result = {
             "kind": "plan_next_evaluation", "plan_id": plan.plan_id,
             "protocol": "strategy-outcome",
@@ -3385,6 +3548,7 @@ class ORHarness:
             "prediction_mode": prediction_mode,
             "prediction_protocol_version": (JOINT_STRATEGY_OUTCOME_PROTOCOL_VERSION if prediction_mode == "joint" else STRATEGY_OUTCOME_PROTOCOL_VERSION),
             "prediction_fallback": fallback_audit,
+            "risk_completeness": plan_risk_completeness,
             "wm_output_tokens": wm_output_tokens if wm_output_complete else None,
             "planning_cost": copy.deepcopy(plan.planning_cost),
             "planning_missing_cost_dims": sorted(planning_missing_dims),
@@ -3440,7 +3604,8 @@ class ORHarness:
             result["failure"] = copy.deepcopy(decision_result["failure"])
         result.update({key: decision_result[key] for key in (
             "prediction_context_id", "prediction_context_version", "protocol",
-            "candidates", "prediction_mode", "prediction_protocol_version", "prediction_fallback")})
+            "candidates", "prediction_mode", "prediction_protocol_version",
+            "prediction_fallback", "risk_completeness")})
         result["authorization"] = self._planning_receipt(self.actions.get(decision.action_id))["authorization"]
         return result
 
@@ -3465,6 +3630,17 @@ class ORHarness:
             try:
                 if prediction is None:
                     raise ValueError("saved prediction is unavailable; obtain a new plan-next selection")
+                from or_harness.world_model.host_interrupts import live_wall_clock_remaining
+                saved_clock = (
+                    (prediction.trace.model_info.get("risk_conditions") or {}).get("host_wall_clock")
+                )
+                live_clock = live_wall_clock_remaining(saved_clock)
+                if live_clock is not None:
+                    result["host_wall_clock"] = live_clock
+                    if live_clock["expired"]:
+                        raise ValueError(
+                            "host wall-clock deadline expired; resume cannot reset or extend original task deadline"
+                        )
                 gate = self._budget_gate(decision.task_id, decision.episode_id)
                 if not gate["allowed"]:
                     raise ValueError(gate["reason"])
@@ -4988,14 +5164,22 @@ class ORHarness:
         # empty declaration.
         if declared_memory is not None:
             record.execution_features["used_entries"] = copy.deepcopy(declared_memory)
-        from or_harness.adapters.solver import environment_signature
+        from or_harness.adapters.solver import environment_signature, _extract_backend_info
         exec_caps = (self.executor.capabilities()
                      if hasattr(self.executor, "capabilities") else None)
-        env_sig = environment_signature(
-            (record.solver or {}).get("name") or str(solver),
-            executor_caps=exec_caps)
         cfg_vals = ((record.execution_features.get("execution_config") or {}).get("values")
                     or (exec_params.get("config") or {}))
+        solver_dict = record.solver if isinstance(record.solver, dict) else {}
+        backend_solver, backend_version = _extract_backend_info(
+            solver_dict, {}, cfg_vals if isinstance(cfg_vals, dict) else {},
+            solver_dict.get("name") or str(solver),
+        )
+        env_sig = environment_signature(
+            solver_dict.get("name") or str(solver),
+            executor_caps=exec_caps,
+            backend_solver=backend_solver,
+            backend_version=backend_version,
+        )
         tech_out = record.execution_features.get("technical_outcome") or {}
         record.execution_features["interface_capability"] = {
             **env_sig,

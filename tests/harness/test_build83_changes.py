@@ -98,8 +98,15 @@ class _FakeExecutor:
         return {
             "timeout_seconds": self.timeout_seconds,
             "workspace_policy": "offline test stub",
-            "isolation_backend": "offline-stub",
-            "isolation_available": True,
+            "limits": {
+                "address_space_bytes": 2 * 1024**3,
+                "file_bytes": 64 * 1024**2,
+                "blas_omp_threads_default": 1,
+            },
+            "isolation": {
+                "backend": "offline-stub-namespaces",
+                "available": True,
+            },
         }
 
     def execute(self, code_path, workspace, *, solver, task_id, strategy_id, profile,
@@ -765,7 +772,10 @@ class TestBuild83SolvingFramework(HarnessTestCase):
         solvers_v1 = [
             Availability("highs", "milp", "highspy", True, "ok", package_version="1.7.0"),
         ]
-        caps_v1 = {"isolation_backend": "offline-stub", "isolation_available": True}
+        caps_v1 = {
+            "isolation": {"backend": "linux-user-mount-net-namespaces+seccomp", "available": True},
+            "limits": {"address_space_bytes": 2 * 1024**3, "file_bytes": 64 * 1024**2, "blas_omp_threads_default": 1},
+        }
         # Empty bank -> unverified, probe needed
         before = verified_solver_capabilities(h.bank, solvers=solvers_v1, executor_caps=caps_v1)
         self.assertEqual(before["highs"]["status"], "unverified")
@@ -1030,6 +1040,570 @@ class TestBuild83SolvingFramework(HarnessTestCase):
                     self.assertIn("verified_capabilities", out["result"]["environment"])
                 finally:
                     h.close()
+
+
+class TestBuild83FinalPolish(HarnessTestCase):
+    """Production-chain regressions for R completeness, solver capability reuse, and host wall-clock."""
+
+    def setUp(self):
+        super().setUp()
+        self.task = {
+            "task_id": "b83-polish",
+            "family": "allocation",
+            "text": "Maximize 3*x + 2*y subject to x + y <= 4, x, y >= 0 integers.",
+        }
+        self.two_candidates = [
+            {
+                "solver": "highs",
+                "method": {"name": "milp-direct", "steps": ["formulate MILP", "solve", "verify"]},
+                "config": {"time_limit_s": 10},
+            },
+            {
+                "solver": "pulp",
+                "method": {"name": "pulp-cbc", "steps": ["formulate PuLP", "solve", "verify"]},
+                "config": {"time_limit_s": 10},
+            },
+        ]
+
+    # --- Section 2 & 5: R completeness & candidate selection ---
+
+    def test_ungrounded_timeout_without_host_clock_is_excluded_from_scoring(self):
+        # Even if WM emits a high timeout probability (0.95) when host_wall_clock
+        # is ABSENT, parser + r_signal + planner MUST exclude timeout from U!
+        def emit_ungrounded(body, wire):
+            is_schema = (body.get("response_format") or {}).get("type") == "json_schema"
+            rows = []
+            for i, r in enumerate(wire["candidates"]):
+                row = _faithful_payload(0.80, include_timeout=True)
+                # Candidate 0 gets a huge ungrounded timeout=0.95; impl=0.05, env=0.02
+                # Candidate 1 gets ungrounded timeout=0.01; impl=0.25, env=0.02
+                # If ungrounded timeout were mistakenly scored, candidate 1 would win!
+                # With timeout excluded, candidate 0 has R=0.05 < candidate 1 R=0.25 -> candidate 0 wins!
+                row["risk"]["events"][0]["probability"] = 0.05 if i == 0 else 0.25
+                row["risk"]["events"][2]["probability"] = 0.95 if i == 0 else 0.01
+                row["candidate_digest"] = r["candidate_digest"]
+                if not is_schema:
+                    row["candidate_id"] = r["candidate_id"]
+                rows.append((r["candidate_id"], row))
+            return {"predictions": dict(rows)} if is_schema else {"predictions": [r for _, r in rows]}
+
+        for fmt in ("json_schema", "json_object"):
+            with self.subTest(response_format=fmt), patch.dict(
+                os.environ,
+                {
+                    "OR_WM_RESPONSE_FORMAT": fmt,
+                    "OR_HARNESS_WM_PREDICTION_MODE": "joint",
+                    "OR_EMBEDDING_BACKEND": "none",
+                    "OR_HOST_WALL_CLOCK": "",
+                    "OR_HOST_WALL_CLOCK_FILE": "",
+                },
+            ):
+                provider = _ScriptedHttpProvider(payload_fn=emit_ungrounded)
+                h = ORHarness(self.home, world_model=provider)
+                try:
+                    plan = h.plan_next(
+                        {**self.task, "task_id": f"ungrounded-{fmt}"},
+                        "E1",
+                        candidates=self.two_candidates,
+                    )
+                    preds = [h.get_strategy_outcome_prediction(c["prediction_id"]) for c in plan["candidates"]]
+                finally:
+                    h.close()
+                # Candidate 0 wins because ungrounded timeout=0.95 was stripped!
+                self.assertEqual(plan["selected_prediction_id"], preds[0].prediction_id)
+                basis = plan["selected_score"]["scoring_basis"]
+                self.assertEqual(basis["risk_events"], ["implementation_failure", "environment_failure"])
+                self.assertNotIn("timeout", basis["risk_events"])
+                self.assertAlmostEqual(plan["selected_score"]["risk_effective"], 0.05)
+                self.assertEqual(plan["risk_completeness"]["status"], "complete")
+                self.assertFalse(plan["risk_completeness"]["degraded"])
+                self.assertIn(preds[0].prediction_id, plan["risk_completeness"]["ungrounded_excluded_by_prediction"])
+                # Audit preserves raw reported timeout=0.95 while event.probability is None
+                rc0 = preds[0].trace.model_info["risk_completeness"]
+                self.assertAlmostEqual(rc0["ungrounded_events"]["timeout"]["reported_probability"], 0.95)
+                timeout_ev = next(e for e in preds[0].risk.events if e.event == "timeout")
+                self.assertIsNone(timeout_ev.probability)
+
+    def test_with_host_clock_all_three_r_events_enter_scoring(self):
+        clock = {
+            "scope": "host_solve_round",
+            "source": "host_runner",
+            "candidate_deadline_at": time.time() + 120.0,
+            "task_deadline_at": time.time() + 600.0,
+            "close_reserve_s": 20.0,
+        }
+
+        def emit_three(body, wire):
+            rows = {}
+            for i, r in enumerate(wire["candidates"]):
+                row = _faithful_payload(0.80, include_timeout=True)
+                # Candidate 0 has high real timeout=0.60; Candidate 1 has timeout=0.05 -> Candidate 1 wins!
+                row["risk"]["events"][2]["probability"] = 0.60 if i == 0 else 0.05
+                row["candidate_digest"] = r["candidate_digest"]
+                rows[r["candidate_id"]] = row
+            return {"predictions": rows}
+
+        with patch.dict(
+            os.environ,
+            {"OR_WM_RESPONSE_FORMAT": "json_schema", "OR_EMBEDDING_BACKEND": "none"},
+        ):
+            provider = _ScriptedHttpProvider(payload_fn=emit_three)
+            h = ORHarness(self.home, world_model=provider)
+            try:
+                plan = h.plan_next(self.task, "E-clock-3r", candidates=self.two_candidates, wall_clock=clock)
+                preds = [h.get_strategy_outcome_prediction(c["prediction_id"]) for c in plan["candidates"]]
+            finally:
+                h.close()
+        self.assertEqual(plan["selected_prediction_id"], preds[1].prediction_id)
+        basis = plan["selected_score"]["scoring_basis"]
+        self.assertEqual(basis["risk_events"], ["implementation_failure", "timeout", "environment_failure"])
+        self.assertEqual(plan["risk_completeness"]["status"], "complete")
+        self.assertFalse(plan["risk_completeness"]["degraded"])
+
+    def test_single_candidate_omits_required_r_event_triggers_bounded_repair_then_degrades_on_failure(self):
+        # Case A: repair succeeds within budget (max_model_calls=2) -> status="complete", 2 total calls
+        call_num = {"n": 0}
+
+        def fix_on_second(body, wire):
+            call_num["n"] += 1
+            rows = {}
+            for i, r in enumerate(wire["candidates"]):
+                row = _faithful_payload(0.80 - 0.02 * i, include_timeout=False)
+                if call_num["n"] == 1 and i == 1:
+                    # Candidate 1 illegally omits environment_failure on call 1
+                    row["risk"]["events"][1].pop("probability")
+                row["candidate_digest"] = r["candidate_digest"]
+                rows[r["candidate_id"]] = row
+            return {"predictions": rows}
+
+        with patch.dict(
+            os.environ,
+            {"OR_WM_RESPONSE_FORMAT": "json_schema", "OR_EMBEDDING_BACKEND": "none"},
+        ):
+            provider = _ScriptedHttpProvider(payload_fn=fix_on_second)
+            h = ORHarness(self.home, world_model=provider)
+            try:
+                plan_fixed = h.plan_next(
+                    {**self.task, "task_id": "r-repair-ok"},
+                    "E1",
+                    candidates=self.two_candidates,
+                    limits={"max_model_calls": 2},
+                )
+            finally:
+                h.close()
+        self.assertEqual(plan_fixed["model_calls_made"], 2)
+        self.assertEqual(plan_fixed["risk_completeness"]["status"], "complete")
+        self.assertFalse(plan_fixed["risk_completeness"]["degraded"])
+        self.assertTrue(plan_fixed["risk_completeness"]["repair"]["attempted"])
+        self.assertTrue(plan_fixed["risk_completeness"]["repair"]["succeeded"])
+        # Verify repair call carried targeted repair_notice without changing D.2-G system prompt
+        self.assertEqual(
+            hashlib.sha256(provider.bodies[1]["messages"][0]["content"].encode("utf-8")).hexdigest(),
+            EXPECTED_D2G_RAW_SHA256,
+        )
+        req2 = json.loads(provider.bodies[1]["messages"][1]["content"])
+        self.assertIn("repair_notice", req2["risk_convention"]["probability_policy"])
+
+        # Case B: repair fails (WM keeps omitting environment_failure) -> AT MOST 1 repair call,
+        # original valid G/C/R preserved, explicit degradation recorded, NO zero-fill, NO penalty!
+        def always_omit_env_on_cand1(body, wire):
+            rows = {}
+            for i, r in enumerate(wire["candidates"]):
+                row = _faithful_payload(0.80 - 0.05 * i, include_timeout=False)
+                if i == 1:
+                    row["risk"]["events"][1].pop("probability")
+                row["candidate_digest"] = r["candidate_digest"]
+                rows[r["candidate_id"]] = row
+            return {"predictions": rows}
+
+        with patch.dict(
+            os.environ,
+            {"OR_WM_RESPONSE_FORMAT": "json_schema", "OR_EMBEDDING_BACKEND": "none"},
+        ):
+            provider_fail = _ScriptedHttpProvider(payload_fn=always_omit_env_on_cand1)
+            h = ORHarness(self.home, world_model=provider_fail)
+            try:
+                plan_deg = h.plan_next(
+                    {**self.task, "task_id": "r-repair-fail"},
+                    "E1",
+                    candidates=self.two_candidates,
+                    limits={"max_model_calls": 5},  # even with budget=5, at most 1 repair call!
+                )
+            finally:
+                h.close()
+        # 1 initial + 1 targeted repair = 2 calls total (no infinite retries!)
+        self.assertEqual(plan_deg["model_calls_made"], 2)
+        self.assertIsNotNone(plan_deg["selected_prediction_id"])
+        rc = plan_deg["risk_completeness"]
+        self.assertEqual(rc["status"], "degraded_incomplete_r")
+        self.assertTrue(rc["degraded"])
+        self.assertTrue(rc["repair"]["attempted"])
+        self.assertFalse(rc["repair"]["succeeded"])
+        self.assertEqual(rc["dropped_required_events"], ["environment_failure"])
+        self.assertEqual(rc["common_events_used"], ["implementation_failure"])
+        self.assertIn("environment_failure", rc["degradation_reason"])
+        # Scoring basis must NOT silently appear complete
+        sb = plan_deg["selected_score"]["scoring_basis"]
+        self.assertTrue(sb["partial"])
+        self.assertTrue(sb["risk_completeness"]["degraded"])
+        self.assertIn("R degraded", plan_deg["suggestion_basis"])
+
+        # Case C: single-candidate independent mode with missing implementation_failure & max_model_calls=1
+        def single_omit_impl(body, wire):
+            row = _faithful_payload(0.80, include_timeout=False)
+            row["risk"]["events"][0].pop("probability")
+            return row
+
+        with patch.dict(
+            os.environ,
+            {
+                "OR_WM_RESPONSE_FORMAT": "json_object",
+                "OR_HARNESS_WM_PREDICTION_MODE": "independent",
+                "OR_EMBEDDING_BACKEND": "none",
+            },
+        ):
+            provider_ind = _ScriptedHttpProvider(payload_fn=single_omit_impl)
+            h = ORHarness(self.home, world_model=provider_ind)
+            try:
+                plan_ind = h.plan_next(
+                    {**self.task, "task_id": "r-ind-deg"},
+                    "E1",
+                    candidates=self.two_candidates[:1],
+                    limits={"max_model_calls": 1},
+                )
+            finally:
+                h.close()
+        self.assertEqual(plan_ind["model_calls_made"], 1)
+        self.assertEqual(plan_ind["status"], "ok")  # budget-skipped optional repair must not truncate valid plan
+        self.assertTrue(plan_ind["risk_completeness"]["degraded"])
+        self.assertFalse(plan_ind["risk_completeness"]["repair"]["attempted"])
+        self.assertEqual(plan_ind["risk_completeness"]["common_events_used"], ["environment_failure"])
+
+    def test_legacy_prediction_without_risk_completeness_scores_normally(self):
+        from or_harness.world_model.contracts import (
+            BaselineStatement,
+            BenefitEstimate,
+            PredictionTrace,
+            RiskEvent,
+            RiskStatement,
+            StrategyOutcomePrediction,
+        )
+        from or_harness.world_model.planner import PlanLimits, score_strategy_outcome_predictions
+
+        legacy = StrategyOutcomePrediction(
+            candidate=CandidateRef(action_type="execute_strategy", strategy_id="old-s", solver="highs"),
+            status="valid",
+            benefit=BenefitEstimate(
+                kind="effective_completion",
+                metric=FAITHFUL_G_CONVENTION["metric"],
+                unit="probability",
+                value=0.75,
+                baseline=BaselineStatement(kind="unknown"),
+                observation_rule_version=FAITHFUL_G_OBSERVATION_VERSION,
+            ),
+            risk=RiskStatement(events=[RiskEvent(event="implementation_failure", probability=0.1)]),
+            trace=PredictionTrace(
+                prediction_kind="strategy_outcome",
+                model_info={},  # legacy record: no risk_completeness, no scoring_rule_version
+            ),
+        )
+        scores = score_strategy_outcome_predictions([legacy], PlanLimits())
+        self.assertEqual(len(scores), 1)
+        self.assertIsNotNone(scores[0].utility)
+        self.assertAlmostEqual(scores[0].risk_effective, 0.1)
+        self.assertEqual(scores[0].scoring_basis["risk_completeness"]["status"], "legacy_untracked")
+        self.assertFalse(scores[0].scoring_basis["risk_completeness"]["degraded"])
+
+    # --- Section 3 & 5: Solver capability reuse, backend/isolation/interpreter/license/legacy/frozen ---
+
+    def test_solver_capability_full_matrix_backends_isolation_interpreter_license_recovery_and_legacy(self):
+        h = ORHarness(self.home, executor=_FakeExecutor())
+        self.addCleanup(h.close)
+        solvers_v1 = [
+            Availability("pyomo", "milp", "pyomo", True, "ok", package_version="6.7.0"),
+            Availability("gurobi", "milp", "gurobipy", True, "ok", package_version="11.0.0"),
+        ]
+        caps_iso_a = {
+            "isolation": {"backend": "linux-user-mount-net-namespaces+seccomp", "available": True},
+            "limits": {"address_space_bytes": 2 * 1024**3, "file_bytes": 64 * 1024**2, "blas_omp_threads_default": 1},
+        }
+        caps_iso_b = {
+            "isolation": {"backend": "linux-user-mount-net-namespaces+seccomp", "available": False},
+            "limits": {"address_space_bytes": 2 * 1024**3, "file_bytes": 64 * 1024**2, "blas_omp_threads_default": 1},
+        }
+        py_a = "/opt/conda/envs/or-a/bin/python"
+        py_b = "/opt/conda/envs/or-b/bin/python"
+
+        # 1. Pyomo clean execution with backend highs@1.7.0
+        sig_pyomo = environment_signature(
+            "pyomo", executor_caps=caps_iso_a, solvers=solvers_v1,
+            backend_solver="highs", backend_version="1.7.0",
+            python_executable=py_a, python_version="3.11.8",
+        )
+        rec_pyomo = ExecutionRecord(
+            execution_id="ex_pyomo_1",
+            task_id="t1",
+            strategy_id="s1",
+            profile_snapshot=ProblemProfile(problem_id="t1", family="allocation"),
+            solver={"name": "pyomo", "backend": "highs", "backend_version": "1.7.0"},
+            quality={"status": "optimal", "feasible": True, "objective": 1.0},
+            execution_features={
+                "executed": True,
+                "interface_capability": {**sig_pyomo, "observed_config_keys": ["time_limit_s"]},
+                "technical_outcome": {"label": 0},
+            },
+            created_at=100.0,
+        )
+        h.bank.append(rec_pyomo)
+
+        # Same env + same backend highs@1.7.0 -> verified_current_env
+        same = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            backend_solvers={"pyomo": ("highs", "1.7.0")},
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(same["pyomo"]["status"], "verified_current_env")
+        self.assertFalse(same["pyomo"]["probe_needed"])
+        self.assertTrue(same["pyomo"]["backend_dependent"])
+        self.assertEqual(same["pyomo"]["verified_backends"], ["highs@1.7.0"])
+        # Three capability levels: module=True, interface_backend=True, specific_api ALWAYS False
+        self.assertTrue(same["pyomo"]["capability_levels"]["module_present"])
+        self.assertTrue(same["pyomo"]["capability_levels"]["interface_backend_verified"])
+        self.assertFalse(same["pyomo"]["capability_levels"]["specific_api_verified"])
+        self.assertIn("never proof", same["pyomo"]["observed_config_keys_note"])
+
+        # 2. Different backend solver (pyomo + glpk) -> stale_env_changed (never reuses highs!)
+        diff_backend = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            backend_solvers={"pyomo": ("glpk", "5.0")},
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(diff_backend["pyomo"]["status"], "stale_env_changed")
+        self.assertTrue(diff_backend["pyomo"]["probe_needed"])
+
+        # 3. Same backend solver, upgraded backend version (highs@1.8.0) -> stale_env_changed
+        diff_bver = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            backend_solvers={"pyomo": ("highs", "1.8.0")},
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(diff_bver["pyomo"]["status"], "stale_env_changed")
+        self.assertTrue(diff_bver["pyomo"]["probe_needed"])
+
+        # 4. Python interpreter path changed -> stale_env_changed
+        diff_py = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            backend_solvers={"pyomo": ("highs", "1.7.0")},
+            python_executable=py_b, python_version="3.11.8",
+        )
+        self.assertEqual(diff_py["pyomo"]["status"], "stale_env_changed")
+        self.assertTrue(diff_py["pyomo"]["probe_needed"])
+
+        # 5. Isolation environment changed (real nested isolation dict!) -> stale_env_changed
+        diff_iso = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_b,
+            backend_solvers={"pyomo": ("highs", "1.7.0")},
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(diff_iso["pyomo"]["status"], "stale_env_changed")
+        self.assertTrue(diff_iso["pyomo"]["probe_needed"])
+
+        # 6. License failure blocks reuse, and subsequent clean run after fix restores it!
+        sig_gurobi = environment_signature(
+            "gurobi", executor_caps=caps_iso_a, solvers=solvers_v1,
+            python_executable=py_a, python_version="3.11.8",
+        )
+        rec_g_ok1 = ExecutionRecord(
+            execution_id="ex_g_1", task_id="tg1", strategy_id="sg",
+            profile_snapshot=ProblemProfile(problem_id="tg1", family="allocation"),
+            solver={"name": "gurobi"}, quality={"status": "optimal", "feasible": True},
+            execution_features={"executed": True, "interface_capability": sig_gurobi, "technical_outcome": {"label": 0}},
+            created_at=100.0,
+        )
+        rec_g_lic_fail = ExecutionRecord(
+            execution_id="ex_g_2", task_id="tg2", strategy_id="sg",
+            profile_snapshot=ProblemProfile(problem_id="tg2", family="allocation"),
+            solver={"name": "gurobi"}, quality={"status": "error", "feasible": False},
+            failures=[FailureRecord(attempt=1, error="GurobiError: No valid license found", error_class="environment")],
+            execution_features={
+                "executed": True,
+                "interface_capability": sig_gurobi,
+                "technical_outcome": {"label": 1, "failure_cause": "environment_unavailable"},
+            },
+            created_at=200.0,
+        )
+        h.bank.append(rec_g_ok1)
+        h.bank.append(rec_g_lic_fail)
+        blocked = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(blocked["gurobi"]["status"], "blocked_current_env")
+        self.assertEqual(blocked["gurobi"]["runtime_license_status"], "blocked_license")
+        self.assertTrue(blocked["gurobi"]["probe_needed"])
+
+        # License restored -> newer clean execution recovers verified_current_env
+        rec_g_ok2 = ExecutionRecord(
+            execution_id="ex_g_3", task_id="tg3", strategy_id="sg",
+            profile_snapshot=ProblemProfile(problem_id="tg3", family="allocation"),
+            solver={"name": "gurobi"}, quality={"status": "optimal", "feasible": True},
+            execution_features={"executed": True, "interface_capability": sig_gurobi, "technical_outcome": {"label": 0}},
+            created_at=300.0,
+        )
+        h.bank.append(rec_g_ok2)
+        recovered = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(recovered["gurobi"]["status"], "verified_current_env")
+        self.assertEqual(recovered["gurobi"]["runtime_license_status"], "confirmed_usable")
+        self.assertFalse(recovered["gurobi"]["probe_needed"])
+
+        # 7. Legacy record lacking environment fingerprint -> unconfirmed_env (NEVER verified_current_env)
+        rec_legacy = ExecutionRecord(
+            execution_id="ex_scip_old", task_id="ts1", strategy_id="ss",
+            profile_snapshot=ProblemProfile(problem_id="ts1", family="allocation"),
+            solver={"name": "scip"}, quality={"status": "optimal", "feasible": True},
+            execution_features={"executed": True},
+            created_at=50.0,
+        )
+        h.bank.append(rec_legacy)
+        legacy_view = verified_solver_capabilities(
+            h.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            python_executable=py_a, python_version="3.11.8",
+        )
+        # 8. Real memory_freeze read-only capability reuse via SQLite frozen_memory_executions join
+        from or_harness.strategy.memory_freeze import activate as activate_memory_freeze
+        h_freeze = ORHarness(self.home, executor=_FakeExecutor())
+        self.addCleanup(h_freeze.close)
+        activate_memory_freeze(h_freeze.store)
+        # Re-open a fresh handle so store.memory_freeze is read at startup
+        h_frozen_reader = ORHarness(self.home, executor=_FakeExecutor())
+        self.addCleanup(h_frozen_reader.close)
+        self.assertTrue(bool(h_frozen_reader.store.memory_freeze))
+        frozen_caps = verified_solver_capabilities(
+            h_frozen_reader.bank, solvers=solvers_v1, executor_caps=caps_iso_a,
+            backend_solvers={"pyomo": ("highs", "1.7.0")},
+            python_executable=py_a, python_version="3.11.8",
+        )
+        self.assertEqual(frozen_caps["pyomo"]["status"], "verified_current_env")
+        self.assertEqual(frozen_caps["gurobi"]["status"], "verified_current_env")
+        self.assertEqual(frozen_caps["scip"]["status"], "unconfirmed_env")
+
+    # --- Section 4 & 5: Host wall-clock replanning, resume, multi-worker & post-timeout ---
+
+    def test_host_wall_clock_replan_decrease_resume_preservation_multiworker_and_interrupt_revocation(self):
+        from or_harness.world_model.host_interrupts import record_candidate_interrupt, resolve_raw_host_wall_clock
+
+        # 1. Identical OR_HOST_WALL_CLOCK & OR_HOST_WALL_CLOCK_FILE without explicit source do NOT falsely conflict
+        t_deadline = time.time() + 300.0
+        shared_clock = {"scope": "task_remaining", "task_deadline_at": t_deadline, "close_reserve_s": 10.0, "task_id": "t-wc"}
+        clock_file = Path(self.home) / "wc_same.json"
+        clock_file.write_text(json.dumps(shared_clock), encoding="utf-8")
+        with patch.dict(
+            os.environ,
+            {"OR_HOST_WALL_CLOCK": json.dumps(shared_clock), "OR_HOST_WALL_CLOCK_FILE": str(clock_file)},
+        ):
+            resolved = resolve_raw_host_wall_clock(task_id="t-wc")
+        self.assertEqual(resolved["task_deadline_at"], t_deadline)
+
+        # 2. Multi-worker cross-task isolation: declaring task_id="worker-A" fails closed on "worker-B"
+        with patch.dict(
+            os.environ,
+            {"OR_HOST_WALL_CLOCK": json.dumps(shared_clock), "OR_HOST_WALL_CLOCK_FILE": ""},
+        ):
+            with self.assertRaisesRegex(ValueError, "cross-task"):
+                resolve_raw_host_wall_clock(task_id="other-worker-task")
+
+        # 3. Replanning from same original deadline strictly decreases remaining time
+        with patch.dict(
+            os.environ,
+            {"OR_WM_RESPONSE_FORMAT": "json_schema", "OR_EMBEDDING_BACKEND": "none",
+             "OR_HOST_WALL_CLOCK": "", "OR_HOST_WALL_CLOCK_FILE": ""},
+        ):
+            provider = _ScriptedHttpProvider()
+            h = ORHarness(self.home, world_model=provider, executor=_FakeExecutor())
+            self.addCleanup(h.close)
+            fixed_clock = {
+                "scope": "task_remaining",
+                "source": "host_runner",
+                "task_id": "wc-replan",
+                "episode_id": "E1",
+                "task_deadline_at": time.time() + 100.0,
+                "close_reserve_s": 10.0,
+            }
+            task = {**self.task, "task_id": "wc-replan"}
+            plan1 = h.plan_next(task, "E1", candidates=self.two_candidates[:1], wall_clock=fixed_clock)
+            wc1 = json.loads(provider.bodies[-1]["messages"][1]["content"])["prediction_context"]["execution_constraints"]["host_wall_clock"]
+            time.sleep(0.06)
+            # Resume must preserve original deadline and reject an attempt to extend task_deadline_at
+            resumed = h.plan_next(task, "E1", resume="latest")
+            self.assertTrue(resumed["authorization"]["allowed"])
+            self.assertAlmostEqual(resumed["host_wall_clock"]["task_deadline_at"], fixed_clock["task_deadline_at"])
+            self.assertLess(resumed["host_wall_clock"]["candidate_wall_s"], wc1["candidate_wall_s"])
+            with self.assertRaisesRegex(ValueError, "cannot reset or extend"):
+                h.plan_next(
+                    task, "E1", resume="latest",
+                    wall_clock={**fixed_clock, "task_deadline_at": fixed_clock["task_deadline_at"] + 600.0},
+                )
+            # Replan with same fixed deadline shows strictly reduced remaining time
+            plan2 = h.plan_next(task, "E1", candidates=self.two_candidates[1:], wall_clock=fixed_clock)
+            wc2 = json.loads(provider.bodies[-1]["messages"][1]["content"])["prediction_context"]["execution_constraints"]["host_wall_clock"]
+            self.assertLess(wc2["candidate_wall_s"], wc1["candidate_wall_s"])
+
+            # 4. Host-forced timeout revokes original candidate; replanning rejects same candidate, allows different candidate
+            now = time.time()
+            int_res = record_candidate_interrupt(
+                h, "wc-replan", "E1",
+                interrupt_id="int-b83-1",
+                reason="host candidate wall-clock exceeded",
+                report={
+                    "process_stopped": True,
+                    "occurred_at": now + 0.01,
+                    "stopped_at": now + 0.02,
+                    "elapsed_s": 120.0,
+                    "cause": "wall_clock_timeout",
+                    "phase": "execution",
+                    "host_round": 1,
+                    "wall_budget_s": 120.0,
+                    "budget_scope": "candidate",
+                    "observer": "host_runner",
+                    "evidence_refs": ["host_log:round1"],
+                },
+            )
+            self.assertTrue(int_res["candidate_terminated"])
+            # Original candidate (candidate[1], pulp-cbc) cannot be authorized again
+            blocked_replan = h.plan_next(task, "E1", candidates=self.two_candidates[1:], wall_clock=fixed_clock)
+            self.assertEqual(blocked_replan["status"], "no_candidates")
+            self.assertIsNone(blocked_replan["selected_prediction_id"])
+            # Executing the terminated prediction directly also raises
+            ws = Path(self.home) / "ws_int"
+            ws.mkdir(parents=True, exist_ok=True)
+            script = ws / "solve.py"
+            script.write_text("# stopped\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "terminated|window has ended"):
+                h.execute(task, prediction_id=plan2["selected_prediction_id"], code_path=str(script), workspace=str(ws), episode_id="E1")
+
+        # 5. Resume after deadline expiration revokes execution authorization
+        with patch.dict(
+            os.environ,
+            {"OR_WM_RESPONSE_FORMAT": "json_schema", "OR_EMBEDDING_BACKEND": "none"},
+        ):
+            provider_exp = _ScriptedHttpProvider()
+            h_exp = ORHarness(self.home, world_model=provider_exp, executor=_FakeExecutor())
+            self.addCleanup(h_exp.close)
+            short_clock = {
+                "scope": "candidate",
+                "source": "host_runner",
+                "candidate_deadline_at": time.time() + 0.15,
+            }
+            task_exp = {**self.task, "task_id": "wc-expire"}
+            p_exp = h_exp.plan_next(task_exp, "E1", candidates=self.two_candidates[:1], wall_clock=short_clock)
+            self.assertIsNotNone(p_exp["selected_prediction_id"])
+            time.sleep(0.25)
+            resumed_exp = h_exp.plan_next(task_exp, "E1", resume="latest")
+            self.assertFalse(resumed_exp["authorization"]["allowed"])
+            self.assertIn("expired", resumed_exp["authorization"]["reason"])
 
 
 if __name__ == "__main__":

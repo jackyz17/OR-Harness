@@ -247,7 +247,10 @@ class TestCandidateHostStop(InterruptCase):
         self.assertEqual(execution_actions(self.h, prediction), [])
 
     def test_current_timeout_scores_do_not_pool_previous_formal_timeout_labels(self):
-        prediction = self.plan()
+        # A scorable timeout probability requires a supplied host_wall_clock condition.
+        prediction = self.plan(
+            wall_clock={"candidate_deadline_at": time.time() + 120, "scope": "candidate", "source": "fixture clock"}
+        )
         self.stop()
         evaluation = evaluate_strategy_prediction(prediction, summarize_real_outcome(self.h, prediction))
         old_prediction, old_evaluation = copy.deepcopy(prediction), copy.deepcopy(evaluation)

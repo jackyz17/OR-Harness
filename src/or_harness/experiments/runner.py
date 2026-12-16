@@ -44,9 +44,22 @@ class SimulationDecisionProvider(WorldModelProvider):
         return {"payload": scripted_prediction_payload(request, self._payload), "usage": None, "latency_s": 0}
 
     def _payload(self, request):
+        has_clock = bool(
+            ((request.get("prediction_context") or {}).get("execution_constraints") or {}).get("host_wall_clock")
+        )
+        events = [
+            {"event": "implementation_failure", "probability": 0.05, "basis": "synthetic plumbing forecast"},
+            {"event": "environment_failure", "probability": 0.01, "basis": "synthetic plumbing forecast"},
+            {
+                "event": "timeout",
+                "basis": "synthetic plumbing forecast",
+                **({"probability": 0.02} if has_clock else {}),
+            },
+        ]
         return {"benefit": {
             **{k: request["benefit_convention"][k] for k in ("kind", "metric", "unit")},
             "value": 0.8, "baseline": {"kind": "unknown", "note": "Synthetic plumbing forecast."}},
+            "risk": {"events": events},
             "capability_gain": {"decision": 0, "basis": ["This memory ablation collects execution facts."]}}
 
 

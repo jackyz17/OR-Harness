@@ -72,6 +72,18 @@ def r_event_probabilities(prediction, *, events=None):
         if name in found:
             found[name].append(event)
     valid, unusable, missing = {}, {}, []
+    model_info = (getattr(prediction, "trace", None)
+                  and prediction.trace.model_info
+                  or {})
+    rc = model_info.get("risk_completeness")
+    # Defense-in-depth for modern predictions: never allow an ungrounded
+    # timeout probability (emitted without host_wall_clock) into formal scoring.
+    # Legacy records without risk_completeness retain original behavior.
+    disallow_timeout = bool(
+        isinstance(rc, dict)
+        and rc.get("host_wall_clock_known") is True
+        and not rc.get("host_wall_clock_supplied")
+    )
     for name in events:
         matches = found[name]
         if len(matches) > 1:
@@ -79,6 +91,16 @@ def r_event_probabilities(prediction, *, events=None):
                               "the probability is unusable, never summed or "
                               "averaged")
         elif not matches:
+            missing.append(name)
+        elif name == "timeout" and disallow_timeout:
+            if matches[0].probability is not None:
+                unusable[name] = (
+                    "timeout probability lacks execution_constraints.host_wall_clock "
+                    "precondition; excluded from formal scoring"
+                )
+            else:
+                missing.append(name)
+        elif matches[0].probability is None:
             missing.append(name)
         elif not is_risk_event_probability(matches[0].probability):
             unusable[name] = ("probability must be a finite JSON number in "

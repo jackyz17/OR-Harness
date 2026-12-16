@@ -725,6 +725,75 @@ def score_strategy_outcome_predictions(
         missing_r = sorted({pid for pid in participant_ids
                             if any(name not in risk_usable[pid]
                                    for name in candidate_events)})
+    # -- R completeness audit (Build 8.3; legacy predictions stay untracked) --
+    tracked_participants = []
+    illegal_missing_by_pid: Dict[str, List[str]] = {}
+    legal_unknown_by_pid: Dict[str, List[str]] = {}
+    ungrounded_by_pid: Dict[str, Dict[str, Any]] = {}
+    expected_core_union: List[str] = []
+    for prediction in participants:
+        pid = prediction.prediction_id
+        info = getattr(getattr(prediction, "trace", None), "model_info", None) or {}
+        rc = info.get("risk_completeness")
+        if not isinstance(rc, dict):
+            continue
+        tracked_participants.append(pid)
+        expected_events = list(rc.get("expected_probabilistic_events") or [])
+        for ev_name in expected_events:
+            if ev_name not in expected_core_union:
+                expected_core_union.append(ev_name)
+        illegal_missing = [
+            ev_name for ev_name in expected_events
+            if ev_name not in risk_usable[pid]
+        ]
+        if illegal_missing:
+            illegal_missing_by_pid[pid] = illegal_missing
+        legally_unknown = [
+            ev_name for ev_name in (rc.get("legally_unknown_events") or [])
+            if ev_name not in risk_usable[pid]
+        ]
+        if legally_unknown:
+            legal_unknown_by_pid[pid] = legally_unknown
+        ungrounded = dict(rc.get("ungrounded_events") or {})
+        if risk_unusable[pid].get("timeout") and "host_wall_clock" in risk_unusable[pid]["timeout"]:
+            ungrounded.setdefault("timeout", {"reason": risk_unusable[pid]["timeout"]})
+        if ungrounded:
+            ungrounded_by_pid[pid] = ungrounded
+    dropped_required_events = [
+        ev_name for ev_name in expected_core_union if ev_name not in common_events
+    ]
+    if not tracked_participants:
+        r_completeness_status = "legacy_untracked"
+        r_degraded = False
+        r_degradation_reason = None
+    elif illegal_missing_by_pid or dropped_required_events:
+        r_completeness_status = "degraded_incomplete_r"
+        r_degraded = True
+        parts = [
+            f"{pid} omitted required event(s) {events}"
+            for pid, events in sorted(illegal_missing_by_pid.items())
+        ]
+        r_degradation_reason = (
+            "R comparison degraded due to illegal omission of required core risk "
+            f"event(s): {'; '.join(parts)}; dropped from common R events: "
+            f"{dropped_required_events}; common events used: {list(common_events)} "
+            "(never filled with 0 or artificial penalty)"
+        )
+    else:
+        r_completeness_status = "complete"
+        r_degraded = False
+        r_degradation_reason = None
+    risk_completeness_summary = {
+        "status": r_completeness_status,
+        "degraded": r_degraded,
+        "degradation_reason": r_degradation_reason,
+        "expected_core_events": expected_core_union,
+        "common_events_used": list(common_events),
+        "dropped_required_events": dropped_required_events,
+        "illegal_missing_by_prediction": illegal_missing_by_pid,
+        "legal_unknown_by_prediction": legal_unknown_by_pid,
+        "ungrounded_excluded_by_prediction": ungrounded_by_pid,
+    }
     total_weight=sum(weights[d] for d in basis)
     normalized_weights={d:weights[d]/total_weight for d in basis}
     alpha = limits.alpha if limits.alpha is not None else 1.0
@@ -768,8 +837,10 @@ def score_strategy_outcome_predictions(
             "omitted_risk_events": copy.deepcopy(omitted_risk_events),
             "omitted_risk_reason": omitted_risk_reason,
             "missing_risk_prediction_ids": missing_r,
-            "partial": not basis or not use_r or any(v["reason"] != "component deduplicated on common dimensions"
-                                                    for v in omitted_dims.values()),
+            "risk_completeness": copy.deepcopy(risk_completeness_summary),
+            "partial": (not basis or not use_r or r_degraded
+                        or any(v["reason"] != "component deduplicated on common dimensions"
+                               for v in omitted_dims.values())),
         }
         if weight_diagnostic is not None:
             score.scoring_basis["cost_weight_diagnostic"] = copy.deepcopy(weight_diagnostic)
@@ -805,6 +876,8 @@ def score_strategy_outcome_predictions(
                                        else 0), 6)
         if not math.isfinite(score.utility):
             score.utility=None;score.incomparable['utility']='configured utility weights do not produce a finite U'
+        if r_degraded and r_degradation_reason:
+            score.notes.append(r_degradation_reason)
         if score.scoring_basis["partial"]:
             score.notes.append("partial utility over the recorded common terms; omitted data is unknown and incurs no candidate-specific penalty")
         scores.append(score)

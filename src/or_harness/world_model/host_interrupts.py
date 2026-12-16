@@ -101,7 +101,7 @@ def wall_clock_condition(value, *, at=None):
         if task_end is not None and (not separate_candidate_limit or task_end - reserve < deadline)
         else scope
     )
-    return {
+    result = {
         "candidate_deadline_at": deadline,
         "task_deadline_at": task_end,
         "close_reserve_s": reserve,
@@ -138,9 +138,34 @@ def wall_clock_condition(value, *, at=None):
             ),
         },
     }
+    if value.get("task_id") is not None and str(value.get("task_id")).strip():
+        result["task_id"] = str(value["task_id"]).strip()
+    if value.get("episode_id") is not None and str(value.get("episode_id")).strip():
+        result["episode_id"] = str(value["episode_id"]).strip()
+    return result
 
 
-def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None):
+def _check_clock_ownership(raw, *, task_id=None, episode_id=None):
+    """Reject cross-task/cross-episode host clock reuse across workers."""
+    if not isinstance(raw, dict):
+        return
+    declared_task = str(raw.get("task_id") or "").strip()
+    declared_episode = str(raw.get("episode_id") or "").strip()
+    if declared_task and task_id is not None and str(task_id).strip() and declared_task != str(task_id).strip():
+        raise ValueError(
+            f"host wall_clock declaration belongs to task_id={declared_task!r}, "
+            f"not {str(task_id)!r}; refusing cross-task clock reuse"
+        )
+    if (declared_episode and episode_id is not None and str(episode_id).strip()
+            and declared_episode != str(episode_id).strip()):
+        raise ValueError(
+            f"host wall_clock declaration belongs to episode_id={declared_episode!r}, "
+            f"not {str(episode_id)!r}; refusing cross-episode clock reuse"
+        )
+
+
+def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None,
+                                task_id=None, episode_id=None):
     """Locate the real host-supplied wall-clock declaration, or None if unknown.
 
     Priority order (never fabricates a default or copies executor.timeout_seconds):
@@ -149,9 +174,15 @@ def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None):
        `OR_HOST_WALL_CLOCK_FILE` JSON file path).
     3. Runner execution context (`execution_context.wall_clock` or
        `execution_context.host_wall_clock`).
+
+    When the declaration carries ``task_id`` or ``episode_id``, mismatches
+    against the active planning call fail closed so multi-worker runs never
+    silently share or overwrite another task's deadline.
     """
     if wall_clock is not None:
-        return copy.deepcopy(wall_clock)
+        out = copy.deepcopy(wall_clock)
+        _check_clock_ownership(out, task_id=task_id, episode_id=episode_id)
+        return out
     env_inline = os.environ.get("OR_HOST_WALL_CLOCK", "").strip()
     env_file = os.environ.get("OR_HOST_WALL_CLOCK_FILE", "").strip()
     parsed_inline = None
@@ -163,7 +194,6 @@ def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None):
             raise ValueError(f"OR_HOST_WALL_CLOCK must be valid JSON: {exc}") from exc
         if not isinstance(parsed_inline, dict):
             raise ValueError("OR_HOST_WALL_CLOCK must be a JSON object")
-        parsed_inline.setdefault("source", "env:OR_HOST_WALL_CLOCK")
     if env_file:
         path = Path(env_file)
         try:
@@ -176,14 +206,25 @@ def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None):
             raise ValueError(f"OR_HOST_WALL_CLOCK_FILE must contain valid JSON: {exc}") from exc
         if not isinstance(parsed_file, dict):
             raise ValueError("OR_HOST_WALL_CLOCK_FILE must contain a JSON object")
-        parsed_file.setdefault("source", f"file:{path.name}")
     if parsed_inline is not None and parsed_file is not None:
-        if parsed_inline != parsed_file:
+        # Compare semantic fields before applying default source labels.
+        cmp_inline = {k: v for k, v in parsed_inline.items() if k != "source"}
+        cmp_file = {k: v for k, v in parsed_file.items() if k != "source"}
+        if cmp_inline != cmp_file:
             raise ValueError("OR_HOST_WALL_CLOCK and OR_HOST_WALL_CLOCK_FILE disagree")
+        if (parsed_inline.get("source") and parsed_file.get("source")
+                and parsed_inline["source"] != parsed_file["source"]):
+            raise ValueError("OR_HOST_WALL_CLOCK and OR_HOST_WALL_CLOCK_FILE disagree")
+        parsed_inline.setdefault("source", parsed_file.get("source") or "env:OR_HOST_WALL_CLOCK")
+        _check_clock_ownership(parsed_inline, task_id=task_id, episode_id=episode_id)
         return parsed_inline
     if parsed_inline is not None:
+        parsed_inline.setdefault("source", "env:OR_HOST_WALL_CLOCK")
+        _check_clock_ownership(parsed_inline, task_id=task_id, episode_id=episode_id)
         return parsed_inline
     if parsed_file is not None:
+        parsed_file.setdefault("source", f"file:{Path(env_file).name}")
+        _check_clock_ownership(parsed_file, task_id=task_id, episode_id=episode_id)
         return parsed_file
     if isinstance(execution_context, dict):
         ctx_clock = execution_context.get("wall_clock")
@@ -194,14 +235,53 @@ def resolve_raw_host_wall_clock(wall_clock=None, *, execution_context=None):
                 raise ValueError("execution_context.wall_clock must be a JSON object")
             out = copy.deepcopy(ctx_clock)
             out.setdefault("source", str(execution_context.get("source") or "runner_execution_context"))
+            _check_clock_ownership(out, task_id=task_id, episode_id=episode_id)
             return out
     return None
 
 
-def resolve_host_wall_clock(wall_clock=None, *, execution_context=None, at=None):
+def resolve_host_wall_clock(wall_clock=None, *, execution_context=None,
+                            at=None, task_id=None, episode_id=None):
     """Resolve and freeze the real applicable host wall-clock condition, or None."""
-    raw = resolve_raw_host_wall_clock(wall_clock, execution_context=execution_context)
+    raw = resolve_raw_host_wall_clock(
+        wall_clock, execution_context=execution_context,
+        task_id=task_id, episode_id=episode_id,
+    )
     return wall_clock_condition(raw, at=at) if raw is not None else None
+
+
+def live_wall_clock_remaining(saved_clock, *, at=None):
+    """Recompute remaining wall time against an already-frozen deadline (never resets)."""
+    if not isinstance(saved_clock, dict):
+        return None
+    at = time.time() if at is None else at
+    deadline = timestamp(saved_clock.get("candidate_deadline_at"))
+    task_end = timestamp(saved_clock.get("task_deadline_at"))
+    reserve = timestamp(saved_clock.get("close_reserve_s", 0))
+    if reserve is None:
+        reserve = 0.0
+    if deadline is None and task_end is None:
+        return None
+    if deadline is not None and task_end is not None:
+        limit = min(deadline, task_end - reserve)
+    elif deadline is not None:
+        limit = deadline
+    else:
+        limit = task_end - reserve
+    cand_rem = max(0.0, limit - at)
+    task_rem = max(0.0, task_end - at) if task_end is not None else None
+    return {
+        "candidate_deadline_at": deadline,
+        "task_deadline_at": task_end,
+        "close_reserve_s": reserve,
+        "candidate_wall_s": cand_rem,
+        "remaining_task_wall_s": task_rem,
+        "effective_remaining_task_wall_s": (
+            max(0.0, task_end - reserve - at) if task_end is not None else None
+        ),
+        "expired": cand_rem <= 0.0,
+        "observed_at": at,
+    }
 
 
 def interrupt_actions(actions, *, prediction_id=None, cutoff=None):
