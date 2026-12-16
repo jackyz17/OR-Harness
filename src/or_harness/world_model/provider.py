@@ -480,7 +480,8 @@ class HttpChatProvider(WorldModelProvider):
                 else:
                     if schema is not None:
                         try:
-                            payload = keyed_payload_to_array(payload, request, schema)
+                            payload = keyed_payload_to_array(payload, request, schema,
+                                                             diagnostics=format_diagnostics)
                         except ValueError as exc:
                             format_diagnostics["schema_validation_error"] = str(exc)[:500]
                             parse_error = f"model content violates keyed JSON Schema: {exc}"

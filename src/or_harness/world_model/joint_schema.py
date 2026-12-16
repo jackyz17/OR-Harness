@@ -47,7 +47,49 @@ def prepare_keyed_request(request):
     return request
 
 
-def joint_response_schema(request):
+def _tighten_risk_for_request(item, request, row):
+    """Constrain new live R requests, not legacy captures or H+ degradation risk.
+
+    The provider grammar uses only per-item numeric bounds and anyOf. Event
+    identity/uniqueness remains the ordinary R parser's responsibility (array
+    contains/tuple constraints are not portable across grammar backends).
+    """
+    policy = (request.get("risk_convention") or {}).get("probability_policy")
+    if not isinstance(policy, dict) or not isinstance(policy.get("events"), dict):
+        return
+    if "risk" not in item.get("required", ()):
+        return
+    shared = request.get("prediction_context") or {}
+    local = row.get("prediction_context") or {}
+    constraints = local.get("execution_constraints", shared.get("execution_constraints")) or {}
+    clock = constraints.get("host_wall_clock") or {}
+    seconds = clock.get("candidate_wall_s") if isinstance(clock, dict) else None
+    try:
+        has_clock = type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0
+    except (OverflowError, ValueError):
+        has_clock = False
+
+    events = item["properties"]["risk"]["properties"]["events"]
+    original = events["items"]
+    numeric = copy.deepcopy(original)
+    numeric["properties"]["probability"] = {"type": "number", "minimum": 0, "maximum": 1}
+    numeric["required"].append("probability")
+
+    # Preserve the declared non-scoring business diagnostics, including their
+    # optional probability; any other diagnostic with a number is still legal.
+    diagnostic = copy.deepcopy(original)
+    diagnostic["properties"]["event"] = {"type": "string", "enum": [
+        "task_check_failed", "reported_infeasibility", "budget_exhausted"]}
+    alternatives = [numeric, diagnostic]
+    if not has_clock:
+        unknown_timeout = copy.deepcopy(original)
+        unknown_timeout["properties"]["event"] = {"type": "string", "const": "timeout"}
+        unknown_timeout["properties"]["probability"] = {"type": "null"}
+        alternatives.append(unknown_timeout)
+    events["items"] = {"anyOf": alternatives}
+
+
+def joint_response_schema(request, *, strict_risk=True):
     rows = request.get("candidates")
     if not isinstance(rows, list) or not rows:
         raise ValueError("joint JSON schema requires the actual nonempty candidate list")
@@ -62,6 +104,8 @@ def joint_response_schema(request):
             raise ValueError("joint JSON schema requires each actual candidate_digest")
         item = strategy_outcome_json_schema(row.get("benefit_convention") or request.get("benefit_convention"),
             scope=(row.get("candidate") or {}).get("scope"))
+        if strict_risk:
+            _tighten_risk_for_request(item, request, row)
         item["properties"] = {"candidate_digest": {"type": "string", "const": digest}, **item["properties"]}
         item["required"] = ["candidate_digest", *item["required"]]
         properties[cid] = item
@@ -87,9 +131,18 @@ def validate_schema_value(value, schema, path="$root"):
     if schema is True:
         return
     supported = {"type", "properties", "required", "additionalProperties", "const", "enum",
-        "items", "minItems", "maxItems", "minLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}
+        "items", "minItems", "maxItems", "minLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "anyOf"}
     if set(schema) - supported:
         raise ValueError("unsupported generated schema keyword at " + path)
+    if "anyOf" in schema:
+        for alternative in schema["anyOf"]:
+            try:
+                validate_schema_value(value, alternative, path)
+                break
+            except ValueError:
+                continue
+        else:
+            raise ValueError(path + ": no anyOf alternative matched (required risk probability or event fields)")
     kinds = schema.get("type", [])
     kinds = [kinds] if isinstance(kinds, str) else kinds
     numeric = type(value) in (int, float)
@@ -138,8 +191,25 @@ def validate_schema_value(value, schema, path="$root"):
                 raise ValueError(path + ": violates " + key)
 
 
-def keyed_payload_to_array(payload, request, schema):
-    validate_schema_value(payload, schema)
+def keyed_payload_to_array(payload, request, schema, *, diagnostics=None):
+    try:
+        validate_schema_value(payload, schema)
+    except ValueError as strict_error:
+        # If a provider ignores the grammar or emits an incomplete R item,
+        # keep the established bounded repair/degraded-R path. Do NOT relax
+        # candidate identity, G, C, H+, or the original R structural checks.
+        # The ordinary parser will mark each missing/invalid R as unknown;
+        # no probability is invented. Direct callers remain strict by default.
+        if diagnostics is None:
+            raise
+        relaxed = joint_response_schema(request, strict_risk=False)
+        if schema == relaxed:
+            raise
+        try:
+            validate_schema_value(payload, relaxed)
+        except ValueError:
+            raise strict_error
+        diagnostics["risk_schema_violation"] = str(strict_error)[:500]
     # A second identity check remains in predict_joint after this adapter.
     # Never repair a digest, discard extra fields or infer identity by position.
     by_id = {cid: {"candidate_id": cid, **copy.deepcopy(value)}
