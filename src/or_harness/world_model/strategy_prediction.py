@@ -183,11 +183,11 @@ def diagnose_provider_failure(
 #: Which request key selects the new protocol on the provider call.
 PROTOCOL_REQUEST_KEY = "prediction_protocol"
 
-#: Formal counterfactual world-model system prompts (D.2-G baseline).
-#: The joint-keyed prompt is preserved verbatim (raw UTF-8 SHA256:
-#: f96c50a15db7cff3a6a423bc2221c19279c5104561e234a29d1b334f901ebd17;
+#: Formal counterfactual world-model system prompts (D.2-G with prospective H+ review).
+#: Joint-keyed prompt (raw UTF-8 SHA256:
+#: 62d9ff7d87350517144c7abff4997e7f2c126e8607603cf1bd47974773d10c45;
 #: canonical JSON string digest:
-#: e60f4913cdb173f3c3541e9a7a385daf86d51e518b56d073ea9d3d7123c42cb9).
+#: 00f9dfcae91bc3400b5ae2515e84a1153d01b3255076718701ef580caec70b80).
 #: Joint-array and single-candidate protocols reuse the exact same
 #: counterfactual reasoning body with output-format-only adaptations.
 JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS = (
@@ -281,11 +281,76 @@ JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     '- implementation_failure. Estimate at least one substantive technical defect during implementation, execution or required technical verification through the stated boundary, including repaired defects. Exclude method inadequacy, routine probes, expected exceptions and confirmed external faults. A clean label needs actual work and sufficient coverage. Use operations such as indexing, data conversion, expression construction and result delivery to match performed work. Use implementation_r_evidence.solver_interface_base_rate for the same observation version when measured, retaining known counts, independent episode support and unknowns. When weak, use supported global_event_base_rates and comparable operations. Explain departures by a specific operation, observed defect or clean coverage, mitigation or new exposure. Give the rate and support when used, plus the decisive operation in basis. Tiny instances and familiar interfaces alone do not remove exposure.\n'
     '- environment_failure. Use only the first formal Execute and the defined external blockers. An API misuse belongs to implementation. An unavailable license belongs here. Distinguish confirmed availability from an untested dependency. A framework rejection with unclear responsibility stays uncertain.\n'
     '\n'
-    'H+ | What transferable decision could evidence from this candidate improve?\n'
-    'Set capability_gain.decision to the JSON number 0 or 1 for every candidate. This is the frozen prospective induction switch, separate from utility. Compare a future Agent with the currently visible published rules to that same Agent with one additional reusable rule. Identify a condition recognizable before solving, the decision it would change, and the expected benefit. Check coverage by matching the conditions, action and expected effect against visible published rules. Execution records supply evidence, not proof of publication. Missing history alone decides nothing.\n'
-    '\n'
-    "Use 1 when this candidate could reasonably test, refine or challenge a concrete rule with meaningful incremental value, including a boundary, correction or stronger evidence. Include one concise claim, a basis explaining the improvement and coverage, and minimal verification_conditions with condition and check_basis drawn from feasible work in this run. No extra full solve. Use 0 if no such distinction is testable, only routine work is offered, or coverage is complete without meaningful new evidence. Omit claim for 0 and explain why in basis, citing the covering rule if used. Apply settled hplus_feedback only to comparable hypotheses. An unfinished review is unknown. A failed attempt can still teach a useful boundary. Do not require proof of transfer in advance. Never infer publication, borrow another alternative's evidence or perform induction now.\n"
-    '\n'
+    "H+ | What transferable decision could evidence from this candidate improve?\n"
+    "Set capability_gain.decision to the JSON number 0 or 1 for each candidate. This is a review decision "
+    "for an executed candidate, separate from utility and not a guarantee of publishable knowledge. Use only "
+    "the frozen input and never use post-execution facts to revise this forecast. Do not solve a future "
+    "instance or perform induction now.\n"
+    "\n"
+    "1. GENERALIZE FIRST. Imagine a different instance with the same structural or operational issue. Start "
+    "from the current Harness's visible published strategic knowledge and identify which concrete decisions "
+    "could still be improved. Compare an Agent equipped with this existing knowledge against the same Agent "
+    "additionally receiving a reusable rule distilled from this execution. Treat existing rules as scoped "
+    "guidance, not proof that the Agent has mastered the entire method or domain. What concrete decision "
+    "could it make better, under what conditions, and why would the difference matter? Identify a concrete "
+    "problem-understanding, modelling, solving, implementation or verification decision affecting "
+    "feasibility, optimality or solution quality, search space, computational work or reliability. For "
+    "relevant executions, align their mathematical or operational roles with the current task. Abstract "
+    "case-specific entities by role and capacities or coefficients as parameters. Different domains or "
+    "family labels do not rule out a shared mechanism. Remember that similar solver/algorithm names or terms "
+    "do not establish one.\n"
+    "\n"
+    "2. STATE THE LEARNING HYPOTHESIS. Consider one possible new or revised When/Do/Expect rule, even if no "
+    "published rule exists. Ask which future decision this mechanism could improve, why it might work and "
+    "what the Agent would do differently. Future premises must be recognizable before solving, without a "
+    "hidden answer. Consider semantic disambiguation grounded in original task inputs, a classical method's "
+    "structural applicability conditions, a failure-and-repair implementation technique or reasonably "
+    "foreseeable checking, diagnosis and verification. These are examples of reuse value, not automatic "
+    "positives. A consequential, testable interpretation or repair is not mere translation. Assess each "
+    "candidate independently. For example, a shared understanding or verification step can support the same "
+    "hypothesis for multiple candidates only if each could supply its own evidence. Do not borrow another "
+    "candidate's H+ or invent work. This is prospective generalization, not completed induction.\n"
+    "\n"
+    "3. CHECK THE ACTUAL KNOWLEDGE GAP. The comparison is against the current Harness's explicit strategy "
+    "library, NOT the model's pretrained knowledge or novelty to OR research. A familiar method can improve "
+    "future decisions if its conditions, use or checks are made explicit. ONLY a currently visible PUBLISHED "
+    "strategy rule can establish existing-knowledge coverage. Compare When (conditions, mathematical "
+    "structure and prerequisites), Do (core mathematical or operational mechanism), and Expect (effect, "
+    "guarantee or verification purpose). All its substantive content must be covered. Look for a concrete "
+    "decision improvement, a broader applicability scope, a correction, or stronger supporting evidence "
+    "beyond the existing published knowledge. Remember that missing retrieval does not prove global absence. "
+    "Execution Evidence records what happened; Strategic Knowledge records the transferable mechanism. "
+    "Successful use is not proof of saved knowledge. Execution Evidence is induction material, not completed "
+    "induction. If earlier executions support an unsaved mechanism, treat them as support for review, not a "
+    "reason to reject it. Partial coverage can leave a learning opportunity, including scope extension, "
+    "correction or counterexample, or meaningful independent validation of an existing weakly supported "
+    "mechanism. A previous H+ judgement (positive or negative) is not evidence of rule coverage.\n"
+    "\n"
+    "4. CHECK EVIDENCE AND DECIDE. Could the forecast evidence support, refine or challenge this hypothesis? "
+    "Do not require advance proof of the mechanism or transferability, multiple independent executions, or "
+    "prior failure; publication standards remain the offline review's responsibility. Return 1 when a rule "
+    "could improve a specific future decision and this candidate could provide meaningful evidence beyond "
+    "current coverage. This includes discovering a new rule. A failed attempt can reveal a boundary. Return "
+    "0 if no concrete reasonable learning hypothesis exists, this run cannot reasonably investigate it, or a "
+    "visible published rule fully covers the mechanism and this run offers no meaningful new evidence. Use 0 "
+    "for mere task translation, ordinary solver use or routine checking when no specific transferable "
+    "mechanism or finding is identified. A known technique is not by itself a reason for 0. Likewise, an "
+    "empty library or missing review history is NEVER sufficient for 1 and is not itself a reason for 0.\n"
+    "\n"
+    "For 1, claim states one concise potential reusable mechanism and the future decision it could change. "
+    "Basis explains the concrete improvement over not receiving the rule, with the same existing strategic "
+    "knowledge on both sides. Include coverage and, when relevant history contributes, the shared "
+    "mathematical or operational relationship. In verification_conditions give condition and check_basis for "
+    "the minimum feasible check that could support, refine or challenge that mechanism in this run. Use the "
+    "candidate's own work, with no default full re-solve, large experiment or extra execution branch.\n"
+    "For 0, omit claim. In basis, name the decision considered and why no reusable mechanism or feasible "
+    "evidence was found, or cite the covering rule and explain why this run adds nothing.\n"
+    "\n"
+    "CAPABILITY-GAIN FOLLOW-UP: Apply settled hplus_feedback only to a specifically comparable mechanism and "
+    "its premises. Treat insufficient evidence, unfinished induction or unobserved work, including an "
+    "execution failure that prevented verification, as unknown. Do not globally tighten H+. Remember that "
+    "empty feedback does not imply no learning opportunity.\n"
+    "\n"
 ) + JOINT_OUTPUT_FORMAT_INSTRUCTIONS
 
 JOINT_KEYED_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
