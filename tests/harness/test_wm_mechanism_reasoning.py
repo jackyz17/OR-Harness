@@ -18,8 +18,8 @@ VARIANTS = {
     },
 }
 
-EXPECTED_D2G_RAW_SHA256 = "62d9ff7d87350517144c7abff4997e7f2c126e8607603cf1bd47974773d10c45"
-EXPECTED_D2G_CANONICAL_JSON_SHA256 = "00f9dfcae91bc3400b5ae2515e84a1153d01b3255076718701ef580caec70b80"
+EXPECTED_D2G_RAW_SHA256 = "2d9d2089732a5d0fd5f6cc5d5fbddb1d67872eee616947d376f4e28eb6f4e531"
+EXPECTED_D2G_CANONICAL_JSON_SHA256 = "f9b47adfc376f8f538c96ce7a23de3df86bebb0c8cb9c87069926195246ef58e"
 
 
 def assert_mechanism_guidance(case, prompt):
@@ -50,6 +50,26 @@ def assert_mechanism_guidance(case, prompt):
 
 
 class TestMechanismReasoning(unittest.TestCase):
+    def test_semantic_readings_remain_hplus_opportunities_in_all_formats(self):
+        for variant, request in VARIANTS.items():
+            with self.subTest(variant=variant):
+                prompt = strategy.system_prompt_for_request(request)
+                hplus = prompt.split("2. STATE THE LEARNING HYPOTHESIS.", 1)[1].split(
+                    "3. CHECK THE ACTUAL KNOWLEDGE GAP.", 1)[0]
+                for cue in (
+                    "assess the reusable interpretation separately",
+                    "per-unit from one-time charges",
+                    "divisible quantities versus whole packages",
+                    "daily versus aggregate limits",
+                    "capacity immediately after purchase versus at period end",
+                    "implication versus mutual exclusion",
+                    "ordered priorities versus a weighted objective",
+                    "how this candidate could check it",
+                    "A solver optimum alone cannot validate a reading",
+                    "Ambiguity alone does not warrant 1",
+                ):
+                    self.assertIn(cue, hplus)
+
     def test_joint_keyed_prompt_matches_d2g_hashes_verbatim(self):
         prompt = strategy.system_prompt_for_request(VARIANTS["joint-keyed"])
         self.assertEqual(prompt, strategy.JOINT_KEYED_STRATEGY_OUTCOME_SYSTEM_PROMPT)

@@ -185,9 +185,9 @@ PROTOCOL_REQUEST_KEY = "prediction_protocol"
 
 #: Formal counterfactual world-model system prompts (D.2-G with prospective H+ review).
 #: Joint-keyed prompt (raw UTF-8 SHA256:
-#: 62d9ff7d87350517144c7abff4997e7f2c126e8607603cf1bd47974773d10c45;
+#: 2d9d2089732a5d0fd5f6cc5d5fbddb1d67872eee616947d376f4e28eb6f4e531;
 #: canonical JSON string digest:
-#: 00f9dfcae91bc3400b5ae2515e84a1153d01b3255076718701ef580caec70b80).
+#: f9b47adfc376f8f538c96ce7a23de3df86bebb0c8cb9c87069926195246ef58e).
 #: Joint-array and single-candidate protocols reuse the exact same
 #: counterfactual reasoning body with output-format-only adaptations.
 JOINT_KEYED_OUTPUT_FORMAT_INSTRUCTIONS = (
@@ -310,6 +310,15 @@ JOINT_STRATEGY_OUTCOME_SYSTEM_PROMPT = (
     "candidate independently. For example, a shared understanding or verification step can support the same "
     "hypothesis for multiple candidates only if each could supply its own evidence. Do not borrow another "
     "candidate's H+ or invent work. This is prospective generalization, not completed induction.\n"
+    "\n"
+    "For a semantic reading, ask what changes in the model if the same requirement is read differently. "
+    "Even with a routine solver, assess the reusable interpretation separately. For example, distinguishing "
+    "per-unit from one-time charges can prevent a wrong objective. Other cues include divisible quantities "
+    "versus whole packages, daily versus aggregate limits, capacity immediately after purchase versus at "
+    "period end, implication versus mutual exclusion, and ordered priorities versus a weighted objective. "
+    "Use only relevant cues. Identify the wording or data that distinguishes the readings, the modelling "
+    "decision it changes and how this candidate could check it. A solver optimum alone cannot validate a "
+    "reading. Ambiguity alone does not warrant 1. Keep any other supported learning opportunity in scope.\n"
     "\n"
     "3. CHECK THE ACTUAL KNOWLEDGE GAP. The comparison is against the current Harness's explicit strategy "
     "library, NOT the model's pretrained knowledge or novelty to OR research. A familiar method can improve "
