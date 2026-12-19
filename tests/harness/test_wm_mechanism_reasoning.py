@@ -18,8 +18,8 @@ VARIANTS = {
     },
 }
 
-EXPECTED_D2G_RAW_SHA256 = "7b20542f0ceb679d12322b2496bb8250d1a7931a344c0f1c0b81fbac3149ceb0"
-EXPECTED_D2G_CANONICAL_JSON_SHA256 = "294b10aed048652c0e7364fa100f7c0a79daa6f44741d07f6b0795a530cde860"
+EXPECTED_D2G_RAW_SHA256 = "44a02a38d331e759db63fbd81a45b6df32e7aabdabe9952f0cc711f768981f80"
+EXPECTED_D2G_CANONICAL_JSON_SHA256 = "bc2887380df23314f6c4731e519cf1de4c3fe6ba3666d2518552997f2fbf2e06"
 
 
 def assert_mechanism_guidance(case, prompt):
@@ -50,7 +50,26 @@ def assert_mechanism_guidance(case, prompt):
 
 
 class TestMechanismReasoning(unittest.TestCase):
-    def test_build82_hplus_decision_and_feedback_in_all_formats(self):
+    def test_hplus_can_review_a_first_rule_without_assuming_publication(self):
+        for variant, request in VARIANTS.items():
+            with self.subTest(variant=variant):
+                prompt = strategy.system_prompt_for_request(request)
+                hplus = prompt.split("- capability_gain: object.", 1)[1].split(
+                    "FINAL RESPONSE |", 1)[0]
+                self.assertIn("Induction decides what to publish from actual results", hplus)
+                self.assertIn("Assess the modelling choice separately from the solver choice", hplus)
+                gap, decision = hplus.split("3. CHECK THE ACTUAL KNOWLEDGE GAP.", 1)[1].split(
+                    "4. CHECK EVIDENCE AND DECIDE.", 1)
+                self.assertIn("If the library is known to be empty, the proposed mechanism is uncovered", gap)
+                self.assertIn("coverage is unknown outside this request", gap)
+                self.assertIn("Lack of a comparison rule cannot justify 0", gap)
+                self.assertIn("ordinary self-check can supply evidence", decision)
+                self.assertIn("this candidate can reasonably test it", decision)
+                self.assertIn("uncertainty about the result or eventual publication still calls for 1", decision)
+                self.assertIn("the candidate cannot reasonably test it", decision)
+                self.assertIn("empty library or missing review history is NEVER sufficient for 1", decision)
+
+    def test_hplus_examples_and_feedback_in_all_formats(self):
         for variant, request in VARIANTS.items():
             with self.subTest(variant=variant):
                 prompt = strategy.system_prompt_for_request(request)
@@ -64,6 +83,8 @@ class TestMechanismReasoning(unittest.TestCase):
                     "distinguishing per-unit from one-time charges",
                     "enumerating few opening subsets with residual transportation LPs",
                     "A consequential, testable interpretation or repair is not mere translation",
+                    "checking peak use against the original requirement",
+                    "An optimal status alone cannot test that reading",
                 ):
                     self.assertIn(cue, hypothesis)
                 feedback = hplus.split("CAPABILITY-GAIN FOLLOW-UP:", 1)[1]

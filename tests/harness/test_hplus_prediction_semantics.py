@@ -29,8 +29,8 @@ CASES = (
     ("plain_translation", 0,
      "Write variables, the stated capacity constraint and profit objective.",
      "No specific reusable mechanism beyond literal task translation.",
-     "Use 0 for mere task translation, ordinary solver use or routine checking when no specific "
-     "transferable mechanism or finding is identified"),
+     "Merely copying an explicit constraint or reporting solver status without a transferable "
+     "decision is insufficient"),
     ("classical_structural_applicability", 1,
      "Use min-cost flow for a network with integral capacities and conserved flow.",
      "Integral network structure may avoid integer branching in future matching tasks.",
@@ -287,8 +287,9 @@ class TestHplusPredictionSemantics(unittest.TestCase):
             'A previous H+ judgement (positive or negative) is not evidence of rule coverage',
             'A consequential, testable interpretation or repair is not mere translation',
             'name the decision considered and why no reusable mechanism or feasible evidence was found',
-            "Start from the current Harness's visible published strategic knowledge and identify which concrete decisions could still be improved",
-            'Compare an Agent equipped with this existing knowledge against the same Agent additionally receiving a reusable rule distilled from this execution',
+            'On another instance, what cue would distinguish it from a plausible alternative?',
+            "Compare an Agent equipped with the current Harness's visible published strategic knowledge against the same Agent additionally receiving a reusable rule distilled from this execution",
+            'The Agent may already know how to solve this instance while the Harness has no rule',
             'Treat existing rules as scoped guidance, not proof that the Agent has mastered the entire method or domain',
             'a concrete decision improvement, a broader applicability scope, a correction, or stronger supporting evidence beyond the existing published knowledge',
             'missing retrieval does not prove global absence',

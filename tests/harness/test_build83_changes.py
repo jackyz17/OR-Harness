@@ -79,10 +79,10 @@ from or_harness.world_model.strategy_prediction import (
 )
 
 EXPECTED_D2G_RAW_SHA256 = (
-    "7b20542f0ceb679d12322b2496bb8250d1a7931a344c0f1c0b81fbac3149ceb0"
+    "44a02a38d331e759db63fbd81a45b6df32e7aabdabe9952f0cc711f768981f80"
 )
 EXPECTED_D2G_CANONICAL_JSON_SHA256 = (
-    "294b10aed048652c0e7364fa100f7c0a79daa6f44741d07f6b0795a530cde860"
+    "bc2887380df23314f6c4731e519cf1de4c3fe6ba3666d2518552997f2fbf2e06"
 )
 
 
