@@ -18,8 +18,8 @@ VARIANTS = {
     },
 }
 
-EXPECTED_D2G_RAW_SHA256 = "2d9d2089732a5d0fd5f6cc5d5fbddb1d67872eee616947d376f4e28eb6f4e531"
-EXPECTED_D2G_CANONICAL_JSON_SHA256 = "f9b47adfc376f8f538c96ce7a23de3df86bebb0c8cb9c87069926195246ef58e"
+EXPECTED_D2G_RAW_SHA256 = "7b20542f0ceb679d12322b2496bb8250d1a7931a344c0f1c0b81fbac3149ceb0"
+EXPECTED_D2G_CANONICAL_JSON_SHA256 = "294b10aed048652c0e7364fa100f7c0a79daa6f44741d07f6b0795a530cde860"
 
 
 def assert_mechanism_guidance(case, prompt):
@@ -44,31 +44,32 @@ def assert_mechanism_guidance(case, prompt):
         "wm-g-faithful/2",
         "cost_evidence.cases",
         "execution_constraints.host_wall_clock",
-        "capability_gain.decision",
+        "- capability_gain: object. Set decision to JSON number 0 or 1 in THIS SAME prediction",
     ):
         case.assertIn(boundary, prompt)
 
 
 class TestMechanismReasoning(unittest.TestCase):
-    def test_semantic_readings_remain_hplus_opportunities_in_all_formats(self):
+    def test_build82_hplus_decision_and_feedback_in_all_formats(self):
         for variant, request in VARIANTS.items():
             with self.subTest(variant=variant):
                 prompt = strategy.system_prompt_for_request(request)
-                hplus = prompt.split("2. STATE THE LEARNING HYPOTHESIS.", 1)[1].split(
+                hplus = prompt.split("- capability_gain: object.", 1)[1].split(
+                    "FINAL RESPONSE |", 1)[0]
+                hypothesis = hplus.split("2. STATE THE LEARNING HYPOTHESIS.", 1)[1].split(
                     "3. CHECK THE ACTUAL KNOWLEDGE GAP.", 1)[0]
                 for cue in (
-                    "assess the reusable interpretation separately",
-                    "per-unit from one-time charges",
-                    "divisible quantities versus whole packages",
-                    "daily versus aggregate limits",
-                    "capacity immediately after purchase versus at period end",
-                    "implication versus mutual exclusion",
-                    "ordered priorities versus a weighted objective",
-                    "how this candidate could check it",
-                    "A solver optimum alone cannot validate a reading",
-                    "Ambiguity alone does not warrant 1",
+                    "semantic disambiguation grounded in original task inputs",
+                    "deriving a tight activation bound from resource rows",
+                    "distinguishing per-unit from one-time charges",
+                    "enumerating few opening subsets with residual transportation LPs",
+                    "A consequential, testable interpretation or repair is not mere translation",
                 ):
-                    self.assertIn(cue, hplus)
+                    self.assertIn(cue, hypothesis)
+                feedback = hplus.split("CAPABILITY-GAIN FOLLOW-UP:", 1)[1]
+                self.assertIn("Compare the frozen hypothesis, actual facts, supported conclusion", feedback)
+                self.assertIn("An agent-supported substantive increment is positive", feedback)
+                self.assertIn("An empty history or hplus_feedback does not establish rule coverage", feedback)
 
     def test_joint_keyed_prompt_matches_d2g_hashes_verbatim(self):
         prompt = strategy.system_prompt_for_request(VARIANTS["joint-keyed"])
